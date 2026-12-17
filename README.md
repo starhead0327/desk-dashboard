@@ -6,11 +6,20 @@ USB(`adb reverse`) 접속도 지원합니다.
 
 | 카드 | 내용 |
 |---|---|
-| 시계 | 실시간 시계·날짜, 연결 상태, 배터리, 전체화면 버튼 |
-| 볼륨 | 시스템 볼륨 슬라이더, ±5 버튼, 음소거 토글 |
-| AI 한도 | 세션/주간 사용량 링 게이지와 초기화까지 남은 시간 (로컬 JSON 또는 샘플) |
-| CPU / GPU / RAM | 사용률·온도 게이지. 탭하면 상세 드로어(코어별 사용률, VRAM, 전력, 스왑 등) |
-| 프로세스 | CPU 상위 목록. 탭하면 상세 모달(PID, CPU%, 메모리, 경로, 상태) + 2단계 확인 후 종료 |
+| 시계 | 시계·날짜, 연결 상태, 배터리, 경고 배지, 날씨·일정 위젯(설정했을 때만) |
+| 미디어 | 재생 중인 곡·앱, 이전/재생·일시정지/다음 (Windows 미디어 세션, 없으면 미디어 키) |
+| AI 한도 | 세션/주간 링 게이지 + 서비스별(Claude·ChatGPT·Gemini·Antigravity) 막대 슬롯 |
+| 오디오 | 볼륨 슬라이더·±5·음소거, 마이크 음소거(상태 크게 표시), 출력 장치 전환 |
+| 제어 | 전원 계획 전환(기존 계획만), 빠른 실행(화면 잠금·모니터 끄기, 두 번 눌러 실행) |
+| CPU | 사용률, 60초 추세선, 코어별 막대, 온도 |
+| GPU | RTX 5060 / 780M 두 줄: 사용률, 60초 추세선, VRAM, 전력, 온도 |
+| 메모리 | 사용량, 60초 추세선, 여유·스왑 막대 |
+| 네트워크·디스크 | 받기/보내기 속도와 60초 추세선, 디스크 읽기·쓰기 속도, C: 남은 공간 |
+| 프로세스 | 종합 부하·CPU·메모리·GPU·디스크 정렬 탭, 원인 배지, 앱별 묶기. 탭하면 상세(60초 차트) + 2단계 종료 |
+
+CPU·GPU·메모리 카드를 누르면 **리소스별 상세** 창이 열립니다: 전체 프로세스를 값 내림차순 막대 표로,
+위에는 60초 차트(손가락으로 짚으면 그 시점 값), 아래에는 *나머지 합계* 행. GPU는 어댑터별 탭, 행을 누르면 프로세스 상세로 갑니다.
+CPU·GPU 온도, 메모리, C: 공간, 한 프로세스의 CPU 과부하가 기준을 넘으면 해당 카드 테두리가 빨갛게 바뀌고 위쪽에 경고 배지가 뜹니다(누르면 원인으로 이동).
 
 ## 1. 설치 (PC, 최초 1회)
 
@@ -185,7 +194,54 @@ GPU는 `nvidia-smi`(NVIDIA)와 Windows GPU 성능 카운터(AMD/Intel 내장 GPU
 - API 등 다른 소스를 직접 붙이려면 `collectors/ai_usage.py`의 `UsageAdapter`를 상속해 `fetch()`를 구현하고
   `register_adapter("이름", 클래스)` 후 `config.json`의 `ai_usage.adapter`를 그 이름으로 바꾸면 됩니다.
 
-## 7. 프로세스 종료 안전장치
+### 6-1. 서비스별 AI 슬롯 (기본 비활성)
+
+`config.json`의 `ai_usage.providers`에서 켠 서비스만 표시합니다. 모두 같은 형식의 **로컬 JSON 파일**만 읽습니다
+(외부 서비스 로그인·스크래핑은 하지 않습니다).
+
+```json
+"ai_usage": { "providers": {
+  "claude":      { "enabled": true,  "path": "ai_usage_claude.json" },
+  "chatgpt":     { "enabled": false, "path": "ai_usage_chatgpt.json" },
+  "gemini":      { "enabled": false, "path": "ai_usage_gemini.json" },
+  "antigravity": { "enabled": false, "path": "ai_usage_antigravity.json" }
+} }
+```
+
+파일 형식은 위 `ai_usage.json`과 같습니다. `ai_usage_*.json`은 git에서 제외됩니다.
+
+### 6-2. 날씨·일정 위젯 (키·주소가 없으면 카드 숨김)
+
+비밀값은 프로젝트 폴더의 `.env`에 두세요(git 제외). 서버가 시작할 때 읽습니다.
+
+```dotenv
+OPENWEATHER_API_KEY=발급받은_키           # https://openweathermap.org 무료 키
+DASHBOARD_CALENDAR_ICS_URL=https://...    # 구글 캘린더 설정 → '비공개 주소(iCal 형식)'
+```
+
+위치는 `config.json`의 `widgets.weather.city`(예: `"Seoul"`) 또는 `lat`/`lon`으로 지정합니다.
+날씨는 15분, 일정은 10분마다 별도 스레드가 갱신합니다. 반복 일정(RRULE)은 첫 회차만 보입니다.
+
+## 7. 태블릿 제어
+
+| 기능 | 동작 | 폴백·제한 |
+|---|---|---|
+| 미디어 | Windows 미디어 세션(winrt)으로 곡 정보·제어 | 세션이 없거나 winrt가 없으면 미디어 키 입력(상태는 표시 못 함) |
+| 마이크 | 기본 녹음 장치 음소거 토글 | pycaw 필요 |
+| 출력 장치 | 활성 출력 장치 중 하나를 기본 장치(콘솔·멀티미디어)로 | 통화용 기본 장치는 바꾸지 않음 |
+| 전원 계획 | `powercfg /list`에 있는 계획 사이 전환만 | 계획 생성·삭제·수정 기능 없음 |
+| 빠른 실행 | `config.json` `quick_actions`의 항목 id만 실행 | 항목은 내장 동작(`lock_workstation`, `monitor_off`)에만 연결. 명령어·경로를 받는 경로 없음 |
+
+```json
+"quick_actions": [
+  { "id": "lock",        "label": "화면 잠금",   "action": "lock_workstation" },
+  { "id": "monitor_off", "label": "모니터 끄기", "action": "monitor_off" }
+]
+```
+
+새 동작이 필요하면 `controllers/quick_actions.py`의 `BUILTINS`에 코드로 추가합니다.
+
+## 7-1. 프로세스 종료 안전장치
 
 - UI: *프로세스 종료…* → *종료 확인* 2단계.
 - 서버: `confirm: true` + 현재 이름과 일치하는 `name`이 있어야 하고(PID 재사용 방지),
@@ -197,14 +253,21 @@ GPU는 `nvidia-smi`(NVIDIA)와 Windows GPU 성능 카운터(AMD/Intel 내장 GPU
 
 | 메서드 | 경로 | 본문 | 설명 |
 |---|---|---|---|
-| GET | `/api/state` | – | 전체 상태(센서 없으면 해당 값 `null`, 오류는 `errors`에) |
+| GET | `/api/state?proc_sort=load&proc_group=true&proc_limit=12` | – | 전체 상태(센서 없으면 `null`, 오류는 `errors`). 정렬: `load`/`cpu`/`memory`/`gpu`/`disk` |
+| GET | `/api/breakdown/{cpu\|gpu\|ram}?group=true&gpu=<luid>` | – | 리소스별 전체 프로세스 + 나머지 합계 + 60초 추세 (모달이 열려 있을 때만 호출) |
+| POST | `/api/mic/mute` | `{"muted": true/false}` 또는 생략(토글) | 마이크 음소거 |
+| POST | `/api/audio/output` | `{"id": "<장치 id>"}` | 기본 출력 장치 전환 |
+| POST | `/api/media` | `{"action": "play_pause"\|"next"\|"prev"}` | 미디어 제어 |
+| POST | `/api/power/plan` | `{"guid": "<GUID>"}` | 전원 계획 전환 |
+| POST | `/api/quick/{id}` | – | 빠른 실행(등록된 id만) |
 | POST | `/api/volume` | `{"level": 0-100}` | 볼륨 설정 |
 | POST | `/api/mute` | `{"muted": true/false}` 또는 생략(토글) | 음소거 |
 | GET | `/api/process/{pid}` | – | 프로세스 상세 + `killable`, `block_reason` |
 | POST | `/api/process/kill` | `{"pid": 1234, "name": "notepad.exe", "confirm": true}` | 종료 |
 | GET | `/api/health` | – | 헬스 체크 |
 
-오류 응답: 400(확인 누락) / 401(LAN 토큰) / 403(차단·권한) / 404(없음) / 409(이름 불일치) / 422(값 범위) / 503(볼륨 장치 없음). 500으로 죽지 않습니다.
+LAN 모드에서 모든 POST는 `X-API-Token` 헤더가 필요합니다.
+오류 응답: 400(확인 누락·형식) / 401(LAN 토큰) / 403(차단·권한) / 404(없음·미등록 id) / 409(이름 불일치) / 422(값 범위) / 503(장치 없음). 500으로 죽지 않습니다.
 
 ## 9. 테스트
 
@@ -213,7 +276,8 @@ GPU는 `nvidia-smi`(NVIDIA)와 Windows GPU 성능 카운터(AMD/Intel 내장 GPU
 $env:DASHBOARD_REAL_TESTS="1"; .\.venv\Scripts\python -m pytest -q tests/test_real_hardware.py
 ```
 
-실기 테스트는 볼륨을 바꿨다가 원래 값으로 되돌리고, **테스트가 직접 띄운 notepad.exe만** 종료합니다.
+실기 테스트는 볼륨·마이크·출력 장치·전원 계획을 바꿨다가 **원래 상태로 되돌리고**, 미디어는 재생 중일 때만 일시정지→재개로 왕복합니다.
+프로세스 종료는 **테스트가 직접 띄운 notepad.exe만** 대상으로 하고, 빠른 실행(화면 잠금 등)은 실기에서 실행하지 않습니다.
 
 ## 10. 설정 (`config.json`, 기본값은 `config.example.json`)
 
@@ -227,3 +291,10 @@ $env:DASHBOARD_REAL_TESTS="1"; .\.venv\Scripts\python -m pytest -q tests/test_re
 | `audio.nircmd_path` | `""` | pycaw 실패 시 쓸 nircmd 경로(없으면 PATH 검색) |
 | `process.top_n`, `process.kill_blocklist` | `8`, … | 목록 개수, 추가 차단 항목 |
 | `ai_usage.*` | `file`, `ai_usage.json` | AI 사용량 어댑터 |
+| `disk_path` | `C:\\` | 남은 공간을 표시할 드라이브 |
+| `load_score.weights` | cpu 0.4, memory 0.2, gpu 0.3, disk 0.1 | 종합 부하 가중치(합이 1이 되게 자동 정규화) |
+| `load_score.smooth_seconds`, `disk_ref_mbps`, `badges` | `5`, `50`, … | 이동평균 구간, 디스크 100% 기준, 원인 배지 기준 |
+| `alerts.*` | CPU·GPU 85℃, RAM 90%, C: 10% 미만, 프로세스 CPU 50% 30초 | 경고 기준(`enabled: false`로 끔) |
+| `quick_actions` | 화면 잠금, 모니터 끄기 | 빠른 실행 항목(7절) |
+| `ai_usage.providers.*` | 모두 `enabled: false` | 서비스별 AI 슬롯(6-1절) |
+| `widgets.weather`, `widgets.calendar` | 키·주소 없음 → 숨김 | 날씨·일정(6-2절) |
