@@ -1,0 +1,62 @@
+"""v3 3번 페이지 API: hooks 이벤트 수신(이 PC에서만), 세션 목록, 직접 할 일 체크."""
+import server
+from fastapi.testclient import TestClient
+
+LOCAL = ("127.0.0.1", 50123)
+
+
+def _app(**over):
+    cfg = server.load_config()
+    cfg.update({"mock": True, "lan_mode": False, **over})
+    return server.create_app(cfg)
+
+
+def ev(name, **kw):
+    return {"session_id": "s-test", "cwd": r"C:\work\my-proj", "transcript_path": "", "hook_event_name": name, **kw}
+
+
+def test_events_only_from_localhost():
+    with TestClient(_app(), client=("192.168.0.50", 5000)) as c:
+        assert c.post("/api/claude/events", json=ev("SessionStart")).status_code == 403
+    with TestClient(_app()) as c:  # 기본 TestClient 주소("testclient")도 거부
+        assert c.post("/api/claude/events", json=ev("SessionStart")).status_code == 403
+
+
+def test_event_flow_and_badges():
+    with TestClient(_app(), client=LOCAL) as c:
+        assert c.post("/api/claude/events", json=ev("SessionStart")).json()["state"] == "input"
+        assert c.post("/api/claude/events", json=ev("UserPromptSubmit", prompt="버그 고쳐줘\n자세히")).json()["state"] == "working"
+        before = c.get("/api/badges").json()["claude_waiting"]
+        r = c.post("/api/claude/events", json=ev("Notification", notification_type="permission_prompt", message="Bash 권한 필요"))
+        assert r.json()["state"] == "approval"
+        assert c.get("/api/badges").json()["claude_waiting"] == before + 1
+        s = c.get("/api/claude/sessions/s-test").json()["session"]
+        assert s["project"] == "my-proj" and s["last_prompt"] == "버그 고쳐줘" and s["state"] == "approval"
+        assert c.post("/api/claude/events", json=ev("Stop", last_assistant_message="수정했습니다.\n테스트 통과.")).json()["state"] == "done"
+        d = c.get("/api/claude/sessions").json()
+        assert d["ok"] and any(x["id"] == "s-test" for x in d["sessions"])
+
+
+def test_event_validation():
+    with TestClient(_app(), client=LOCAL) as c:
+        assert c.post("/api/claude/events", json={"hook_event_name": "Stop"}).status_code == 400   # session_id 없음
+        assert c.post("/api/claude/events", json=ev("Bogus")).status_code == 400
+        assert c.post("/api/claude/events", content=b"[1,2]", headers={"content-type": "application/json"}).status_code == 400
+        assert c.post("/api/claude/events", content=b"x" * 70000).status_code == 413
+        assert c.get("/api/claude/sessions/none").status_code == 404
+
+
+def test_lan_mode_needs_token_even_from_localhost():
+    with TestClient(_app(lan_mode=True, api_token="abc"), client=LOCAL) as c:
+        assert c.post("/api/claude/events", json=ev("SessionStart")).status_code == 401
+        assert c.post("/api/claude/events", json=ev("SessionStart"), headers={"X-API-Token": "abc"}).status_code == 200
+
+
+def test_mock_sessions_and_todo(client):
+    d = client.get("/api/claude/sessions").json()
+    assert d["mock"] and d["sessions"] and "today" in d
+    done = next(s for s in d["sessions"] if (s.get("summary") or {}).get("todos"))
+    r = client.post(f"/api/claude/sessions/{done['id']}/todo", json={"index": 0, "done": True})
+    assert r.status_code == 200
+    assert client.get(f"/api/claude/sessions/{done['id']}").json()["session"]["todos_done"][0] is True
+    assert client.post(f"/api/claude/sessions/{done['id']}/todo", json={"index": 99, "done": True}).status_code == 400

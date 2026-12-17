@@ -27,6 +27,7 @@ from pydantic import BaseModel, Field
 
 from collectors.ai_usage import AiProviders, AiUsageService
 from collectors.ai_widget import WidgetUsage
+from collectors.claude_sessions import ClaudeSessions
 from collectors.google_workspace import GoogleWorkspace
 from collectors.process_rank import SORT_KEYS
 from collectors.system_stats import MockProcessStore, SystemSampler
@@ -74,7 +75,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # v3 2번 페이지: 구글 캘린더(읽기 전용)·Tasks. 비밀값은 secrets/credentials.json, secrets/token.json(git 제외)
     "google": {"enabled": True, "secrets_dir": "secrets", "calendars": [], "calendar_cache_s": 300, "tasks_cache_s": 60},
     "schedule": {"hours": [8, 24]},
+    # v3 3·4번 페이지의 AI 요약(Anthropic). 키는 환경 변수 ANTHROPIC_API_KEY 또는 secrets/anthropic_api_key.txt
+    "ai": {"model": "claude-haiku-5-5"},
 }
+
+LOCAL_HOSTS = {"127.0.0.1", "::1", "localhost"}
 
 TRUTHY = {"1", "true", "yes", "on"}
 
@@ -161,6 +166,11 @@ class TaskDoneIn(BaseModel):
     done: bool = True
 
 
+class TodoIn(BaseModel):
+    index: int = Field(..., ge=0, le=200)
+    done: bool
+
+
 class KillIn(BaseModel):
     pid: int = Field(ge=0, le=2**32)
     name: str = ""
@@ -197,6 +207,7 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
     power = PowerController(mock=mock)
     quick = QuickActions(cfg.get("quick_actions"), mock=mock)
     google = GoogleWorkspace(cfg.get("google"), BASE_DIR, mock=mock)
+    claude = ClaudeSessions(cfg, BASE_DIR, mock=mock)
     for e in quick.errors:
         log.warning("quick_actions 설정: %s", e)
 
@@ -213,13 +224,14 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
         widgets.stop()
         audio.close()
         media.close()
+        claude.close()
 
     app = FastAPI(title="desk-dashboard", lifespan=lifespan)
     app.state.cfg, app.state.sampler, app.state.audio, app.state.ai, app.state.procs = cfg, sampler, audio, ai, procs
     app.state.mock_store = store
     app.state.media, app.state.power, app.state.quick = media, power, quick
     app.state.providers, app.state.widgets, app.state.ai_widget = providers, widgets, ai_widget
-    app.state.google = google
+    app.state.google, app.state.claude = google, claude
     app.state.badge_hooks = []  # v3 페이지 모듈이 배지 요약에 값을 더한다(claude_waiting, reentry_card)
 
     # ---- LAN 모드: 모든 변경 요청에 토큰 요구 ----
@@ -326,6 +338,50 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
     @app.post("/api/tasks/done")
     def task_done(body: TaskDoneIn):
         return _google_write(lambda: {**google.set_task_done(body.list_id, body.task_id, body.done), "ok": True})
+
+    # ---- v3 3번 페이지: Claude Code 작업 현황(hooks) ----
+    @app.post("/api/claude/events")
+    async def claude_event(request: Request):
+        """hooks/claude_hook.py가 보내는 이벤트. 이 PC(127.0.0.1)에서 온 요청만 받는다."""
+        host = request.client.host if request.client else ""
+        if host not in LOCAL_HOSTS:
+            return JSONResponse({"ok": False, "error": "이 PC에서 온 요청만 받습니다"}, status_code=403)
+        raw = await request.body()
+        if len(raw) > 64 * 1024:
+            return JSONResponse({"ok": False, "error": "요청이 너무 큽니다"}, status_code=413)
+        try:
+            event = json.loads(raw or b"{}")
+            if not isinstance(event, dict):
+                raise ValueError("JSON 객체가 아닙니다")
+            return claude.ingest(event)
+        except ValueError as e:
+            return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
+
+    @app.get("/api/claude/sessions")
+    def claude_sessions():
+        errors: dict[str, str] = {}
+        d = _safe(claude.list, errors, "claude")
+        if d is None:
+            return JSONResponse({"ok": False, "error": errors.get("claude")}, status_code=503)
+        return {"ok": True, **d, "errors": errors}
+
+    @app.get("/api/claude/sessions/{session_id}")
+    def claude_session(session_id: str):
+        s = claude.get(session_id[:200])
+        if not s:
+            return JSONResponse({"ok": False, "error": "세션을 찾을 수 없습니다"}, status_code=404)
+        return {"ok": True, "session": s}
+
+    @app.post("/api/claude/sessions/{session_id}/todo")
+    def claude_todo(session_id: str, body: TodoIn):
+        try:
+            return {"ok": True, **claude.set_todo(session_id[:200], body.index, body.done)}
+        except ValueError as e:
+            return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
+
+    def _claude_badge(out: dict) -> None:
+        out["claude_waiting"] = claude.waiting_count()
+    app.state.badge_hooks.append(_claude_badge)
 
     @app.get("/api/health")
     def health():
