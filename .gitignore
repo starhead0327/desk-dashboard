@@ -10,3 +10,12 @@ data/ai_usage.local.json
 ai_usage.json
 sandbox/
 ai_usage_*.json
+# v3: 비밀값(구글 OAuth, Anthropic 키)과 로컬 기록(활동·세션 DB)
+secrets/
+data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+token.json
+credentials.json
