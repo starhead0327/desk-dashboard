@@ -162,3 +162,71 @@ USB(선택):
 4. `adb reverse tcp:8000 tcp:8000`
 5. 태블릿 Chrome에서 **`http://localhost:8000`** → ⛶ 버튼으로 전체화면(또는 *홈 화면에 추가*)
 6. USB를 다시 꽂으면 4번을 다시 실행(`start.ps1`이 자동 처리)
+
+## 9. v2 확장 (2026-12-18)
+
+### 9-1. 추가·수정 파일
+
+| 파일 | 변경 |
+|---|---|
+| `collectors/system_stats.py` | GPU 성능 카운터를 프로세스별(사용률·VRAM)로 집계, 프로세스 I/O, 네트워크·디스크 속도, C: 공간, 60초 추세, 프로세스별 60초 기록, `/api/breakdown`용 메서드 |
+| `collectors/process_rank.py` (신규) | 종합 부하 점수(이동평균 + 정규화 가중합), 원인 배지, 앱별 묶기, 정렬, 리소스별 상세 계산 |
+| `collectors/alerts.py` (신규) | 경고 판정(온도·RAM·디스크·프로세스 CPU 지속) + 원인 대상 |
+| `collectors/widgets.py` (신규) | 날씨(OpenWeatherMap)·일정(ICS) 어댑터, 전용 스레드, 키 없으면 null |
+| `collectors/ai_usage.py` | Claude/ChatGPT/Gemini/Antigravity 공통 슬롯(로컬 JSON) |
+| `controllers/windows_audio.py` | 마이크 음소거, 출력 장치 목록·전환, 워커 스레드가 갱신하는 캐시 스냅샷 |
+| `controllers/media.py` (신규) | Windows 미디어 세션(winrt) + 미디어 키 폴백 |
+| `controllers/power.py` (신규) | `powercfg /list` 계획 사이 전환만 |
+| `controllers/quick_actions.py` (신규) | id → 내장 동작 화이트리스트 |
+| `server.py` | 새 엔드포인트, `/api/state` 정렬·묶기·개수 파라미터, `.env` 로더 |
+| `static/index.html` | UI 전면 개편(추세선, 상세 차트·막대 표, 정렬 탭, 제어 카드, 경고) |
+| `tests/test_rank.py`, `test_controls.py`, `test_extensions.py` (신규), 기존 테스트 보강 | mock 82건, 실기 6건 |
+| `requirements-windows.txt` | winrt 패키지 추가 |
+
+### 9-2. 측정 기준과 판단
+
+- **메모리 값**: 프로세스별은 **개인 작업 집합**(작업 관리자 '메모리' 열과 같은 값, `WorkingSetPrivateSize`)을 우선 쓰고,
+  Windows 외 환경의 psutil 폴백에서는 RSS(작업 집합)를 씁니다. 응답의 `memory_source`에 어느 쪽인지 표시합니다.
+  메모리 상세의 *프로세스 밖* 행 = 전체 사용량 − 프로세스 합계(커널·드라이버·캐시 등).
+- **CPU 값**: 직전 1초 동안의 CPU 시간 차이 ÷ 논리 코어 수(작업 관리자와 같은 기준). 정렬과 배지는 5초 이동평균.
+- **GPU 값**: 작업 관리자와 같은 `\GPU Engine(*)\Utilization Percentage` 카운터를 pid·LUID별로 모아,
+  엔진 종류(3D·Copy·VideoDecode 등)별 합 중 최댓값을 씁니다. VRAM은 `\GPU Process Memory(*)\Dedicated Usage`.
+  RTX 카드의 사용률도 nvidia-smi 대신 같은 카운터 값을 우선 쓰고(작업 관리자와 일치), nvidia-smi 값은 `usage_smi`로 남깁니다.
+  nvidia-smi `pmon`/`--query-compute-apps`는 WDDM 노트북에서 프로세스별 값을 주지 않아(`-`, `[N/A]`) 쓰지 않습니다.
+- **디스크(프로세스별)**: `ReadTransferCount + WriteTransferCount` 증가량이라 파일·네트워크·장치 I/O를 모두 포함합니다.
+  작업 관리자 '디스크' 열(ETW 기반, 물리 디스크만)보다 크게 나올 수 있습니다.
+- **종합 부하 점수**: 0–100. CPU% · 메모리 점유율 · GPU% · 디스크(50 MB/s = 100%)를 각각 0–1로 정규화해 가중합(기본 0.4/0.2/0.3/0.1).
+- **경고**: 프로세스 CPU 과부하는 5초 이동평균이 기준(50%) 이상인 상태가 30초 이어질 때. 한 번이라도 기준 밑으로 내려가면 다시 셉니다.
+
+### 9-3. 실측
+
+| 항목 | 결과 |
+|---|---|
+| 샘플러 1회(프로세스 약 390개 + GPU 카운터 + I/O) | 약 21 ms (백그라운드 스레드) |
+| `/api/state` (실제 모드, 서버 내부 측정 20회) | 중앙값 8.7 ms, p95 12.1 ms, 응답 약 7.7 KB |
+| `/api/breakdown/cpu` · `ram` · `gpu` | 중앙값 8.0 · 10.4 · 8.3 ms |
+| 오디오 장치 열거 / 기본 장치 조회 | 75 ms / 16 ms → 요청 경로에서 빼고 캐시(볼륨·마이크 1초, 장치 목록 15초) |
+| 프로세스별 GPU vs `Get-Counter`(같은 구간 동시 측정) | 유휴: 항목별 차이 0.4%p 이하. WebGL 부하(780M): Chrome 9.4% vs 12.3% — 1초 샘플 구간이 조금 어긋난 차이이며 같은 카운터라 평균은 일치 |
+| 어댑터 사용률 vs nvidia-smi | 유휴 0.7% vs 0–1%. nvidia-smi는 자체 샘플링 주기를 써서 순간값이 다를 수 있음 |
+
+### 9-4. 검증한 기능과 폴백
+
+| 기능 | 실기 | 비고 |
+|---|---|---|
+| 프로세스별 GPU·VRAM, 어댑터 2개 분리 | ✅ | RTX 5060(LUID …1471c), 780M(…15de3) |
+| 네트워크·디스크 속도, C: 공간 | ✅ | |
+| 마이크 음소거 | ✅ | 토글 후 **원래 상태(켜짐)로 복원** |
+| 출력 장치 전환 | ✅ | 다른 장치로 전환 → **Samsung USB C 이어폰(콘솔·멀티미디어)으로 복원** 확인 |
+| 전원 계획 | ⚠️ 부분 | 이 PC에는 '균형 조정' 하나뿐이라 실제 전환은 못 함. 같은 계획 재적용 경로만 실기 확인, 전환은 mock으로 검증 |
+| 미디어 | ⚠️ 부분 | winrt 세션 관리자 연결·읽기 확인. 테스트 시점에 재생 중인 미디어가 없어 제어는 실행하지 않음(멈춘 미디어를 갑자기 재생하지 않도록). 제어는 mock으로 검증 |
+| 빠른 실행(잠금·모니터 끄기) | mock만 | 실기에서 실행하면 화면이 잠기거나 꺼지므로 실행하지 않음. API가 id만 받고 미등록 id는 404인 것은 테스트로 확인 |
+| 날씨·일정 | mock만 | 키·주소가 없어 실제 모드에서는 카드가 숨겨짐(의도된 동작) |
+| AI 서비스 슬롯 | mock만 | 실제 모드 기본은 모두 비활성 |
+| UI 배치 | ✅ | CSS 1333×800, 1000×600(P11 2000×1200의 배율 1.5·2)에서 넘침 없음 확인 |
+
+### 9-5. 사용자가 할 일
+
+- (이미 완료) LibreHardwareMonitor 관리자 실행 + Remote Web Server → CPU 온도 표시.
+- 날씨·일정을 쓰려면 `.env`에 `OPENWEATHER_API_KEY`, `DASHBOARD_CALENDAR_ICS_URL`, `config.json`에 `widgets.weather.city`를 넣고 서버를 재시작.
+- 다른 AI 서비스 사용량을 보려면 `config.json` `ai_usage.providers.<이름>.enabled = true`와 `ai_usage_<이름>.json` 파일.
+- 전원 계획을 여러 개 쓰려면 Windows 설정에서 직접 계획을 만들어 두면 대시보드에 나타납니다(대시보드는 만들지 않음).
