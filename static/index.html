@@ -1,0 +1,560 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0b0d12">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Desk Dashboard</title>
+<style>
+  :root {
+    --bg: #0b0d12; --card: #141821; --card2: #1a1f2b; --line: #252b3a;
+    --text: #e8ecf3; --muted: #8a93a6; --dim: #5c6478;
+    --accent: #6ea8fe; --ok: #3ddc97; --warn: #f5c451; --bad: #ff6b6b;
+    --r: 18px; --gap: clamp(8px, 1.1vw, 14px);
+    --fs-xl: clamp(56px, 9.5vh, 112px); --fs-l: clamp(28px, 4.6vh, 48px);
+    --fs-m: clamp(15px, 2.2vh, 20px); --fs-s: clamp(12px, 1.75vh, 15px);
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); overflow: hidden;
+    font-family: system-ui, -apple-system, "Segoe UI", "Noto Sans KR", "Malgun Gothic", Roboto, sans-serif;
+    -webkit-user-select: none; user-select: none; overscroll-behavior: none; touch-action: manipulation; }
+  button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; }
+  .num { font-variant-numeric: tabular-nums; }
+
+  .grid { height: 100vh; height: 100dvh; padding: var(--gap); display: grid; gap: var(--gap);
+    grid-template-columns: 1fr 1fr 1fr 1.25fr; grid-template-rows: 1.1fr .78fr 1.32fr;
+    grid-template-areas: "clock clock ai proc" "vol vol ai proc" "cpu gpu ram proc"; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--r);
+    padding: clamp(12px, 2vh, 20px); min-width: 0; min-height: 0; position: relative; display: flex; flex-direction: column; }
+  .card.tap { transition: transform .08s, background .15s; }
+  .card.tap:active { transform: scale(.985); background: var(--card2); }
+  .label { color: var(--muted); font-size: var(--fs-s); font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
+    display: flex; align-items: center; gap: 8px; }
+  .label .sp { flex: 1; }
+  .badge { font-size: 11px; padding: 2px 8px; border-radius: 99px; background: #2a2f3d; color: var(--muted); text-transform: none; letter-spacing: 0; font-weight: 600; }
+  .badge.warn { background: #3d3218; color: var(--warn); }
+  .badge.bad { background: #3d1c1f; color: var(--bad); }
+  .na { color: var(--dim); }
+
+  /* 시계 */
+  #clock { grid-area: clock; justify-content: space-between; }
+  .time { font-size: var(--fs-xl); font-weight: 300; line-height: 1; letter-spacing: -.02em; }
+  .time small { font-size: .38em; color: var(--muted); margin-left: .2em; font-weight: 400; }
+  .date { font-size: var(--fs-l); font-weight: 500; color: #c9d1e0; margin-top: .3vh; font-size: clamp(18px, 3vh, 30px); }
+  .statusrow { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: var(--fs-s); flex-wrap: wrap; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--dim); }
+  .dot.on { background: var(--ok); box-shadow: 0 0 10px var(--ok); }
+  .dot.off { background: var(--bad); }
+  .iconbtn { width: 48px; height: 48px; border-radius: 14px; background: var(--card2); display: grid; place-items: center; }
+  .iconbtn:active { background: #242b3a; }
+  .iconbtn svg { width: 24px; height: 24px; }
+
+  /* 볼륨 */
+  #vol { grid-area: vol; flex-direction: row; align-items: center; gap: clamp(10px, 1.6vw, 20px); }
+  #muteBtn { width: clamp(64px, 11vh, 92px); height: clamp(64px, 11vh, 92px); border-radius: 20px; background: var(--card2);
+    display: grid; place-items: center; flex: none; border: 1px solid var(--line); }
+  #muteBtn svg { width: 46%; height: 46%; }
+  #muteBtn.muted { background: #3d1c1f; color: var(--bad); border-color: #5a2a2e; }
+  .volmain { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1vh; }
+  .volhead { display: flex; align-items: baseline; gap: 10px; }
+  .volval { font-size: var(--fs-l); font-weight: 600; }
+  .volstep { width: clamp(54px, 9vh, 72px); height: clamp(54px, 9vh, 72px); border-radius: 18px; background: var(--card2);
+    font-size: 30px; font-weight: 300; flex: none; border: 1px solid var(--line); }
+  .volstep:active { background: #242b3a; }
+  input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: clamp(44px, 7vh, 60px); background: transparent; margin: 0; touch-action: none; }
+  input[type=range]::-webkit-slider-runnable-track { height: 16px; border-radius: 99px;
+    background: linear-gradient(90deg, var(--accent) var(--p, 50%), #2a3040 var(--p, 50%)); }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 40px; height: 40px; margin-top: -12px; border-radius: 50%;
+    background: #fff; box-shadow: 0 2px 10px rgba(0,0,0,.5); }
+  input[type=range]::-moz-range-track { height: 16px; border-radius: 99px; background: #2a3040; }
+  input[type=range]::-moz-range-progress { height: 16px; border-radius: 99px; background: var(--accent); }
+  input[type=range]::-moz-range-thumb { width: 40px; height: 40px; border: 0; border-radius: 50%; background: #fff; }
+  #vol.muted input[type=range] { --accent: #59607a; }
+  #vol.disabled { opacity: .55; }
+
+  /* AI 사용량 */
+  #ai { grid-area: ai; }
+  .rings { flex: 1; display: grid; grid-template-rows: 1fr 1fr; gap: 1vh; min-height: 0; }
+  .ring { display: flex; align-items: center; gap: clamp(10px, 1.4vw, 18px); min-height: 0; }
+  .ring svg { height: 100%; max-height: 17vh; aspect-ratio: 1; flex: none; }
+  .ring circle { fill: none; stroke-width: 11; }
+  .ring .bgc { stroke: #252b3a; }
+  .ring .fg { stroke: var(--accent); stroke-linecap: round; transition: stroke-dashoffset .6s ease, stroke .3s; transform: rotate(-90deg); transform-origin: 50% 50%; }
+  .ring text { fill: var(--text); font-size: 26px; font-weight: 600; text-anchor: middle; dominant-baseline: central; }
+  .ringinfo { min-width: 0; }
+  .ringinfo b { display: block; font-size: var(--fs-m); }
+  .ringinfo span { color: var(--muted); font-size: var(--fs-s); }
+
+  /* 시스템 카드 */
+  #cpu { grid-area: cpu; } #gpu { grid-area: gpu; } #ram { grid-area: ram; }
+  .big { font-size: var(--fs-l); font-weight: 600; line-height: 1.1; margin: .8vh 0 .4vh; }
+  .big small { font-size: .5em; color: var(--muted); font-weight: 500; }
+  .sub { color: var(--muted); font-size: var(--fs-s); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .meter { margin-top: auto; display: flex; flex-direction: column; gap: 1.1vh; }
+  .mrow { display: grid; grid-template-columns: 3.2em 1fr 4.2em; align-items: center; gap: 8px; font-size: var(--fs-s); color: var(--muted); }
+  .mrow .v { text-align: right; color: var(--text); font-weight: 600; }
+  .bar { height: 10px; border-radius: 99px; background: #252b3a; overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 0; border-radius: 99px; background: var(--ok); transition: width .5s ease, background .3s; }
+  .chev { position: absolute; right: 14px; top: 12px; color: var(--dim); font-size: 20px; }
+
+  /* 프로세스 */
+  #proc { grid-area: proc; padding-bottom: 8px; }
+  .plist { flex: 1; overflow-y: auto; margin: 1vh -8px 0; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+  .prow { display: grid; grid-template-columns: 1fr 4.4em 5.6em; align-items: center; gap: 8px; width: 100%;
+    min-height: clamp(48px, 7.6vh, 64px); padding: 0 10px; border-radius: 12px; text-align: left; font-size: var(--fs-m); }
+  .prow:active { background: var(--card2); }
+  .prow .n { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .prow .n .lock { color: var(--dim); font-size: .8em; margin-left: 4px; }
+  .prow .c, .prow .m { text-align: right; color: var(--muted); }
+  .prow .c.hot { color: var(--warn); }
+  .phead { color: var(--dim); font-size: 12px; min-height: auto; padding-bottom: 4px; }
+  .phead:active { background: none; }
+
+  /* 오버레이(드로어/모달) */
+  .overlay { position: fixed; inset: 0; background: rgba(4,6,10,.62); display: none; z-index: 10; }
+  .overlay.open { display: block; }
+  .sheet { position: absolute; top: var(--gap); right: var(--gap); bottom: var(--gap); width: min(560px, 52vw);
+    background: #121620; border: 1px solid var(--line); border-radius: 22px; padding: 22px; display: flex; flex-direction: column;
+    box-shadow: -20px 0 60px rgba(0,0,0,.5); animation: slidein .18s ease-out; }
+  .sheet.center { left: 50%; top: 50%; right: auto; bottom: auto; transform: translate(-50%, -50%); width: min(620px, 72vw);
+    max-height: calc(100dvh - 2 * var(--gap)); animation: pop .15s ease-out; }
+  @keyframes slidein { from { transform: translateX(40px); opacity: 0; } }
+  @keyframes pop { from { transform: translate(-50%, -48%) scale(.97); opacity: 0; } }
+  .sheethead { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+  .sheethead h2 { margin: 0; font-size: clamp(20px, 3.4vh, 28px); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sheetbody { overflow-y: auto; flex: 1; min-height: 0; }
+  .kv { display: grid; grid-template-columns: 8.5em 1fr; gap: 10px 14px; font-size: var(--fs-m); }
+  .kv dt { color: var(--muted); } .kv dd { margin: 0; word-break: break-all; }
+  .cores { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; margin-top: 16px; }
+  .core { background: var(--card); border-radius: 12px; padding: 8px 10px; font-size: 13px; color: var(--muted); }
+  .core b { color: var(--text); float: right; }
+  .core .bar { margin-top: 6px; height: 6px; }
+  .gpublock { background: var(--card); border-radius: 16px; padding: 14px 16px; margin-bottom: 12px; }
+  .gpublock h3 { margin: 0 0 10px; font-size: var(--fs-m); }
+  .actions { display: flex; gap: 12px; margin-top: 18px; }
+  .btn { flex: 1; min-height: 60px; border-radius: 16px; background: var(--card2); border: 1px solid var(--line); font-size: var(--fs-m); font-weight: 600; }
+  .btn:active { filter: brightness(1.2); }
+  .btn.danger { background: #4a1d22; border-color: #6b2a30; color: #ffb3b3; }
+  .btn.danger.solid { background: #d64545; color: #fff; border-color: #d64545; }
+  .btn:disabled { opacity: .4; }
+  .note { margin-top: 14px; padding: 12px 14px; border-radius: 12px; background: #1c2130; color: var(--muted); font-size: var(--fs-s); }
+  .note.warn { background: #33291a; color: #f3d28b; }
+  .confirmbox { margin-top: 16px; padding: 16px; border-radius: 16px; background: #2a1518; border: 1px solid #5a2a2e; }
+  .confirmbox p { margin: 0 0 4px; font-size: var(--fs-m); }
+
+  #toast { position: fixed; left: 50%; bottom: 28px; transform: translate(-50%, 30px); background: #222939; border: 1px solid var(--line);
+    padding: 14px 22px; border-radius: 14px; font-size: var(--fs-m); opacity: 0; transition: .2s; z-index: 20; pointer-events: none; max-width: 80vw; }
+  #toast.show { opacity: 1; transform: translate(-50%, 0); }
+  #toast.bad { border-color: #6b2a30; color: #ffb3b3; }
+  input.tok { width: 100%; font: inherit; font-size: var(--fs-m); padding: 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--text); user-select: text; -webkit-user-select: text; }
+
+  @media (orientation: portrait) {
+    html, body { overflow: auto; }
+    .grid { height: auto; grid-template-columns: 1fr 1fr; grid-template-rows: auto;
+      grid-template-areas: "clock clock" "vol vol" "ai ai" "cpu gpu" "ram ram" "proc proc"; }
+    .card { min-height: 180px; } #proc { min-height: 60vh; }
+    .sheet { width: auto; left: var(--gap); }
+  }
+</style>
+</head>
+<body>
+<main class="grid">
+  <section class="card" id="clock">
+    <div class="statusrow">
+      <span class="dot" id="connDot"></span><span id="connText">연결 중…</span>
+      <span class="badge warn" id="mockBadge" hidden>MOCK</span>
+      <span class="badge" id="lanBadge" hidden>LAN</span>
+      <span style="flex:1"></span>
+      <span id="battery" class="num"></span>
+      <button class="iconbtn" id="fsBtn" aria-label="전체화면">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+      </button>
+    </div>
+    <div>
+      <div class="time num" id="time">--:--</div>
+      <div class="date" id="date"></div>
+    </div>
+  </section>
+
+  <section class="card" id="vol">
+    <button id="muteBtn" aria-label="음소거 토글"></button>
+    <div class="volmain">
+      <div class="volhead"><span class="label">볼륨</span><span class="volval num" id="volVal">--</span><span class="sub" id="volInfo"></span></div>
+      <input type="range" id="volSlider" min="0" max="100" step="1" value="0" aria-label="볼륨">
+    </div>
+    <button class="volstep" data-step="-5" aria-label="볼륨 내리기">−</button>
+    <button class="volstep" data-step="5" aria-label="볼륨 올리기">+</button>
+  </section>
+
+  <section class="card" id="ai">
+    <div class="label"><span id="aiTitle">AI 한도</span><span class="sp"></span><span class="badge" id="aiBadge" hidden></span></div>
+    <div class="rings" id="rings"></div>
+  </section>
+
+  <section class="card tap" id="cpu" data-drawer="cpu">
+    <div class="label">CPU</div><span class="chev">›</span>
+    <div class="big num" id="cpuUse">--</div>
+    <div class="sub" id="cpuSub"></div>
+    <div class="meter">
+      <div class="mrow"><span>사용</span><div class="bar"><i id="cpuUseBar"></i></div><span class="v num" id="cpuUseV">--</span></div>
+      <div class="mrow"><span>온도</span><div class="bar"><i id="cpuTempBar"></i></div><span class="v num" id="cpuTempV">--</span></div>
+    </div>
+  </section>
+
+  <section class="card tap" id="gpu" data-drawer="gpu">
+    <div class="label">GPU</div><span class="chev">›</span>
+    <div class="big num" id="gpuUse">--</div>
+    <div class="sub" id="gpuSub"></div>
+    <div class="meter">
+      <div class="mrow"><span>사용</span><div class="bar"><i id="gpuUseBar"></i></div><span class="v num" id="gpuUseV">--</span></div>
+      <div class="mrow"><span>온도</span><div class="bar"><i id="gpuTempBar"></i></div><span class="v num" id="gpuTempV">--</span></div>
+    </div>
+  </section>
+
+  <section class="card tap" id="ram" data-drawer="ram">
+    <div class="label">RAM</div><span class="chev">›</span>
+    <div class="big num" id="ramUse">--</div>
+    <div class="sub" id="ramSub"></div>
+    <div class="meter">
+      <div class="mrow"><span>사용</span><div class="bar"><i id="ramBar"></i></div><span class="v num" id="ramV">--</span></div>
+      <div class="mrow"><span>스왑</span><div class="bar"><i id="swapBar"></i></div><span class="v num" id="swapV">--</span></div>
+    </div>
+  </section>
+
+  <section class="card" id="proc">
+    <div class="label"><span>프로세스</span><span class="badge num" id="procCount"></span><span class="sp"></span><span style="text-transform:none;letter-spacing:0">CPU 순</span></div>
+    <div class="plist" id="plist">
+      <div class="prow phead"><span>이름</span><span class="c">CPU</span><span class="m">메모리</span></div>
+    </div>
+  </section>
+</main>
+
+<div class="overlay" id="overlay"><div class="sheet" id="sheet"></div></div>
+<div id="toast"></div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const isNum = (v) => typeof v === "number" && isFinite(v);
+const fmt = (v, unit = "", d = 0) => isNum(v) ? v.toFixed(d) + unit : "N/A";
+const level = (p, warn = 60, bad = 85) => !isNum(p) ? "var(--dim)" : p >= bad ? "var(--bad)" : p >= warn ? "var(--warn)" : "var(--ok)";
+
+// ---------- 토큰(LAN 모드) ----------
+const qs = new URLSearchParams(location.search);
+if (qs.get("token")) { localStorage.setItem("dd_token", qs.get("token")); history.replaceState(null, "", location.pathname); }
+const token = () => localStorage.getItem("dd_token") || "";
+
+async function api(path, body) {
+  const opt = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json", "X-API-Token": token() }, body: JSON.stringify(body) };
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 6000);
+  try {
+    const r = await fetch(path, { ...opt, signal: ctl.signal, cache: "no-store" });
+    let data = {}; try { data = await r.json(); } catch (_) {}
+    if (r.status === 401) openToken();
+    return { ok: r.ok && data.ok !== false, status: r.status, data };
+  } catch (e) {
+    return { ok: false, status: 0, data: { error: "서버에 연결할 수 없습니다" } };
+  } finally { clearTimeout(t); }
+}
+
+let toastTimer;
+function toast(msg, bad = false) {
+  const t = $("toast"); t.textContent = msg; t.className = "show" + (bad ? " bad" : "");
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.className = "", 2600);
+}
+
+// ---------- 시계 ----------
+const dateFmt = new Intl.DateTimeFormat("ko-KR", { month: "long", day: "numeric", weekday: "long" });
+function tick() {
+  const n = new Date();
+  const hh = String(n.getHours()).padStart(2, "0"), mm = String(n.getMinutes()).padStart(2, "0"), ss = String(n.getSeconds()).padStart(2, "0");
+  $("time").innerHTML = `${hh}:${mm}<small>${ss}</small>`;
+  $("date").textContent = dateFmt.format(n);
+}
+tick(); setInterval(tick, 1000);
+
+$("fsBtn").onclick = () => {
+  const d = document;
+  if (d.fullscreenElement) d.exitFullscreen?.(); else d.documentElement.requestFullscreen?.().catch(() => toast("전체화면을 지원하지 않습니다", true));
+};
+// 화면 꺼짐 방지 (localhost / https 에서만 동작)
+let wakeLock = null;
+async function keepAwake() { try { if ("wakeLock" in navigator && !wakeLock) { wakeLock = await navigator.wakeLock.request("screen"); wakeLock.onrelease = () => wakeLock = null; } } catch (_) {} }
+document.addEventListener("pointerdown", keepAwake, { once: true });
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") keepAwake(); });
+
+// ---------- 볼륨 ----------
+const ICON_VOL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></svg>';
+const ICON_MUTE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="m23 9-6 6M17 9l6 6"/></svg>';
+const slider = $("volSlider");
+let volLockUntil = 0, dragging = false, sendTimer = null, pendingLevel = null, sending = false, volState = null;
+
+function paintVol(level, muted) {
+  if (isNum(level)) { slider.value = level; $("volVal").textContent = level + "%"; }
+  else $("volVal").textContent = "--";
+  slider.style.setProperty("--p", (isNum(level) ? level : 0) + "%");
+  $("vol").classList.toggle("muted", !!muted);
+  $("muteBtn").classList.toggle("muted", !!muted);
+  $("muteBtn").innerHTML = muted ? ICON_MUTE : ICON_VOL;
+}
+async function flushVolume() {
+  if (sending || pendingLevel == null) return;
+  sending = true; const lv = pendingLevel; pendingLevel = null;
+  const r = await api("/api/volume", { level: lv });
+  sending = false;
+  if (!r.ok) toast(r.data.error || "볼륨 변경 실패", true);
+  if (pendingLevel != null) flushVolume();
+}
+function queueVolume(lv) {
+  lv = Math.max(0, Math.min(100, Math.round(lv)));
+  paintVol(lv, volState?.muted); pendingLevel = lv; volLockUntil = Date.now() + 1500;
+  clearTimeout(sendTimer); sendTimer = setTimeout(flushVolume, 120);
+}
+slider.addEventListener("pointerdown", () => { dragging = true; });
+window.addEventListener("pointerup", () => { if (dragging) { dragging = false; volLockUntil = Date.now() + 1500; } });
+slider.addEventListener("input", () => queueVolume(+slider.value));
+document.querySelectorAll(".volstep").forEach(b => b.onclick = () => queueVolume(+slider.value + +b.dataset.step));
+$("muteBtn").onclick = async () => {
+  const target = !(volState && volState.muted);
+  paintVol(+slider.value, target); volLockUntil = Date.now() + 1500;
+  const r = await api("/api/mute", { muted: target });
+  if (r.ok) { volState = r.data; paintVol(r.data.level ?? +slider.value, r.data.muted); }
+  else toast(r.data.error || "음소거 변경 실패", true);
+};
+function renderVolume(v) {
+  const box = $("vol");
+  if (!v || !v.available) {
+    box.classList.add("disabled"); $("volInfo").textContent = v?.error ? "사용 불가: " + v.error : "사용 불가";
+    $("volVal").textContent = "N/A"; return;
+  }
+  box.classList.remove("disabled");
+  $("volInfo").textContent = v.backend === "nircmd" ? "nircmd (마지막 설정값)" : "";
+  volState = v;
+  if (dragging || sending || Date.now() < volLockUntil) return;
+  paintVol(v.level, v.muted);
+}
+
+// ---------- AI 사용량 ----------
+const C = 2 * Math.PI * 48;
+function untilText(iso) {
+  if (!iso) return "";
+  const ms = new Date(iso) - Date.now(); if (!isFinite(ms)) return "";
+  if (ms <= 0) return "곧 초기화";
+  const m = Math.round(ms / 60000), d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60), mm = m % 60;
+  return (d ? `${d}일 ${h}시간` : h ? `${h}시간 ${mm}분` : `${mm}분`) + " 후 초기화";
+}
+function ringEl(key) {
+  let r = document.querySelector(`.ring[data-k="${key}"]`);
+  if (r) return r;
+  r = el("div", "ring"); r.dataset.k = key;
+  r.innerHTML = `<svg viewBox="0 0 120 120"><circle class="bgc" cx="60" cy="60" r="48"/><circle class="fg" cx="60" cy="60" r="48" stroke-dasharray="${C}" stroke-dashoffset="${C}"/><text x="60" y="60">--</text></svg><div class="ringinfo"><b></b><span></span></div>`;
+  $("rings").appendChild(r); return r;
+}
+function renderAi(a) {
+  const badge = $("aiBadge");
+  if (!a || !a.available) { $("aiTitle").textContent = "AI 한도"; badge.hidden = false; badge.className = "badge bad"; badge.textContent = "데이터 없음"; return; }
+  $("aiTitle").textContent = `${a.provider || "AI"} 한도` + (a.plan ? ` · ${a.plan}` : "");
+  const tag = a.source === "sample" ? "샘플 데이터" : a.source === "mock" ? "MOCK" : a.stale ? "오래된 데이터" : "";
+  badge.hidden = !tag; badge.textContent = tag; badge.className = "badge" + (a.stale || a.source === "sample" ? " warn" : "");
+  badge.title = a.error || "";
+  for (const key of ["session", "weekly"]) {
+    const m = a[key]; const r = ringEl(key);
+    const p = m && isNum(m.percent) ? m.percent : null;
+    const fg = r.querySelector(".fg");
+    fg.style.strokeDashoffset = C * (1 - (p ?? 0) / 100); fg.style.stroke = level(p, 70, 90);
+    r.querySelector("text").textContent = p == null ? "N/A" : Math.round(p) + "%";
+    r.querySelector("b").textContent = (m?.label || (key === "session" ? "세션" : "주간")) + (m && isNum(m.used) && isNum(m.limit) ? ` ${m.used}/${m.limit}${m.unit && m.unit !== "%" ? " " + m.unit : ""}` : "");
+    r.querySelector("span").textContent = m ? untilText(m.resets_at) : "데이터 없음";
+  }
+}
+
+// ---------- 시스템 카드 ----------
+function bar(id, p, warn, bad) { const b = $(id); b.style.width = (isNum(p) ? Math.max(0, Math.min(100, p)) : 0) + "%"; b.style.background = level(p, warn, bad); }
+function tempPct(t) { return isNum(t) ? Math.max(0, Math.min(100, (t - 30) / (100 - 30) * 100)) : null; } // 30–100℃ → 0–100%
+function setText(id, text, na) { const e = $(id); e.textContent = text; e.classList.toggle("na", !!na); }
+
+function renderCpu(c) {
+  setText("cpuUse", c && isNum(c.usage) ? c.usage.toFixed(0) + "%" : "N/A", !c);
+  $("cpuSub").textContent = c ? [c.name, isNum(c.freq_mhz) ? (c.freq_mhz / 1000).toFixed(2) + " GHz" : null].filter(Boolean).join(" · ") : "";
+  bar("cpuUseBar", c?.usage); setText("cpuUseV", fmt(c?.usage, "%"));
+  bar("cpuTempBar", tempPct(c?.temp), 57, 79); setText("cpuTempV", isNum(c?.temp) ? c.temp.toFixed(0) + "℃" : "N/A", !isNum(c?.temp));
+}
+function renderGpu(gs) {
+  const g = gs && gs[0];
+  setText("gpuUse", g && isNum(g.usage) ? g.usage.toFixed(0) + "%" : "N/A", !g);
+  const others = (gs || []).slice(1).map(x => `${shortGpu(x.name)} ${fmt(x.usage, "%")}`);
+  $("gpuSub").textContent = g ? [shortGpu(g.name), ...others].join(" · ") : "GPU 정보 없음";
+  bar("gpuUseBar", g?.usage); setText("gpuUseV", fmt(g?.usage, "%"));
+  bar("gpuTempBar", tempPct(g?.temp), 57, 79); setText("gpuTempV", isNum(g?.temp) ? g.temp.toFixed(0) + "℃" : "N/A", !isNum(g?.temp));
+}
+const shortGpu = (n) => (n || "GPU").replace(/^(NVIDIA|AMD|Intel\(R\))\s+/i, "").replace(/GeForce\s+/i, "").replace(/ Laptop GPU/i, "").replace(/.*w\/\s*/i, "");
+function renderRam(r) {
+  setText("ramUse", r && isNum(r.used_gb) ? r.used_gb.toFixed(1) : "N/A", !r);
+  if (r && isNum(r.total_gb)) $("ramUse").insertAdjacentHTML("beforeend", ` <small>/ ${r.total_gb.toFixed(0)} GB</small>`);
+  $("ramSub").textContent = r && isNum(r.available_gb) ? `사용 가능 ${r.available_gb.toFixed(1)} GB` : "";
+  bar("ramBar", r?.usage, 75, 90); setText("ramV", fmt(r?.usage, "%"));
+  bar("swapBar", r?.swap_usage, 50, 80); setText("swapV", fmt(r?.swap_usage, "%"));
+}
+function renderBattery(b) {
+  $("battery").textContent = b && isNum(b.percent) ? `${b.plugged ? "⚡" : "🔋"} ${b.percent.toFixed(0)}%` : "";
+}
+
+// ---------- 프로세스 ----------
+let procTouchUntil = 0; // 손가락이 목록 위에 있는 동안은 행을 다시 그리지 않는다(탭 유실 방지)
+$("plist").addEventListener("pointerdown", () => procTouchUntil = Date.now() + 10000);
+window.addEventListener("pointerup", () => { if (procTouchUntil) procTouchUntil = Date.now() + 400; });
+function renderProcs(list, count) {
+  $("procCount").textContent = isNum(count) ? count + "개" : "";
+  if (Date.now() < procTouchUntil) return;
+  const box = $("plist");
+  const rows = (list || []).map(p => {
+    const b = el("button", "prow");
+    const n = el("span", "n", p.name || "?");
+    if (p.killable === false) n.appendChild(el("span", "lock", "🔒"));
+    const c = el("span", "c num" + (p.cpu >= 20 ? " hot" : ""), fmt(p.cpu, "%", 1));
+    const m = el("span", "m num", isNum(p.mem_mb) ? (p.mem_mb >= 1024 ? (p.mem_mb / 1024).toFixed(1) + " GB" : p.mem_mb.toFixed(0) + " MB") : "N/A");
+    b.append(n, c, m);
+    b.onclick = () => openProcess(p);
+    return b;
+  });
+  box.replaceChildren(box.firstElementChild, ...rows);
+  if (!rows.length) box.appendChild(el("div", "note", "프로세스 정보를 가져올 수 없습니다."));
+}
+
+// ---------- 오버레이 ----------
+let drawer = null; // {type, pid?}
+const sheet = $("sheet"), overlay = $("overlay");
+function openSheet(type, center = false) { drawer = { type }; sheet.className = "sheet" + (center ? " center" : ""); overlay.classList.add("open"); }
+function closeSheet() { drawer = null; overlay.classList.remove("open"); sheet.replaceChildren(); }
+overlay.addEventListener("click", (e) => { if (e.target === overlay) closeSheet(); });
+function head(title, badgeText) {
+  const h = el("div", "sheethead"); h.appendChild(el("h2", null, title));
+  if (badgeText) h.appendChild(el("span", "badge", badgeText));
+  const x = el("button", "iconbtn"); x.setAttribute("aria-label", "닫기"); x.textContent = "✕"; x.style.fontSize = "20px"; x.onclick = closeSheet;
+  h.appendChild(x); return h;
+}
+function kv(pairs) {
+  const dl = el("dl", "kv");
+  for (const [k, v] of pairs) { dl.appendChild(el("dt", null, k)); const dd = el("dd", null, v == null || v === "" ? "N/A" : String(v)); if (v == null || v === "") dd.className = "na"; dl.appendChild(dd); }
+  return dl;
+}
+document.querySelectorAll("[data-drawer]").forEach(c => c.onclick = () => { openSheet(c.dataset.drawer); renderDrawer(); });
+
+function renderDrawer() {
+  if (!drawer || !last) return;
+  const s = last;
+  if (drawer.type === "cpu") {
+    const c = s.cpu || {};
+    const body = el("div", "sheetbody");
+    body.appendChild(kv([["모델", c.name], ["사용률", fmt(c.usage, "%", 1)], ["클럭", isNum(c.freq_mhz) ? (c.freq_mhz / 1000).toFixed(2) + " GHz" : null],
+      ["코어/스레드", c.cores && c.threads ? `${c.cores} / ${c.threads}` : null], ["온도", isNum(c.temp) ? c.temp.toFixed(1) + " ℃" : null], ["온도 소스", c.temp_source]]));
+    if (!isNum(c.temp)) body.appendChild(el("div", "note warn", "CPU 온도 센서를 읽지 못했습니다. PC에서 LibreHardwareMonitor를 관리자 권한으로 실행해 두면 표시됩니다. " + (s.errors?.temps ? "(" + s.errors.temps + ")" : "")));
+    const cores = el("div", "cores");
+    (c.per_core || []).forEach((v, i) => {
+      const d = el("div", "core"); d.append(`#${i}`, el("b", "num", fmt(v, "%")));
+      const b = el("div", "bar"); const f = el("i"); f.style.width = (v || 0) + "%"; f.style.background = level(v); b.appendChild(f); d.appendChild(b); cores.appendChild(d);
+    });
+    body.appendChild(cores);
+    sheet.replaceChildren(head("CPU 상세"), body);
+  } else if (drawer.type === "gpu") {
+    const body = el("div", "sheetbody");
+    if (!s.gpu?.length) body.appendChild(el("div", "note warn", "GPU 정보를 가져오지 못했습니다."));
+    for (const g of s.gpu || []) {
+      const blk = el("div", "gpublock"); blk.appendChild(el("h3", null, g.name));
+      blk.appendChild(kv([["사용률", fmt(g.usage, "%", 0)], ["온도", isNum(g.temp) ? g.temp.toFixed(0) + " ℃" : null],
+        ["VRAM", isNum(g.mem_used_mb) && isNum(g.mem_total_mb) ? `${(g.mem_used_mb / 1024).toFixed(1)} / ${(g.mem_total_mb / 1024).toFixed(1)} GB` : isNum(g.mem_total_mb) ? `전용 ${g.mem_total_mb.toFixed(0)} MB` : null],
+        ["전력", isNum(g.power_w) ? g.power_w.toFixed(1) + " W" : null], ["클럭", isNum(g.clock_mhz) ? g.clock_mhz.toFixed(0) + " MHz" : null],
+        ["팬", isNum(g.fan_pct) ? g.fan_pct.toFixed(0) + "%" : null], ["소스", g.source + (g.temp_source ? ` / 온도 ${g.temp_source}` : "")]]));
+      body.appendChild(blk);
+    }
+    const ge = Object.entries(s.errors || {}).filter(([k]) => k.startsWith("gpu"));
+    if (ge.length) body.appendChild(el("div", "note", ge.map(([k, v]) => `${k}: ${v}`).join("\n")));
+    sheet.replaceChildren(head("GPU 상세"), body);
+  } else if (drawer.type === "ram") {
+    const r = s.ram || {};
+    const body = el("div", "sheetbody");
+    body.appendChild(kv([["전체", fmt(r.total_gb, " GB", 1)], ["사용 중", fmt(r.used_gb, " GB", 1)], ["사용 가능", fmt(r.available_gb, " GB", 1)],
+      ["사용률", fmt(r.usage, "%", 1)], ["스왑(페이지 파일)", isNum(r.swap_total_gb) ? `${fmt(r.swap_used_gb, "", 1)} / ${fmt(r.swap_total_gb, " GB", 1)}` : null], ["스왑 사용률", fmt(r.swap_usage, "%", 1)]]));
+    sheet.replaceChildren(head("메모리 상세"), body);
+  }
+}
+
+// ---------- 프로세스 상세 + 종료 ----------
+async function openProcess(p) {
+  openSheet("proc", true); drawer.pid = p.pid;
+  sheet.replaceChildren(head(p.name, "PID " + p.pid), el("div", "note", "불러오는 중…"));
+  const r = await api("/api/process/" + p.pid);
+  if (!drawer || drawer.pid !== p.pid) return;
+  if (!r.ok) { sheet.replaceChildren(head(p.name, "PID " + p.pid), el("div", "note warn", r.data.error || "프로세스 정보를 가져올 수 없습니다 (이미 종료되었을 수 있음).")); return; }
+  renderProcess(r.data, false);
+}
+function renderProcess(d, confirming) {
+  const body = el("div", "sheetbody");
+  body.appendChild(kv([["PID", d.pid], ["CPU", fmt(d.cpu, "%", 1)], ["메모리(개인)", isNum(d.mem_mb) ? d.mem_mb.toFixed(1) + " MB" : null],
+    ["작업 집합", isNum(d.working_set_mb) ? d.working_set_mb.toFixed(1) + " MB" : null], ["상태", d.status], ["경로", d.exe],
+    ["사용자", d.username], ["스레드", d.threads], ["시작", d.started_at ? d.started_at.replace("T", " ") : null]]));
+  if (!d.killable) body.appendChild(el("div", "note warn", "🔒 종료할 수 없습니다: " + (d.block_reason || "보호된 프로세스")));
+  const actions = el("div", "actions");
+  if (!confirming) {
+    const close = el("button", "btn", "닫기"); close.onclick = closeSheet;
+    const kill = el("button", "btn danger", "프로세스 종료…"); kill.disabled = !d.killable; kill.onclick = () => renderProcess(d, true);
+    actions.append(close, kill);
+  } else {
+    const box = el("div", "confirmbox");
+    box.appendChild(el("p", null, `정말 '${d.name}' (PID ${d.pid})을(를) 종료할까요?`));
+    box.appendChild(el("div", "sub", "저장하지 않은 작업은 사라집니다. 이 작업은 되돌릴 수 없습니다."));
+    body.appendChild(box);
+    const cancel = el("button", "btn", "취소"); cancel.onclick = () => renderProcess(d, false);
+    const ok = el("button", "btn danger solid", "종료 확인");
+    ok.onclick = async () => {
+      ok.disabled = true; ok.textContent = "종료 중…";
+      const r = await api("/api/process/kill", { pid: d.pid, name: d.name, confirm: true });
+      if (r.ok) { toast(`${d.name} 종료됨`); closeSheet(); poll(true); }
+      else { toast(r.data.error || "종료 실패", true); renderProcess(d, false); }
+    };
+    actions.append(cancel, ok);
+  }
+  body.appendChild(actions);
+  sheet.replaceChildren(head(d.name || "프로세스", "PID " + d.pid), body);
+}
+
+// ---------- 토큰 입력 ----------
+function openToken() {
+  if (drawer?.type === "token") return;
+  openSheet("token", true);
+  const body = el("div", "sheetbody");
+  body.appendChild(el("p", "sub", "LAN 모드에서는 제어 요청에 API 토큰이 필요합니다. config.json의 api_token 값을 입력하세요."));
+  const inp = el("input", "tok"); inp.type = "password"; inp.placeholder = "API 토큰"; inp.value = token();
+  const actions = el("div", "actions");
+  const save = el("button", "btn", "저장"); save.onclick = () => { localStorage.setItem("dd_token", inp.value.trim()); closeSheet(); toast("토큰 저장됨"); };
+  actions.appendChild(save); body.append(inp, actions);
+  sheet.replaceChildren(head("API 토큰"), body);
+}
+
+// ---------- 폴링 ----------
+let last = null, pollMs = 1500, pollTimer = null, failCount = 0;
+function setConn(ok) {
+  $("connDot").className = "dot " + (ok ? "on" : "off");
+  $("connText").textContent = ok ? "실시간" : failCount > 2 ? "연결 끊김 — 재시도 중" : "재연결 중…";
+}
+async function poll(once = false) {
+  if (!once) clearTimeout(pollTimer);
+  const r = await api("/api/state");
+  if (r.ok) {
+    failCount = 0; last = r.data; setConn(true);
+    pollMs = Math.max(1000, Math.min(5000, r.data.poll_interval_ms || 1500));
+    $("mockBadge").hidden = !r.data.mock; $("lanBadge").hidden = !r.data.lan_mode;
+    renderCpu(r.data.cpu); renderGpu(r.data.gpu); renderRam(r.data.ram); renderBattery(r.data.battery);
+    renderVolume(r.data.volume); renderAi(r.data.ai_usage); renderProcs(r.data.processes, r.data.process_count);
+    if (drawer && ["cpu", "gpu", "ram"].includes(drawer.type)) renderDrawer();
+  } else { failCount++; setConn(false); }
+  if (!once) pollTimer = setTimeout(poll, document.hidden ? 5000 : (r.ok ? pollMs : Math.min(5000, 1000 * failCount)));
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
+paintVol(null, false);
+poll();
+</script>
+</body>
+</html>
