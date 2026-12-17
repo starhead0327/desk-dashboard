@@ -119,3 +119,32 @@ def test_dotenv_loader(tmp_path, monkeypatch):
     assert os.environ["EXISTING"] == "old" and "EXISTING" not in loaded
     monkeypatch.delenv("OPENWEATHER_API_KEY")
     monkeypatch.delenv("DASHBOARD_X")
+
+
+def test_ics_unescape_and_valarm():
+    from collectors.widgets import _ics_unescape
+    assert _ics_unescape("a\\\\nb") == "a\\nb"      # 이스케이프된 역슬래시 뒤의 n은 줄바꿈이 아님
+    assert _ics_unescape("x\\, y\\; z\\nw") == "x, y; z w"
+    now = datetime(2026, 12, 18, 10, 0).astimezone()
+    ics = "BEGIN:VEVENT\nDTSTART:20261218T120000\nBEGIN:VALARM\nSUMMARY:알람\nEND:VALARM\nSUMMARY:진짜 제목\nEND:VEVENT"
+    assert parse_ics(ics, now=now)[0]["title"] == "진짜 제목"
+
+
+def test_power_stale_refresh_does_not_overwrite(monkeypatch):
+    from controllers.power import PowerController
+    p = PowerController(mock=True)
+    p.state()
+    target = next(x["guid"] for x in p.state()["plans"] if not x["active"])
+    old = p._read()  # 전환 전 목록
+    orig_read = p._read
+    calls = {"n": 0}
+
+    def slow_read():
+        calls["n"] += 1
+        if calls["n"] == 1:  # 백그라운드 조회가 전환 전 값을 읽은 상태로 늦게 끝나는 상황
+            p.set_plan(target)
+            return old
+        return orig_read()
+    monkeypatch.setattr(p, "_read", slow_read)
+    p._refresh()
+    assert p.state()["active"] == target

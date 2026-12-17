@@ -62,7 +62,16 @@ class WeatherAdapter:
 
 # ---------------- 일정(ICS) ----------------
 def _ics_unescape(s: str) -> str:
-    return s.replace("\\n", " ").replace("\\N", " ").replace("\\,", ",").replace("\\;", ";").replace("\\\\", "\\")
+    out, i = [], 0
+    while i < len(s):
+        if s[i] == "\\" and i + 1 < len(s):
+            nxt = s[i + 1]
+            out.append(" " if nxt in "nN" else nxt)  # \n → 공백, \, \; \\ → 그 문자
+            i += 2
+        else:
+            out.append(s[i])
+            i += 1
+    return "".join(out)
 
 
 def _ics_time(prop: str, value: str) -> tuple[Optional[datetime], bool]:
@@ -85,6 +94,7 @@ def parse_ics(text: str, now: Optional[datetime] = None, days: int = 2, limit: i
     text = re.sub(r"\r?\n[ \t]", "", text)  # 줄 접기 풀기
     events = []
     for block in re.findall(r"BEGIN:VEVENT(.*?)END:VEVENT", text, flags=re.S):
+        block = re.sub(r"BEGIN:VALARM.*?END:VALARM", "", block, flags=re.S)  # 알람의 SUMMARY 등은 제외
         props: dict[str, tuple[str, str]] = {}
         for line in block.splitlines():
             if ":" not in line:

@@ -83,8 +83,13 @@ def test_aggregate_engines_per_process():
         "pid_2_luid_0x00000000_0x00015DE3_phys_0_eng_0_engtype_3D": 0.0,
     }
     adapters, procs = ss.aggregate_engines(vals)
-    assert adapters["luid_0x00000000_0x0001471c"] == 35.0
-    assert procs == {1: {"luid_0x00000000_0x0001471c": 35.0}}  # 0%는 제외
+    # 엔진(eng_N) 단위로 보고 최댓값: 같은 3D 종류라도 eng_0(30)과 eng_1(5)은 더하지 않는다
+    assert adapters["luid_0x00000000_0x0001471c"] == 30.0
+    assert procs == {1: {"luid_0x00000000_0x0001471c": 30.0}}  # 0%는 제외
+    # 여러 프로세스가 같은 엔진을 쓰면 그 엔진에서 합산
+    two = {"pid_1_luid_0x0_0x1_phys_0_eng_0_engtype_3D": 20.0, "pid_2_luid_0x0_0x1_phys_0_eng_0_engtype_3D": 15.0,
+           "pid_2_luid_0x0_0x1_phys_0_eng_3_engtype_Copy": 30.0}
+    assert ss.aggregate_engines(two)[0] == {"luid_0x0_0x1": 35.0}
     mem = ss.aggregate_process_memory({"pid_7_luid_0x00000000_0x0001471C_phys_0": 512 * 2**20, "x": 1})
     assert mem == {7: {"luid_0x00000000_0x0001471c": 512.0}}
 
@@ -110,3 +115,35 @@ def test_mock_sampler_breakdown_and_view():
     assert chrome["count"] == 3
     hist = s.process_history(chrome["pid"])
     assert len(hist["cpu"]) == 2
+
+
+def test_history_to_dict_while_adding_keys():
+    import threading
+    h = ss.History(5)
+    stop = threading.Event()
+
+    def writer():
+        i = 0
+        while not stop.is_set():
+            h.add(f"k{i % 500}", i)
+            i += 1
+    t = threading.Thread(target=writer)
+    t.start()
+    try:
+        for _ in range(3000):
+            h.to_dict()  # 키가 추가되는 중에도 RuntimeError 없이 순회
+    finally:
+        stop.set()
+        t.join()
+
+
+def test_gpu_counters_detect_changed_luid():
+    class FakeWin:
+        adapters = [{"luid": "luid_old", "vendor": "amd", "name": "x", "dedicated_mb": 0}]
+
+        def read(self):
+            return {"gpus": [], "proc_util": {}, "proc_vram": {}, "stale_luids": True}
+    g = ss.GpuCollector({"nvidia_smi": False})
+    g._win = FakeWin()
+    g.read_fast()
+    assert g._win is None  # 다음 주기에 카운터를 새로 만든다

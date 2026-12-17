@@ -327,20 +327,21 @@ def dxgi_adapters() -> list[dict]:
 # ============================================================
 _LUID_RE = re.compile(r"(luid_0x[0-9a-fA-F]+_0x[0-9a-fA-F]+)")
 _PID_RE = re.compile(r"pid_(\d+)_")
-_ENG_RE = re.compile(r"engtype_(.+)$")
+_ENG_RE = re.compile(r"(phys_\d+_eng_\d+)_engtype_(.+)$")
 
 
 def aggregate_engines(values: dict[str, float]) -> tuple[dict[str, float], dict[int, dict[str, float]]]:
     """GPU Engine 카운터(인스턴스: pid_X_luid_Y_phys_0_eng_N_engtype_T) →
     (어댑터별 사용률, 프로세스별 {luid: 사용률}).
-    작업 관리자와 같이 엔진 종류별로 합산한 뒤 그중 최댓값을 사용률로 쓴다."""
+    작업 관리자처럼 엔진(phys·eng 번호) 단위로 합산한 뒤 그중 최댓값을 사용률로 쓴다.
+    (같은 종류의 엔진이 여러 개여도 서로 더하지 않는다.)"""
     per_adapter: dict[str, dict[str, float]] = {}
     per_proc: dict[tuple[int, str], dict[str, float]] = {}
     for inst, v in values.items():
         lm, em = _LUID_RE.search(inst), _ENG_RE.search(inst)
         if not lm or not em:
             continue
-        luid, eng, val = lm.group(1).lower(), em.group(1), float(v or 0)
+        luid, eng, val = lm.group(1).lower(), em.group(1), float(v or 0)  # eng = phys_P_eng_N
         a = per_adapter.setdefault(luid, {})
         a[eng] = a.get(eng, 0.0) + val
         pm = _PID_RE.search(inst)
@@ -426,7 +427,9 @@ class WindowsGpuCounters:
                          "mem_used_mb": amem.get(luid), "shared_used_mb": ashared.get(luid),
                          "mem_total_mb": _r(a["dedicated_mb"], 0) or None,
                          "power_w": None, "fan_pct": None, "clock_mhz": None, "source": "perf-counter"})
-        return {"gpus": gpus, "proc_util": proc_util, "proc_vram": proc_vram}
+        # 드라이버 재시작 등으로 LUID가 바뀌면 카운터에는 값이 있는데 어댑터와 하나도 안 맞는다 → 재생성 신호
+        stale = bool(util) and bool(self.adapters) and not any(a["luid"] in util for a in self.adapters)
+        return {"gpus": gpus, "proc_util": proc_util, "proc_vram": proc_vram, "stale_luids": stale}
 
 
 class GpuCollector:
@@ -468,6 +471,9 @@ class GpuCollector:
         try:
             self._counters = win.read()
             self.errors.pop("perf-counter", None)
+            if self._counters.get("stale_luids"):
+                log.warning("GPU 어댑터 LUID가 바뀌어 성능 카운터를 다시 만듭니다")
+                self._win = None
         except Exception as e:
             self._counters = {"gpus": [], "proc_util": {}, "proc_vram": {}}
             self.errors["perf-counter"] = f"{type(e).__name__}: {e}"
@@ -744,7 +750,7 @@ class History:
         dq.append(None if value is None else round(float(value), 1))
 
     def to_dict(self) -> dict[str, list]:
-        return {k: list(v) for k, v in self._d.items()}
+        return {k: list(v) for k, v in list(self._d.items())}  # 샘플러 스레드가 키를 추가해도 안전
 
 
 # ============================================================

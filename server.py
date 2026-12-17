@@ -180,6 +180,9 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
     async def lifespan(app: FastAPI):
         sampler.start()
         widgets.start()
+        audio.start()   # 오디오·미디어·전원 상태를 미리 읽어 둔다(첫 요청이 기다리지 않게)
+        media.start()
+        power.start()
         log.info("desk-dashboard 시작 (mock=%s, lan_mode=%s)", mock, cfg.get("lan_mode"))
         yield
         sampler.stop()

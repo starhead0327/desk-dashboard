@@ -637,13 +637,15 @@ $("micBtn").onclick = async () => {
   else { toast(r.data.error || "마이크 변경 실패", true); }
 };
 function renderMic(m) { if (Date.now() < micLockUntil) return; micState = m; paintMic(m); }
-let outState = null;
+let outState = null, outSig = null, outSwitching = false;
 function renderOutputs(o) {
   outState = o;
+  const sig = JSON.stringify(o);
+  const changed = sig !== outSig; outSig = sig;
   const cur = (o?.devices || []).find(d => d.id === o.default_id);
   $("outName").textContent = cur ? cur.name : (o?.available ? "알 수 없음" : "사용 불가");
   $("outBtn").classList.toggle("dis", !o?.available);
-  if (drawer?.type === "outputs") renderOutputsSheet();
+  if (drawer?.type === "outputs" && changed && !outSwitching) renderOutputsSheet();
 }
 $("outBtn").onclick = () => { openSheet("outputs"); renderOutputsSheet(); };
 function renderOutputsSheet() {
@@ -655,8 +657,11 @@ function renderOutputsSheet() {
     b.append(el("span", null, d.name)); if (d.id === o.default_id) b.append(el("span", "ck", "✓ 사용 중"));
     b.onclick = async () => {
       if (d.id === o.default_id) { closeSheet(); return; }
-      b.disabled = true; b.lastChild.textContent = "전환 중…";
+      if (outSwitching) return;
+      outSwitching = true; body.querySelectorAll(".opt").forEach(x => x.disabled = true);
+      b.appendChild(el("span", "ck", "전환 중…"));
       const r = await api("/api/audio/output", { id: d.id });
+      outSwitching = false;
       if (r.ok) { toast(`출력: ${d.name}`); renderOutputs(r.data); closeSheet(); }
       else { toast(r.data.error || "전환 실패", true); renderOutputsSheet(); }
     };
@@ -676,7 +681,7 @@ function renderMedia(m) {
   if (!m || !m.available) { $("mediaTitle").textContent = "미디어 제어 불가"; $("mediaSub").textContent = m?.error || ""; app.hidden = true; $("playBtn").innerHTML = ICON_PLAY; return; }
   if (!m.has_session) {
     $("mediaTitle").textContent = "재생 중인 미디어 없음";
-    $("mediaSub").textContent = m.source === "media-key" ? "버튼은 미디어 키로 전송됩니다" : "버튼은 미디어 키로 전송됩니다";
+    $("mediaSub").textContent = m.source === "winrt" ? "재생하면 곡 정보가 표시됩니다 · 버튼은 미디어 키로 전송" : "미디어 키로 제어(곡 정보 표시 불가)";
     app.hidden = true; $("playBtn").innerHTML = ICON_PLAY; return;
   }
   $("mediaTitle").textContent = m.title || "(제목 없음)";
@@ -693,10 +698,13 @@ document.querySelectorAll("[data-media]").forEach(b => b.onclick = async () => {
 });
 
 // ---------- 전원 계획·빠른 실행 ----------
-let powerBusy = false;
+let powerBusy = false, powerSig = null;
 function renderPower(p) {
   const box = $("plans");
   if (powerBusy) return;
+  const sig = JSON.stringify(p);
+  if (sig === powerSig) return;  // 폴링마다 버튼을 새로 만들면 누르는 중 탭이 사라진다
+  powerSig = sig;
   if (!p || !p.available) { box.replaceChildren(el("span", "sub", p?.error ? "사용 불가: " + p.error : "사용 불가")); return; }
   box.replaceChildren(...p.plans.map(pl => {
     const b = el("button", pl.active ? "on" : "", pl.name);
@@ -704,9 +712,9 @@ function renderPower(p) {
       if (pl.active) return;
       powerBusy = true; box.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
       const r = await api("/api/power/plan", { guid: pl.guid });
-      powerBusy = false;
+      powerBusy = false; powerSig = null;
       if (r.ok) toast(`전원 계획: ${pl.name}`); else toast(r.data.error || "전환 실패", true);
-      if (r.data.plans) renderPower(r.data);
+      renderPower(r.data.plans ? r.data : last?.power);
     };
     return b;
   }));
@@ -790,13 +798,13 @@ function setText(id, text, na) { const e = $(id); e.textContent = text; e.classL
 function renderCpu(c, hist) {
   setText("cpuUse", c && isNum(c.usage) ? c.usage.toFixed(0) + "%" : "N/A", !c);
   $("cpuSub").textContent = c ? [isNum(c.freq_mhz) ? (c.freq_mhz / 1000).toFixed(2) + " GHz" : null, c.threads ? c.threads + "스레드" : null].filter(Boolean).join(" · ") : "";
-  const t = $("cpuTemp"); t.textContent = isNum(c?.temp) ? c.temp.toFixed(0) + "℃" : "온도 N/A"; t.classList.toggle("hot", isNum(c?.temp) && c.temp >= 85);
+  const t = $("cpuTemp"); t.textContent = isNum(c?.temp) ? c.temp.toFixed(0) + "℃" : "온도 N/A";
   spark($("cpuSpark"), [{ data: hist.cpu, color: "var(--s-cpu)" }]);
   const box = $("cores"), pc = c?.per_core || [];
   if (box.children.length !== pc.length) box.replaceChildren(...pc.map(() => { const i = el("i"); i.appendChild(el("b")); return i; }));
   pc.forEach((v, i) => { const b = box.children[i]; b.firstChild.style.height = (isNum(v) ? Math.max(2, v) : 0) + "%"; b.title = `코어 ${i}: ${fmt(v, "%")}`; });
 }
-let gpuSig = "";
+let gpuSig = null;
 function renderGpu(gs, hist) {
   const box = $("gpuSecs"); gs = (gs || []).slice(0, 2);
   const sig = gs.map(g => g.luid).join("|");
@@ -816,7 +824,7 @@ function renderGpu(gs, hist) {
     const s = box.children[i]; if (!s) return;
     s.querySelector(".gname").textContent = shortGpu(g.name);
     setText2(s.querySelector(".guse"), fmt(g.usage, "%"), !isNum(g.usage));
-    const t = s.querySelector(".gtemp"); t.textContent = isNum(g.temp) ? g.temp.toFixed(0) + "℃" : "온도 N/A"; t.classList.toggle("hot", isNum(g.temp) && g.temp >= 85);
+    s.querySelector(".gtemp").textContent = isNum(g.temp) ? g.temp.toFixed(0) + "℃" : "온도 N/A";
     const vram = isNum(g.mem_used_mb) ? `VRAM ${(g.mem_used_mb / 1024).toFixed(1)}${isNum(g.mem_total_mb) && g.mem_total_mb >= 1024 ? "/" + (g.mem_total_mb / 1024).toFixed(0) : ""} GB` : null;
     s.querySelector(".gm1").textContent = isNum(g.power_w) ? g.power_w.toFixed(0) + " W" : "";
     s.querySelector(".gm2").textContent = [vram, isNum(g.shared_used_mb) ? `공유 ${(g.shared_used_mb / 1024).toFixed(1)} GB` : null, isNum(g.clock_mhz) ? g.clock_mhz.toFixed(0) + " MHz" : null].filter(Boolean).join(" · ") || "세부 정보 없음";
@@ -827,7 +835,7 @@ function setText2(e, text, na) { e.textContent = text; e.classList.toggle("na", 
 function renderRam(r, hist) {
   setText("ramUse", r && isNum(r.used_gb) ? r.used_gb.toFixed(1) : "N/A", !r);
   if (r && isNum(r.total_gb)) $("ramUse").insertAdjacentHTML("beforeend", ` <small>/ ${r.total_gb.toFixed(0)} GB</small>`);
-  const pct = $("ramPct"); pct.textContent = fmt(r?.usage, "%"); pct.classList.toggle("hot", isNum(r?.usage) && r.usage >= 90);
+  $("ramPct").textContent = fmt(r?.usage, "%");
   spark($("ramSpark"), [{ data: hist.ram, color: "var(--s-ram)" }]);
   $("ramBar").style.width = (r?.usage || 0) + "%";
   $("ramAvail").textContent = r && isNum(r.available_gb) ? `여유 ${r.available_gb.toFixed(1)} GB` : "N/A";
@@ -843,15 +851,20 @@ function renderIo(io, disk, hist) {
   $("diskRW").textContent = `${fmtRate(io?.disk_read_bps)} · ${fmtRate(io?.disk_write_bps)}`;
   $("diskPath").textContent = disk?.path || "C:";
   $("diskBar").style.width = (disk?.used_pct || 0) + "%";
-  $("diskBar").style.background = isNum(disk?.free_pct) && disk.free_pct < 10 ? "var(--crit)" : "#6b7590";
   $("diskFree").textContent = disk ? `${fmt(disk.free_gb, " GB", 0)} 남음` : "N/A";
 }
 function renderBattery(b) { $("battery").textContent = b && isNum(b.percent) ? `${b.plugged ? "⚡" : "🔋"} ${b.percent.toFixed(0)}%` : ""; }
 
 // ---------- 경고 ----------
-let alerts = [];
+let alerts = [], alertSig = null;
 function renderAlerts(list) {
   alerts = list || [];
+  const sig = JSON.stringify(alerts), changed = sig !== alertSig; alertSig = sig;
+  const has = (id) => alerts.some(a => a.id === id);
+  $("cpuTemp").classList.toggle("hot", has("cpu_temp"));
+  $("ramPct").classList.toggle("hot", has("ram"));
+  $("diskBar").style.background = has("disk_free") ? "var(--crit)" : "#6b7590";
+  document.querySelectorAll(".gsec").forEach(s => s.querySelector(".gtemp").classList.toggle("hot", has("gpu_temp:" + s.dataset.luid)));
   const cards = new Set(alerts.map(a => a.card));
   for (const id of ["cpu", "ram", "io", "proc"]) $(id).classList.toggle("alert", cards.has(id));
   const gpuAlerts = new Set(alerts.filter(a => a.card === "gpu").map(a => a.target?.gpu));
@@ -860,7 +873,7 @@ function renderAlerts(list) {
   const b = $("alertBadge");
   b.hidden = !alerts.length;
   if (alerts.length) b.textContent = `⚠ ${alerts[0].title}` + (alerts.length > 1 ? ` 외 ${alerts.length - 1}` : "");
-  if (drawer?.type === "alerts") renderAlertSheet();
+  if (drawer?.type === "alerts" && changed) renderAlertSheet();
 }
 function goAlert(a) {
   const t = a.target;
@@ -1085,7 +1098,9 @@ async function refreshProcess(first = false) {
   const r = await api("/api/process/" + pid);
   if (drawer?.type !== "proc" || drawer.pid !== pid) return;
   if (!r.ok) {
-    if (first) sheet.replaceChildren(head(drawer.name || "프로세스", "PID " + pid), el("div", "note warn", r.data.error || "프로세스 정보를 가져올 수 없습니다 (이미 종료되었을 수 있음)."));
+    if (first) { sheet.replaceChildren(head(drawer.name || "프로세스", "PID " + pid), el("div", "note warn", r.data.error || "프로세스 정보를 가져올 수 없습니다 (이미 종료되었을 수 있음).")); return; }
+    if (r.status === 404) { if (drawer.memLine) drawer.memLine.textContent = "프로세스가 종료되었습니다."; return; }
+    procTimer = setTimeout(refreshProcess, 3000);  // 일시적 연결 실패는 다시 시도
     return;
   }
   drawer.data = r.data;

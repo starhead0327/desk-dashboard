@@ -134,6 +134,7 @@ class MediaController:
         self._cache: Optional[dict] = None
         self._cache_at = 0.0
         self._refreshing = threading.Lock()
+        self._gen = 0
         if not mock and IS_WINDOWS:
             try:
                 self._win = WinrtMedia()
@@ -157,15 +158,24 @@ class MediaController:
         if not self._refreshing.acquire(blocking=False):
             return
         try:
-            self._cache, self._cache_at = self._read(), time.monotonic()
+            gen = self._gen
+            data = self._read()
+            if gen == self._gen:  # 그 사이 명령이 실행됐으면 오래된 결과는 버림
+                self._cache, self._cache_at = data, time.monotonic()
         finally:
             self._refreshing.release()
+
+    def start(self):
+        if not self._mock:
+            threading.Thread(target=self._refresh, name="media-refresh", daemon=True).start()
 
     def state(self) -> dict:
         if self._mock:
             return self._mock.state()
         if self._cache is None:
-            self._refresh()
+            t = threading.Thread(target=self._refresh, name="media-refresh", daemon=True)
+            t.start()
+            t.join(0.5)  # 첫 조회도 요청을 오래 붙잡지 않는다
         elif time.monotonic() - self._cache_at >= self.refresh_s and not self._refreshing.locked():
             threading.Thread(target=self._refresh, name="media-refresh", daemon=True).start()
         return dict(self._cache or _empty(None, "읽는 중"))
@@ -193,8 +203,10 @@ class MediaController:
             except Exception as e:
                 return {"ok": False, "error": f"미디어 키 전송 실패: {e}"}
         time.sleep(0.25)  # 플레이어가 상태를 반영할 시간
-        self._refresh()
-        return {"ok": True, "method": method, **(self._cache or {})}
+        self._gen += 1
+        data = self._read()
+        self._cache, self._cache_at = data, time.monotonic()
+        return {"ok": True, "method": method, **data}
 
     def close(self):
         if self._win:
