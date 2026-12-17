@@ -128,3 +128,73 @@ def test_nircmd_backend_remembers_last_value(monkeypatch, tmp_path):
 def test_dxgi_lists_adapters():
     names = [a["name"] for a in ss.dxgi_adapters()]
     assert names  # 최소 Microsoft Basic Render Driver
+
+
+def test_snapshot_does_not_collect_on_request_thread_when_running(monkeypatch):
+    """샘플러 스레드가 돌고 있으면 요청 스레드는 수집하지 않고 기다리기만 한다(COM 객체 스레드 안전)."""
+    import threading
+    s = ss.SystemSampler({}, mock=True)
+    callers = []
+    orig = s._sample_once
+    monkeypatch.setattr(s, "_sample_once", lambda: (callers.append(threading.current_thread().name), orig())[1])
+    s.start()
+    try:
+        snap = s.snapshot()
+        s.request_refresh(drop_pid=snap["processes"][0]["pid"])
+        assert snap["cpu"] is not None
+        assert set(callers) == {"sampler"}
+    finally:
+        s.stop()
+
+
+def test_sampler_loop_survives_exceptions(monkeypatch):
+    import time as _t
+    s = ss.SystemSampler({"sampler": {"fast_interval_s": 0.05}}, mock=True)
+    n = {"c": 0}
+
+    def flaky():
+        n["c"] += 1
+        if n["c"] == 1:
+            raise RuntimeError("일시 오류")
+    monkeypatch.setattr(s, "_sample_once", flaky)
+    s.start()
+    _t.sleep(0.4)
+    alive = s._thread.is_alive()
+    s.stop()
+    assert alive and n["c"] >= 2
+
+
+def test_audio_hung_backend_fails_fast():
+    import threading
+    import time as _t
+    a = wa.AudioController(mock=True)
+    gate = threading.Event()
+
+    class Hung(wa.MockBackend):
+        def get(self):
+            gate.wait(5)
+            return 1, False
+    a._backend = Hung()
+    try:
+        t0 = _t.time()
+        assert a.get_state()["available"] is False          # 3초 타임아웃
+        t1 = _t.time()
+        assert a.get_state()["available"] is False          # 밀린 작업 → 즉시 실패
+        assert _t.time() - t1 < 1.0 and t1 - t0 < 4.5
+    finally:
+        gate.set()
+        a.close()
+
+
+def test_ai_file_partial_write_keeps_last_value(tmp_path):
+    import json
+    from collectors.ai_usage import AiUsageService
+    f = tmp_path / "u.json"
+    f.write_text(json.dumps({"session": {"percent": 10}}), encoding="utf-8")
+    svc = AiUsageService({"adapter": "file", "path": "u.json"}, tmp_path)
+    assert svc.get()["session"]["percent"] == 10
+    import os
+    f.write_text('{"session": {"perc', encoding="utf-8")
+    os.utime(f, (1, 1))  # mtime 변경 보장
+    d = svc.get()
+    assert d["source"] == "file" and d["session"]["percent"] == 10

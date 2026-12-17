@@ -313,7 +313,9 @@ function queueVolume(lv) {
   clearTimeout(sendTimer); sendTimer = setTimeout(flushVolume, 120);
 }
 slider.addEventListener("pointerdown", () => { dragging = true; });
-window.addEventListener("pointerup", () => { if (dragging) { dragging = false; volLockUntil = Date.now() + 1500; } });
+const endDrag = () => { if (dragging) { dragging = false; volLockUntil = Date.now() + 1500; } };
+window.addEventListener("pointerup", endDrag);
+window.addEventListener("pointercancel", endDrag);
 slider.addEventListener("input", () => queueVolume(+slider.value));
 document.querySelectorAll(".volstep").forEach(b => b.onclick = () => queueVolume(+slider.value + +b.dataset.step));
 $("muteBtn").onclick = async () => {
@@ -404,7 +406,7 @@ function renderBattery(b) {
 // ---------- 프로세스 ----------
 let procTouchUntil = 0; // 손가락이 목록 위에 있는 동안은 행을 다시 그리지 않는다(탭 유실 방지)
 $("plist").addEventListener("pointerdown", () => procTouchUntil = Date.now() + 10000);
-window.addEventListener("pointerup", () => { if (procTouchUntil) procTouchUntil = Date.now() + 400; });
+["pointerup", "pointercancel"].forEach(ev => window.addEventListener(ev, () => { if (procTouchUntil) procTouchUntil = Date.now() + 400; }));
 function renderProcs(list, count) {
   $("procCount").textContent = isNum(count) ? count + "개" : "";
   if (Date.now() < procTouchUntil) return;
@@ -511,7 +513,8 @@ function renderProcess(d, confirming) {
     ok.onclick = async () => {
       ok.disabled = true; ok.textContent = "종료 중…";
       const r = await api("/api/process/kill", { pid: d.pid, name: d.name, confirm: true });
-      if (r.ok) { toast(`${d.name} 종료됨`); closeSheet(); poll(true); }
+      if (r.ok && r.data.terminated === false) { toast(`${d.name}: 종료 요청을 보냈지만 아직 실행 중입니다`, true); closeSheet(); poll(true); }
+      else if (r.ok) { toast(`${d.name} 종료됨`); closeSheet(); poll(true); }
       else { toast(r.data.error || "종료 실패", true); renderProcess(d, false); }
     };
     actions.append(cancel, ok);
@@ -534,14 +537,20 @@ function openToken() {
 }
 
 // ---------- 폴링 ----------
-let last = null, pollMs = 1500, pollTimer = null, failCount = 0;
+let last = null, pollMs = 1500, pollTimer = null, failCount = 0, polling = false;
 function setConn(ok) {
   $("connDot").className = "dot " + (ok ? "on" : "off");
   $("connText").textContent = ok ? "실시간" : failCount > 2 ? "연결 끊김 — 재시도 중" : "재연결 중…";
 }
 async function poll(once = false) {
+  if (polling) {                 // 요청이 겹치면 건너뛰되, 주기 폴링 체인은 끊기지 않게 잠시 뒤 다시 시도(체인은 항상 1개)
+    if (!once) { clearTimeout(pollTimer); pollTimer = setTimeout(poll, 300); }
+    return;
+  }
+  polling = true;
   if (!once) clearTimeout(pollTimer);
-  const r = await api("/api/state");
+  let r;
+  try { r = await api("/api/state"); } finally { polling = false; }
   if (r.ok) {
     failCount = 0; last = r.data; setConn(true);
     pollMs = Math.max(1000, Math.min(5000, r.data.poll_interval_ms || 1500));

@@ -24,10 +24,12 @@ DEFAULT_BLOCKLIST = [
 
 def _protected_pids() -> set[int]:
     pids = {0, 4, os.getpid()}
-    # Windows venv의 python.exe는 런처 → 실제 인터프리터(자식) 구조라 부모도 서버의 일부다.
+    # Windows venv의 python.exe / py.exe는 런처 → 실제 인터프리터(자식) 구조라 조상 런처도 서버의 일부다.
     try:
-        parent = psutil.Process(os.getpid()).parent()
-        if parent and parent.name().lower().startswith("python"):
+        for parent in psutil.Process(os.getpid()).parents():
+            n = parent.name().lower()
+            if not (n.startswith("python") or n in ("py.exe", "pyw.exe", "uvicorn.exe")):
+                break
             pids.add(parent.pid)
     except (psutil.Error, OSError):
         pass
@@ -78,9 +80,7 @@ class ProcessController:
                     d["working_set_mb"] = round(mem.rss / 2**20, 1) if mem else None
                     ct = _safe(proc.create_time)
                     d["started_at"] = datetime.fromtimestamp(ct).isoformat(timespec="seconds") if ct else None
-                    cmd = _safe(proc.cmdline)
-                    d["cmdline"] = " ".join(cmd)[:500] if cmd else None
-            except psutil.NoSuchProcess:
+            except (psutil.NoSuchProcess, ValueError, OverflowError):
                 return None
             except (psutil.Error, OSError) as e:
                 return {"pid": pid, "name": None, "error": str(e)}
@@ -107,7 +107,7 @@ class ProcessController:
             try:
                 proc = psutil.Process(pid)
                 actual = proc.name()
-            except psutil.NoSuchProcess:
+            except (psutil.NoSuchProcess, ValueError, OverflowError):
                 raise KillResult(404, {"ok": False, "error": f"PID {pid} 없음"})
             except (psutil.Error, OSError) as e:
                 raise KillResult(403, {"ok": False, "error": f"조회 실패: {e}"})

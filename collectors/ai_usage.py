@@ -83,8 +83,13 @@ class JsonFileAdapter(UsageAdapter):
         mtime = self.path.stat().st_mtime
         if self._cache and self._cache[0] == mtime:
             return self._cache[1]
-        with self.path.open(encoding="utf-8-sig") as f:
-            data = json.load(f)
+        try:
+            with self.path.open(encoding="utf-8-sig") as f:
+                data = json.load(f)
+        except ValueError:
+            if self._cache:  # 다른 프로그램이 쓰는 중에 읽은 경우: 직전 값을 유지
+                return self._cache[1]
+            raise
         if not isinstance(data, dict):
             raise ValueError("JSON 최상위가 객체가 아님")
         self._cache = (mtime, data)

@@ -91,7 +91,7 @@ class MuteIn(BaseModel):
 
 
 class KillIn(BaseModel):
-    pid: int
+    pid: int = Field(ge=0, le=2**32)
     name: str = ""
     confirm: bool = False
 
@@ -201,7 +201,7 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
             res = procs.kill(body.pid, body.name, body.confirm)
         except KillResult as e:
             return JSONResponse(e.body, status_code=e.status)
-        sampler.sample_once()  # 목록 즉시 갱신
+        sampler.request_refresh(drop_pid=body.pid if res.get("terminated") else None)  # 목록 즉시 갱신
         return res
 
     # ---- 정적 파일 ----
