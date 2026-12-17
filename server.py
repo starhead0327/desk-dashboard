@@ -1,0 +1,247 @@
+"""desk-dashboard: Windows PC ↔ 태블릿 터치 대시보드 서버.
+
+실행:  python server.py            (config.json 기준, 기본 127.0.0.1:8000)
+       python server.py --mock     (가짜 데이터)
+       DASHBOARD_MOCK=1 python server.py
+"""
+from __future__ import annotations
+
+import argparse
+import copy
+import hmac
+import json
+import logging
+import os
+import secrets
+import time
+from contextlib import asynccontextmanager
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from collectors.ai_usage import AiUsageService
+from collectors.system_stats import MockProcessStore, SystemSampler
+from controllers.process_control import KillResult, ProcessController
+from controllers.windows_audio import AudioController
+
+BASE_DIR = Path(__file__).resolve().parent
+STATIC_DIR = BASE_DIR / "static"
+log = logging.getLogger("desk-dashboard")
+
+DEFAULT_CONFIG: dict[str, Any] = {
+    "host": "127.0.0.1",
+    "port": 8000,
+    "lan_mode": False,
+    "lan_host": "0.0.0.0",
+    "api_token": "",
+    "mock": False,
+    "poll_interval_ms": 1500,
+    "sampler": {"fast_interval_s": 1.0, "slow_interval_s": 3.0, "temp_retry_s": 30},
+    "gpu": {"nvidia_smi": True, "nvidia_smi_path": "", "windows_counters": True},
+    "audio": {"nircmd_path": ""},
+    "process": {"top_n": 8, "kill_blocklist": []},
+    "ai_usage": {"adapter": "file", "path": "ai_usage.json", "fallback_to_sample": True, "stale_after_minutes": 120},
+}
+
+TRUTHY = {"1", "true", "yes", "on"}
+
+
+def _merge(base: dict, over: dict) -> dict:
+    for k, v in over.items():
+        if isinstance(v, dict) and isinstance(base.get(k), dict):
+            _merge(base[k], v)
+        else:
+            base[k] = v
+    return base
+
+
+def load_config(path: Optional[str | Path] = None) -> dict:
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    p = Path(path or os.environ.get("DASHBOARD_CONFIG") or BASE_DIR / "config.json")
+    if p.exists():
+        try:
+            with p.open(encoding="utf-8-sig") as f:
+                _merge(cfg, json.load(f))
+        except Exception as e:  # 설정 파일이 깨져도 기본값으로 기동
+            log.warning("config 읽기 실패(%s): %s — 기본값 사용", p, e)
+    env = os.environ
+    if "DASHBOARD_MOCK" in env:
+        cfg["mock"] = env["DASHBOARD_MOCK"].strip().lower() in TRUTHY
+    if "DASHBOARD_LAN_MODE" in env:
+        cfg["lan_mode"] = env["DASHBOARD_LAN_MODE"].strip().lower() in TRUTHY
+    if env.get("DASHBOARD_API_TOKEN"):
+        cfg["api_token"] = env["DASHBOARD_API_TOKEN"]
+    if env.get("DASHBOARD_PORT", "").isdigit():
+        cfg["port"] = int(env["DASHBOARD_PORT"])
+    return cfg
+
+
+# ---------------- 요청 본문 ----------------
+class VolumeIn(BaseModel):
+    level: float = Field(ge=0, le=100)
+
+
+class MuteIn(BaseModel):
+    muted: Optional[bool] = None  # 생략하면 토글
+
+
+class KillIn(BaseModel):
+    pid: int
+    name: str = ""
+    confirm: bool = False
+
+
+def _safe(fn: Callable, errors: dict, key: str):
+    try:
+        return fn()
+    except Exception as e:
+        log.exception("section %s failed", key)
+        errors[key] = f"{type(e).__name__}: {e}"
+        return None
+
+
+def create_app(cfg: Optional[dict] = None) -> FastAPI:
+    cfg = cfg or load_config()
+    mock = bool(cfg.get("mock"))
+    if cfg.get("lan_mode") and not cfg.get("api_token"):
+        cfg["api_token"] = secrets.token_urlsafe(18)
+        log.warning("LAN 모드인데 api_token이 비어 있어 임시 토큰을 생성했습니다: %s", cfg["api_token"])
+    token: str = cfg.get("api_token") or ""
+
+    store = MockProcessStore() if mock else None
+    procs = ProcessController(cfg["process"].get("kill_blocklist"), mock_store=store)
+    sampler = SystemSampler(cfg, mock=mock, mock_store=store, protect_fn=procs.block_reason)
+    audio = AudioController(mock=mock, nircmd_path=cfg["audio"].get("nircmd_path"))
+    ai = AiUsageService(cfg.get("ai_usage", {}), BASE_DIR, mock=mock)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        sampler.start()
+        log.info("desk-dashboard 시작 (mock=%s, lan_mode=%s)", mock, cfg.get("lan_mode"))
+        yield
+        sampler.stop()
+        audio.close()
+
+    app = FastAPI(title="desk-dashboard", lifespan=lifespan)
+    app.state.cfg, app.state.sampler, app.state.audio, app.state.ai, app.state.procs = cfg, sampler, audio, ai, procs
+    app.state.mock_store = store
+
+    # ---- LAN 모드: 모든 변경 요청에 토큰 요구 ----
+    @app.middleware("http")
+    async def token_guard(request: Request, call_next):
+        if cfg.get("lan_mode") and request.method not in ("GET", "HEAD", "OPTIONS"):
+            given = request.headers.get("x-api-token", "")
+            if not (token and hmac.compare_digest(given.encode(), token.encode())):
+                return JSONResponse({"ok": False, "error": "API 토큰이 없거나 틀렸습니다(X-API-Token)."}, status_code=401)
+        return await call_next(request)
+
+    @app.exception_handler(Exception)
+    async def unhandled(request: Request, exc: Exception):
+        log.exception("unhandled error on %s", request.url.path)
+        return JSONResponse({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, status_code=503)
+
+    # ---- API ----
+    @app.get("/api/health")
+    def health():
+        return {"ok": True, "mock": mock, "time": time.time()}
+
+    @app.get("/api/state")
+    def state():
+        errors: dict[str, str] = {}
+        snap = _safe(sampler.snapshot, errors, "system") or {}
+        errors.update(snap.pop("errors", {}) or {})
+        now = datetime.now().astimezone()
+        return {
+            "ok": True,
+            "mock": mock,
+            "lan_mode": bool(cfg.get("lan_mode")),
+            "poll_interval_ms": cfg.get("poll_interval_ms", 1500),
+            "server_time": now.isoformat(timespec="seconds"),
+            "cpu": snap.get("cpu"),
+            "gpu": snap.get("gpu") or [],
+            "ram": snap.get("ram"),
+            "battery": snap.get("battery"),
+            "processes": snap.get("processes") or [],
+            "process_count": snap.get("process_count"),
+            "sampled_at": snap.get("sampled_at"),
+            "volume": _safe(audio.get_state, errors, "volume"),
+            "ai_usage": _safe(ai.get, errors, "ai_usage"),
+            "errors": errors,
+        }
+
+    @app.post("/api/volume")
+    def set_volume(body: VolumeIn):
+        st = audio.set_level(body.level)
+        return JSONResponse({"ok": st["available"], **st}, status_code=200 if st["available"] else 503)
+
+    @app.post("/api/mute")
+    def set_mute(body: Optional[MuteIn] = None):
+        st = audio.set_mute(body.muted if body else None)
+        return JSONResponse({"ok": st["available"], **st}, status_code=200 if st["available"] else 503)
+
+    @app.get("/api/process/{pid}")
+    def process_detail(pid: int):
+        d = procs.details(pid)
+        if d is None:
+            return JSONResponse({"ok": False, "error": f"PID {pid} 없음"}, status_code=404)
+        snap_rows = sampler.snapshot().get("processes") or []
+        cpu = next((r["cpu"] for r in snap_rows if r["pid"] == pid), None)
+        if cpu is not None:
+            d["cpu"] = cpu
+        d.setdefault("cpu", None)
+        return {"ok": True, **d}
+
+    @app.post("/api/process/kill")
+    def process_kill(body: KillIn):
+        try:
+            res = procs.kill(body.pid, body.name, body.confirm)
+        except KillResult as e:
+            return JSONResponse(e.body, status_code=e.status)
+        sampler.sample_once()  # 목록 즉시 갱신
+        return res
+
+    # ---- 정적 파일 ----
+    @app.get("/", include_in_schema=False)
+    def index():
+        f = STATIC_DIR / "index.html"
+        if not f.exists():
+            return JSONResponse({"ok": False, "error": "static/index.html 없음"}, status_code=404)
+        return FileResponse(f, headers={"Cache-Control": "no-cache"})
+
+    if STATIC_DIR.exists():
+        app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+    return app
+
+
+def main():
+    ap = argparse.ArgumentParser(description="desk-dashboard server")
+    ap.add_argument("--mock", action="store_true", help="가짜 데이터로 실행")
+    ap.add_argument("--lan", action="store_true", help="LAN 모드(0.0.0.0 바인딩 + 토큰 필수)")
+    ap.add_argument("--host")
+    ap.add_argument("--port", type=int)
+    ap.add_argument("--config")
+    args = ap.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+    cfg = load_config(args.config)
+    if args.mock:
+        cfg["mock"] = True
+    if args.lan:
+        cfg["lan_mode"] = True
+    host = args.host or (cfg["lan_host"] if cfg.get("lan_mode") else cfg["host"])
+    port = args.port or int(cfg["port"])
+    app = create_app(cfg)
+
+    import uvicorn
+    log.info("http://%s:%s 에서 대기 (태블릿: adb reverse tcp:%s tcp:%s → http://localhost:%s)", host, port, port, port, port)
+    uvicorn.run(app, host=host, port=port, log_level="warning")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,7 @@
+{
+  "provider": "Claude",
+  "plan": "Max",
+  "updated_at": "2026-12-17T21:00:00+09:00",
+  "session": { "used": 37, "limit": 100, "unit": "%", "resets_at": "2026-12-17T23:00:00+09:00" },
+  "weekly": { "percent": 58, "resets_at": "2026-12-22T09:00:00+09:00" }
+}

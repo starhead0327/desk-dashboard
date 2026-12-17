@@ -6,3 +6,4 @@ __pycache__/
 config.local.json
 data/ai_usage.local.json
 *.log
+ai_usage.json
