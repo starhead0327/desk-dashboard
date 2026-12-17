@@ -461,7 +461,7 @@ function renderDrawer() {
     const body = el("div", "sheetbody");
     body.appendChild(kv([["모델", c.name], ["사용률", fmt(c.usage, "%", 1)], ["클럭", isNum(c.freq_mhz) ? (c.freq_mhz / 1000).toFixed(2) + " GHz" : null],
       ["코어/스레드", c.cores && c.threads ? `${c.cores} / ${c.threads}` : null], ["온도", isNum(c.temp) ? c.temp.toFixed(1) + " ℃" : null], ["온도 소스", c.temp_source]]));
-    if (!isNum(c.temp)) body.appendChild(el("div", "note warn", "CPU 온도 센서를 읽지 못했습니다. PC에서 LibreHardwareMonitor를 관리자 권한으로 실행해 두면 표시됩니다. " + (s.errors?.temps ? "(" + s.errors.temps + ")" : "")));
+    if (!isNum(c.temp)) body.appendChild(el("div", "note warn", "CPU 온도 센서를 읽지 못했습니다. PC에서 LibreHardwareMonitor를 관리자 권한으로 실행하고 Options → Remote Web Server → Run을 켜 두면 표시됩니다(README 5절). " + (s.errors?.temps ? "(" + s.errors.temps + ")" : "")));
     const cores = el("div", "cores");
     (c.per_core || []).forEach((v, i) => {
       const d = el("div", "core"); d.append(`#${i}`, el("b", "num", fmt(v, "%")));

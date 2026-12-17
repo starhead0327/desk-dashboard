@@ -140,20 +140,32 @@ Wi-Fi 대신 USB로 쓰려면 `.\start.ps1 -Usb` 로 실행합니다(`--local` +
 
 ## 5. CPU 온도 표시 (LibreHardwareMonitor)
 
-Windows는 CPU 온도를 표준 API로 주지 않으므로 다음 순서로 찾고, 없으면 `N/A`로 표시합니다.
+Windows는 CPU 온도를 표준 API로 주지 않으므로 다음 순서로 찾고, 모두 실패하면 `N/A`로 표시합니다.
 
-1. **LibreHardwareMonitor** WMI (`root\LibreHardwareMonitor`)
+1. LibreHardwareMonitor WMI (`root\LibreHardwareMonitor`)
 2. OpenHardwareMonitor WMI (`root\OpenHardwareMonitor`)
-3. 없음 → `null`
+3. **LibreHardwareMonitor 웹 서버** (`http://127.0.0.1:8085/data.json`, `config.json`의 `sampler.lhm_http_url`)
+4. 없음 → `null`
 
-**LibreHardwareMonitor는 반드시 관리자 권한으로 실행 중이어야 센서 값이 WMI에 게시됩니다.**
-[LibreHardwareMonitor 릴리스](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases)를 받아
-`LibreHardwareMonitor.exe` → 우클릭 → *관리자 권한으로 실행*. 트레이로 최소화해 두면 되고,
-*Options → Run On Windows Startup*을 켜면 부팅 때마다 자동 실행됩니다.
-서버는 30초마다 다시 탐색하므로 서버를 재시작할 필요는 없습니다.
+최신 LibreHardwareMonitor는 관리자 권한으로 실행해도 WMI 네임스페이스가 생기지 않는 경우가 있습니다(이 노트북에서 확인).
+그래서 **3번 웹 서버 방식을 권장**합니다.
+
+1. [LibreHardwareMonitor 릴리스](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases)를 받아 압축을 풉니다.
+2. `LibreHardwareMonitor.exe` → 우클릭 → **관리자 권한으로 실행**합니다. 센서 드라이버를 쓰려면 관리자 권한이 필요하며, 권한이 없으면 CPU 온도가 비어 있습니다.
+3. LHM 창에서 **Options → Remote Web Server → Run**을 체크합니다(기본 포트 8085).
+   - 같은 메뉴의 포트/IP 설정에서 IP를 **127.0.0.1**로 두면 노트북 안에서만 열립니다. 0.0.0.0으로 두면 같은 네트워크에 센서 정보가 공개되니 피하세요.
+   - 확인: PC 브라우저에서 `http://127.0.0.1:8085/data.json`을 열어 JSON이 보이면 성공입니다.
+4. 부팅할 때마다 자동으로 켜지게 하려면 **Options → Run On Windows Startup**, **Start Minimized**, **Minimize To Tray**를 켭니다.
+   LHM은 설정을 기억하므로 웹 서버도 다시 켜집니다.
+5. 대시보드 서버는 30초마다 다시 탐색하므로 재시작할 필요가 없습니다. CPU 카드의 상세 화면에서 *온도 소스*가 `LibreHardwareMonitor (웹 서버)`로 바뀌면 됩니다.
+
+문제 해결:
+- 웹 서버는 켜졌는데 CPU 온도만 비어 있으면 LHM이 관리자 권한으로 실행되지 않은 것입니다. LHM 창에 CPU 항목 아래 *Temperatures*가 보이는지 확인하세요.
+- LHM의 센서 드라이버를 백신이 차단하면 온도를 읽지 못합니다. 최신 버전은 PawnIO 드라이버를 쓰니 LHM을 최신 버전으로 업데이트하세요.
+- 포트를 바꿨다면 `config.json`의 `sampler.lhm_http_url`도 같이 바꾸세요.
 
 GPU는 `nvidia-smi`(NVIDIA)와 Windows GPU 성능 카운터(AMD/Intel 내장 GPU 사용률)로 읽습니다.
-내장 GPU 온도는 LibreHardwareMonitor가 실행 중일 때만 표시됩니다.
+내장 GPU 온도는 LibreHardwareMonitor가 동작할 때만 표시됩니다.
 
 ## 6. AI 사용량 연결
 

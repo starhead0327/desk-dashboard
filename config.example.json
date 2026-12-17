@@ -9,7 +9,8 @@
   "sampler": {
     "fast_interval_s": 1.0,
     "slow_interval_s": 3.0,
-    "temp_retry_s": 30
+    "temp_retry_s": 30,
+    "lhm_http_url": "http://127.0.0.1:8085/data.json"
   },
   "gpu": {
     "nvidia_smi": true,
