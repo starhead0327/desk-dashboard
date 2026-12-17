@@ -67,6 +67,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "widgets": {"weather": {"enabled": True, "api_key": "", "city": "", "lat": None, "lon": None, "refresh_minutes": 15},
                 "calendar": {"enabled": True, "ics_url": "", "days": 2, "limit": 4, "refresh_minutes": 10}},
     "quick_actions": copy.deepcopy(DEFAULT_QUICK_ACTIONS),
+    # v3 가로 페이지: 순서와 표시 여부. 목록에 없는 id는 무시된다.
+    "pages": [{"id": "system", "enabled": True}, {"id": "schedule", "enabled": True},
+              {"id": "claude", "enabled": True}, {"id": "reentry", "enabled": True}],
 }
 
 TRUTHY = {"1", "true", "yes", "on"}
@@ -199,6 +202,7 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
     app.state.mock_store = store
     app.state.media, app.state.power, app.state.quick = media, power, quick
     app.state.providers, app.state.widgets, app.state.ai_widget = providers, widgets, ai_widget
+    app.state.badge_hooks = []  # v3 페이지 모듈이 배지 요약에 값을 더한다(claude_waiting, reentry_card)
 
     # ---- LAN 모드: 모든 변경 요청에 토큰 요구 ----
     @app.middleware("http")
@@ -208,6 +212,14 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
             if not (token and hmac.compare_digest(given.encode(), token.encode())):
                 return JSONResponse({"ok": False, "error": "API 토큰이 없거나 틀렸습니다(X-API-Token)."}, status_code=401)
         return await call_next(request)
+
+    # 정적 파일(페이지 모듈 JS·CSS)을 고치면 새로고침만으로 반영되게 매번 재검증
+    @app.middleware("http")
+    async def static_revalidate(request: Request, call_next):
+        resp = await call_next(request)
+        if request.url.path.startswith("/static/"):
+            resp.headers["Cache-Control"] = "no-cache"
+        return resp
 
     @app.exception_handler(Exception)
     async def unhandled(request: Request, exc: Exception):
@@ -227,6 +239,31 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
         return JSONResponse({**st, "ok": ok}, status_code=200 if ok else 503)
 
     # ---- API ----
+    # ---- v3 페이지 ----
+    def _pages() -> list[dict]:
+        out = []
+        for p in cfg.get("pages") or []:
+            if isinstance(p, str):
+                p = {"id": p}
+            if isinstance(p, dict) and isinstance(p.get("id"), str):
+                out.append({"id": p["id"], "enabled": bool(p.get("enabled", True))})
+        return out or [{"id": "system", "enabled": True}]
+
+    @app.get("/api/pages")
+    def pages():
+        return {"ok": True, "pages": _pages()}
+
+    @app.get("/api/badges")
+    def badges():
+        """다른 페이지에 있어도 점에 빨간 표시를 하기 위한 아주 작은 요약(5초마다 호출)."""
+        errors: dict[str, str] = {}
+        alerts = _safe(sampler.alerts, errors, "alerts") or []
+        out = {"ok": True, "alerts": len(alerts), "claude_waiting": 0, "reentry_card": None}
+        for hook in app.state.badge_hooks:
+            _safe(lambda h=hook: h(out), errors, "badges")
+        out["errors"] = errors
+        return out
+
     @app.get("/api/health")
     def health():
         return {"ok": True, "mock": mock, "time": time.time()}

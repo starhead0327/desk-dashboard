@@ -303,9 +303,24 @@
     .sheet, .sheet.wide { width: 94vw; }
   }
   @media (forced-colors: active) { .spark .ln, .chart .ln { stroke: CanvasText; } }
+
+  /* ---------- v3: 가로 스와이프 페이지 ---------- */
+  .pager { position: fixed; inset: 0; display: flex; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory;
+    scrollbar-width: none; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; }
+  .pager::-webkit-scrollbar { display: none; }
+  .page { flex: 0 0 100%; width: 100vw; height: 100%; scroll-snap-align: start; scroll-snap-stop: always; overflow: hidden; position: relative; }
+  .dots { position: fixed; left: 50%; bottom: 0; transform: translateX(-50%); display: flex; z-index: 6; }
+  .dots button { width: 30px; height: calc(var(--gap) + 12px); display: flex; align-items: flex-end; justify-content: center; padding-bottom: max(2px, calc(var(--gap) / 2 - 4px)); }
+  .dots i { display: block; width: 8px; height: 8px; border-radius: 99px; background: #3a4255; transition: width .2s, background .2s; }
+  .dots button.on i { width: 20px; background: var(--muted); }
+  .dots button.alert i { background: var(--crit); box-shadow: 0 0 6px var(--crit); }
+  .dots button:focus-visible { outline: 2px solid var(--s-cpu); outline-offset: -2px; border-radius: 6px; }
+  @media (orientation: portrait) { .page { overflow-y: auto; } }
 </style>
 </head>
 <body>
+<div class="pager" id="pager">
+<section class="page" id="pg-system" data-page="system" aria-label="시스템">
 <main class="grid">
   <section class="card" id="clock">
     <div class="statusrow">
@@ -412,6 +427,9 @@
     <div class="plist" id="plist"></div>
   </section>
 </main>
+</section>
+</div>
+<nav class="dots" id="dots" aria-label="페이지"></nav>
 
 <div class="connbanner" id="connBanner" hidden role="alert"><span id="connBannerText">PC와 연결이 끊겼습니다</span><button id="retryBtn">지금 재시도</button></div>
 <div class="overlay" id="overlay"><div class="sheet" id="sheet"></div></div>
@@ -1271,6 +1289,7 @@ function openToken() {
 
 // ---------- 폴링 ----------
 let last = null, pollMs = 1500, pollTimer = null, failCount = 0, polling = false, lastOkAt = 0, wasOffline = false;
+let sysActive = false; // 1번 페이지가 보일 때만 폴링(v3)
 const hhmmss = (t) => { const d = new Date(t); return [d.getHours(), d.getMinutes(), d.getSeconds()].map(n => String(n).padStart(2, "0")).join(":"); };
 function setConn(ok, status) {
   $("connDot").className = "dot " + (ok ? "on" : "off");
@@ -1291,7 +1310,7 @@ $("tokenBadge").onclick = openToken;
 function safe(fn, ...a) { try { fn(...a); } catch (e) { console.error(e); } }  // 카드 하나의 오류가 전체 갱신을 막지 않게
 async function poll(once = false) {
   if (polling) {
-    if (!once) { clearTimeout(pollTimer); pollTimer = setTimeout(poll, 300); }
+    if (!once && sysActive) { clearTimeout(pollTimer); pollTimer = setTimeout(poll, 300); }
     return;
   }
   polling = true;
@@ -1312,11 +1331,34 @@ async function poll(once = false) {
     safe(renderProcs, d.processes, d.process_count, d.process_sort); safe(renderAlerts, d.alerts);
     if (drawer?.type === "breakdown") safe(renderBdChips);
   } else { failCount++; setConn(false, r.status); }
-  if (!once) pollTimer = setTimeout(poll, document.hidden ? 5000 : (r.ok ? pollMs : Math.min(5000, 1000 * failCount)));
+  if (!once && sysActive) pollTimer = setTimeout(poll, document.hidden ? 5000 : (r.ok ? pollMs : Math.min(5000, 1000 * failCount)));
 }
-document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden && sysActive) poll(); });
 paintVol(null, false); paintMic(null); paintProcTools();
-requestAnimationFrame(() => { computeLimit(); poll(); });
+requestAnimationFrame(() => computeLimit());
+
+// ---------- v3: 페이지 등록·스와이프 ----------
+// 각 페이지는 DD.register({id, title, mount(sectionEl), start(), stop()})로 등록한다.
+// start()는 그 페이지가 보이게 될 때(즉시 한 번 갱신 + 폴링 시작), stop()은 다른 페이지로 넘어갈 때 불린다.
+const DD = window.DD = {
+  pages: {}, order: [], cur: -1, badges: {}, badgeHooks: [],
+  register(p) { this.pages[p.id] = p; },
+  // 보이는 동안만 도는 폴링 루프. fn은 다음 간격(ms)을 돌려줄 수 있다.
+  loop(fn, ms) {
+    let timer = null, on = false, busy = false;
+    const run = async () => {
+      clearTimeout(timer); if (!on || busy) return;
+      busy = true; let next = ms;
+      try { const v = await fn(); if (isNum(v)) next = v; } catch (e) { console.error(e); } finally { busy = false; }
+      if (on) timer = setTimeout(run, document.hidden ? Math.max(5000, next) : next);
+    };
+    return { start() { on = true; run(); }, stop() { on = false; clearTimeout(timer); }, now() { if (on) run(); } };
+  },
+};
+DD.register({ id: "system", title: "시스템", start() { sysActive = true; poll(); }, stop() { sysActive = false; clearTimeout(pollTimer); } });
 </script>
+<!-- 페이지 모듈(config.json pages로 순서·표시 여부 조정). pager.js가 마지막 -->
+<!--PAGE_MODULES-->
+<script src="/static/pages/pager.js"></script>
 </body>
 </html>
