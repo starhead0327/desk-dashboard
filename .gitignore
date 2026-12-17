@@ -1,0 +1,8 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+config.local.json
+data/ai_usage.local.json
+*.log
