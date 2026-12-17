@@ -190,10 +190,9 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
         if d is None:
             return JSONResponse({"ok": False, "error": f"PID {pid} 없음"}, status_code=404)
         snap_rows = sampler.snapshot().get("processes") or []
-        cpu = next((r["cpu"] for r in snap_rows if r["pid"] == pid), None)
-        if cpu is not None:
-            d["cpu"] = cpu
-        d.setdefault("cpu", None)
+        row = next((r for r in snap_rows if r["pid"] == pid), None) or {}
+        d["cpu"] = row.get("cpu", d.get("cpu"))
+        d["mem_mb"] = row.get("mem_mb", d.get("mem_mb"))  # 개인 작업 집합(작업 관리자 '메모리' 열)
         return {"ok": True, **d}
 
     @app.post("/api/process/kill")

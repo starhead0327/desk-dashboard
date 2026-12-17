@@ -47,35 +47,371 @@ def cpu_name() -> Optional[str]:
 
 
 # ============================================================
-# 온도 / GPU (2단계에서 구현)
+# 온도: LibreHardwareMonitor WMI → OpenHardwareMonitor WMI → None
 # ============================================================
+CPU_TEMP_PREFERRED = ("cpu package", "core (tctl/tdie)", "core (tdie)", "core (tctl)", "cpu cores",
+                      "core average", "core max", "cpu ccd1 (tdie)")
+GPU_TEMP_PREFERRED = ("gpu core", "gpu hot spot", "gpu temperature")
+
+
+def _hw_kind(parent: str) -> Optional[str]:
+    """LHM/OHM 하드웨어 식별자(/amdcpu/0, /gpu-nvidia/0, /atigpu/0 …) → cpu / nvidia / amd / intel."""
+    p = (parent or "").lower()
+    if "cpu" in p and "gpu" not in p:
+        return "cpu"
+    if "nvidia" in p:
+        return "nvidia"
+    if "amd" in p or "ati" in p:
+        return "amd" if "gpu" in p else None
+    if "intel" in p and "gpu" in p:
+        return "intel"
+    return None
+
+
+def pick_temps(sensors: list[dict]) -> dict:
+    """WMI Sensor 목록(Name, Parent, Value)에서 CPU/GPU 대표 온도를 고른다."""
+    groups: dict[str, list[tuple[str, float]]] = {}
+    for s in sensors:
+        v = _r(s.get("Value"))
+        if v is None or v <= 0 or v > 150:
+            continue
+        kind = _hw_kind(s.get("Parent") or s.get("Identifier") or "")
+        if kind:
+            groups.setdefault(kind, []).append(((s.get("Name") or "").lower(), v))
+
+    def best(items, preferred):
+        for name in preferred:
+            for n, v in items:
+                if n == name:
+                    return v
+        return max(v for _, v in items) if items else None
+
+    return {
+        "cpu": best(groups.get("cpu", []), CPU_TEMP_PREFERRED),
+        "gpu": {k: best(v, GPU_TEMP_PREFERRED) for k, v in groups.items() if k != "cpu"},
+    }
+
+
 class TemperatureProvider:
+    NAMESPACES = (("LibreHardwareMonitor", r"root\LibreHardwareMonitor"),
+                  ("OpenHardwareMonitor", r"root\OpenHardwareMonitor"))
+
     def __init__(self, retry_s: float = 30):
-        self.retry_s = retry_s
+        self.retry_s = float(retry_s)
+        self._conn = None
+        self._source: Optional[str] = None
+        self._next_probe = 0.0
+        self._last_error: Optional[str] = None
+
+    def _probe(self) -> None:
+        errors = []
+        try:
+            import wmi  # Windows 전용
+        except Exception as e:
+            self._last_error = f"wmi 모듈 사용 불가: {e}"
+            return
+        for label, ns in self.NAMESPACES:
+            try:
+                conn = wmi.WMI(namespace=ns)
+                if conn.query("SELECT Name FROM Sensor WHERE SensorType='Temperature'"):
+                    self._conn, self._source = conn, label
+                    self._last_error = None
+                    log.info("온도 소스: %s", label)
+                    return
+                errors.append(f"{label}: 온도 센서 없음")
+            except Exception:
+                errors.append(f"{label}: 실행 중 아님")
+        self._last_error = "온도 센서 없음 (" + ", ".join(errors) + ")"
 
     def read(self) -> dict:
-        return {"cpu": None, "gpu": {}, "source": None, "error": "미구현"}
+        if not IS_WINDOWS:
+            return {"cpu": None, "gpu": {}, "source": None, "error": "Windows 아님"}
+        if self._conn is None:
+            now = time.monotonic()
+            if now < self._next_probe:
+                return {"cpu": None, "gpu": {}, "source": None, "error": self._last_error}
+            self._next_probe = now + self.retry_s
+            self._probe()
+            if self._conn is None:
+                return {"cpu": None, "gpu": {}, "source": None, "error": self._last_error}
+        try:
+            rows = self._conn.query("SELECT Name, Identifier, Parent, Value FROM Sensor WHERE SensorType='Temperature'")
+            sensors = [{"Name": r.Name, "Identifier": r.Identifier, "Parent": r.Parent, "Value": r.Value} for r in rows]
+        except Exception as e:  # LHM이 종료됨 → 다음 주기에 재탐색
+            self._conn = None
+            self._next_probe = 0.0
+            return {"cpu": None, "gpu": {}, "source": None, "error": f"{self._source} 조회 실패: {e}"}
+        out = pick_temps(sensors)
+        out.update({"source": self._source, "error": None})
+        return out
+
+
+# ============================================================
+# GPU: nvidia-smi + (Windows) DXGI 어댑터 목록 × GPU Engine 성능 카운터
+# ============================================================
+NVIDIA_FIELDS = "index,name,utilization.gpu,temperature.gpu,memory.used,memory.total,power.draw,fan.speed,clocks.gr"
+VENDORS = {0x10DE: "nvidia", 0x1002: "amd", 0x1022: "amd", 0x8086: "intel", 0x1414: "microsoft"}
+CREATE_NO_WINDOW = 0x08000000 if IS_WINDOWS else 0
+
+
+def _na(v: str) -> Optional[float]:
+    v = v.strip()
+    if not v or "N/A" in v or "Not Supported" in v or v.startswith("["):
+        return None
+    return _r(v)
+
+
+def parse_nvidia_smi(text: str) -> list[dict]:
+    gpus = []
+    for line in text.strip().splitlines():
+        parts = [p.strip() for p in line.split(",")]
+        if len(parts) < 9:
+            continue
+        idx, name, util, temp, mu, mt, pw, fan, clk = parts[:9]
+        gpus.append({"vendor": "nvidia", "name": name, "index": int(idx) if idx.isdigit() else None,
+                     "usage": _na(util), "temp": _na(temp), "mem_used_mb": _na(mu), "mem_total_mb": _na(mt),
+                     "power_w": _na(pw), "fan_pct": _na(fan), "clock_mhz": _na(clk), "source": "nvidia-smi"})
+    return gpus
+
+
+def query_nvidia_smi(path: Optional[str] = None) -> Optional[list[dict]]:
+    import shutil
+    import subprocess
+    exe = path or shutil.which("nvidia-smi")
+    if not exe:
+        return None
+    r = subprocess.run([exe, f"--query-gpu={NVIDIA_FIELDS}", "--format=csv,noheader,nounits"],
+                       capture_output=True, text=True, timeout=4, creationflags=CREATE_NO_WINDOW)
+    if r.returncode != 0:
+        raise RuntimeError(f"nvidia-smi 종료코드 {r.returncode}: {r.stderr.strip()[:120]}")
+    return parse_nvidia_smi(r.stdout)
+
+
+def dxgi_adapters() -> list[dict]:
+    """DXGI로 그래픽 어댑터 이름·벤더·LUID를 얻는다 (성능 카운터 인스턴스 이름의 luid와 매칭용)."""
+    import ctypes
+    from ctypes import wintypes
+
+    class GUID(ctypes.Structure):
+        _fields_ = [("a", wintypes.DWORD), ("b", wintypes.WORD), ("c", wintypes.WORD), ("d", ctypes.c_ubyte * 8)]
+
+    class LUID(ctypes.Structure):
+        _fields_ = [("Low", wintypes.DWORD), ("High", wintypes.LONG)]
+
+    class DESC1(ctypes.Structure):
+        _fields_ = [("Description", wintypes.WCHAR * 128), ("VendorId", wintypes.UINT), ("DeviceId", wintypes.UINT),
+                    ("SubSysId", wintypes.UINT), ("Revision", wintypes.UINT), ("DedicatedVideoMemory", ctypes.c_size_t),
+                    ("DedicatedSystemMemory", ctypes.c_size_t), ("SharedSystemMemory", ctypes.c_size_t),
+                    ("AdapterLuid", LUID), ("Flags", wintypes.UINT)]
+
+    iid = GUID(0x770AAE78, 0xF26F, 0x4DBA, (ctypes.c_ubyte * 8)(0xA8, 0x29, 0x25, 0x3C, 0x83, 0xD1, 0xB3, 0x87))
+
+    def vfn(obj, idx, *argtypes):
+        vt = ctypes.cast(obj, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+        return ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, *argtypes)(vt[idx])
+
+    factory = ctypes.c_void_p()
+    if ctypes.WinDLL("dxgi").CreateDXGIFactory1(ctypes.byref(iid), ctypes.byref(factory)) != 0:
+        raise OSError("CreateDXGIFactory1 실패")
+    out = []
+    try:
+        i = 0
+        while True:
+            ad = ctypes.c_void_p()
+            if vfn(factory, 12, wintypes.UINT, ctypes.POINTER(ctypes.c_void_p))(factory, i, ctypes.byref(ad)) != 0:
+                break  # DXGI_ERROR_NOT_FOUND
+            try:
+                d = DESC1()
+                if vfn(ad, 10, ctypes.POINTER(DESC1))(ad, ctypes.byref(d)) == 0:
+                    out.append({"name": d.Description, "vendor_id": d.VendorId,
+                                "vendor": VENDORS.get(d.VendorId, "other"),
+                                "luid": "luid_0x%08X_0x%08X" % (d.AdapterLuid.High & 0xFFFFFFFF, d.AdapterLuid.Low),
+                                "dedicated_mb": d.DedicatedVideoMemory // 2**20})
+            finally:
+                vfn(ad, 2)(ad)  # Release
+            i += 1
+    finally:
+        vfn(factory, 2)(factory)
+    return out
+
+
+def aggregate_engine_util(values: dict[str, float]) -> dict[str, float]:
+    """GPU Engine 카운터 인스턴스별 값 → 어댑터(luid)별 사용률.
+    작업 관리자와 같이 엔진 종류(engtype)별로 합산한 뒤 그중 최댓값을 쓴다."""
+    import re
+    per: dict[str, dict[str, float]] = {}
+    for inst, v in values.items():
+        m = re.search(r"(luid_0x[0-9A-Fa-f]+_0x[0-9A-Fa-f]+).*engtype_(\w+)", inst)
+        if not m:
+            continue
+        luid, eng = m.group(1).lower(), m.group(2)
+        per.setdefault(luid, {}).setdefault(eng, 0.0)
+        per[luid][eng] += float(v or 0)
+    return {luid: round(min(100.0, max(e.values())), 1) for luid, e in per.items()}
+
+
+class WindowsGpuCounters:
+    def __init__(self):
+        import win32pdh  # Windows 전용 (pywin32)
+        self.pdh = win32pdh
+        self.adapters = [a for a in dxgi_adapters() if a["vendor"] != "microsoft"]
+        self.query = win32pdh.OpenQuery()
+        path = r"\GPU Engine(*)\Utilization Percentage"
+        add = getattr(win32pdh, "AddEnglishCounter", None) or win32pdh.AddCounter  # 지역화된 OS 대응
+        self.counter = add(self.query, path)
+        win32pdh.CollectQueryData(self.query)  # 기준 샘플
+
+    def read(self) -> list[dict]:
+        self.pdh.CollectQueryData(self.query)
+        try:
+            values = self.pdh.GetFormattedCounterArray(self.counter, self.pdh.PDH_FMT_DOUBLE | self.pdh.PDH_FMT_NOCAP100)
+        except self.pdh.error:
+            values = {}
+        util = aggregate_engine_util(values)
+        out = []
+        for a in self.adapters:
+            key = a["luid"].lower()
+            out.append({"vendor": a["vendor"], "name": a["name"], "usage": util.get(key, 0.0 if util else None),
+                        "temp": None, "mem_used_mb": None, "mem_total_mb": _r(a["dedicated_mb"], 0) or None,
+                        "power_w": None, "fan_pct": None, "clock_mhz": None, "source": "perf-counter"})
+        return out
 
 
 class GpuCollector:
     def __init__(self, cfg: dict):
         self.cfg = cfg or {}
+        self._win: Optional[WindowsGpuCounters] = None
+        self._win_failed = False
+        self.errors: dict[str, str] = {}
+
+    def _windows(self) -> Optional[WindowsGpuCounters]:
+        if self._win is None and not self._win_failed and IS_WINDOWS and self.cfg.get("windows_counters", True):
+            try:
+                self._win = WindowsGpuCounters()
+            except Exception as e:
+                self._win_failed = True
+                self.errors["perf-counter"] = f"{type(e).__name__}: {e}"
+        return self._win
 
     def read(self, temps: Optional[dict] = None) -> list[dict]:
-        return []
+        gpus: list[dict] = []
+        nv: Optional[list[dict]] = None
+        if self.cfg.get("nvidia_smi", True):
+            try:
+                nv = query_nvidia_smi(self.cfg.get("nvidia_smi_path") or None)
+                self.errors.pop("nvidia-smi", None)
+            except Exception as e:
+                self.errors["nvidia-smi"] = f"{type(e).__name__}: {e}"
+        gpus.extend(nv or [])
+
+        win = self._windows()
+        if win is not None:
+            try:
+                for g in win.read():
+                    # NVIDIA는 nvidia-smi 값이 더 풍부하므로, nvidia-smi가 실패했을 때만 카운터 값을 쓴다.
+                    if g["vendor"] == "nvidia" and nv:
+                        continue
+                    gpus.append(g)
+            except Exception as e:
+                self.errors["perf-counter"] = f"{type(e).__name__}: {e}"
+
+        gtemps = (temps or {}).get("gpu") or {}
+        for g in gpus:
+            if g.get("temp") is None and gtemps.get(g["vendor"]) is not None:
+                g["temp"] = gtemps[g["vendor"]]
+                g["temp_source"] = (temps or {}).get("source")
+        # 외장(전용 메모리 큰 쪽/NVIDIA)을 먼저
+        gpus.sort(key=lambda g: (g["vendor"] != "nvidia", -(g.get("mem_total_mb") or 0)))
+        return gpus
 
 
 # ============================================================
 # 프로세스 샘플러
 # ============================================================
+def nt_process_snapshot() -> list[tuple[int, str, int, int]]:
+    """Windows: NtQuerySystemInformation(SystemProcessInformation) 한 번으로 전체 프로세스의
+    (pid, 이름, 누적 CPU 시간[100ns], 개인 작업 집합[bytes])을 읽는다.
+    psutil은 권한 없는 프로세스마다 전체 목록을 다시 조회해 수백 개 프로세스에서 수 초가 걸린다."""
+    import ctypes
+    from ctypes import wintypes
+
+    class UNICODE_STRING(ctypes.Structure):
+        _fields_ = [("Length", wintypes.USHORT), ("MaximumLength", wintypes.USHORT), ("Buffer", ctypes.c_void_p)]
+
+    class SPI(ctypes.Structure):  # SYSTEM_PROCESS_INFORMATION 앞부분
+        _fields_ = [("NextEntryOffset", wintypes.ULONG), ("NumberOfThreads", wintypes.ULONG),
+                    ("WorkingSetPrivateSize", ctypes.c_longlong), ("HardFaultCount", wintypes.ULONG),
+                    ("NumberOfThreadsHighWatermark", wintypes.ULONG), ("CycleTime", ctypes.c_ulonglong),
+                    ("CreateTime", ctypes.c_longlong), ("UserTime", ctypes.c_longlong),
+                    ("KernelTime", ctypes.c_longlong), ("ImageName", UNICODE_STRING),
+                    ("BasePriority", wintypes.LONG), ("UniqueProcessId", ctypes.c_void_p)]
+
+    ntdll = ctypes.WinDLL("ntdll")
+    size = ctypes.c_ulong(1 << 20)
+    for _ in range(5):
+        buf = ctypes.create_string_buffer(size.value)
+        st = ntdll.NtQuerySystemInformation(5, buf, size, ctypes.byref(size)) & 0xFFFFFFFF
+        if st == 0:
+            break
+        if st != 0xC0000004:  # STATUS_INFO_LENGTH_MISMATCH 외 오류
+            raise OSError(f"NtQuerySystemInformation 0x{st:08X}")
+        size = ctypes.c_ulong(size.value + (256 << 10))
+    else:
+        raise OSError("NtQuerySystemInformation 버퍼 부족")
+    base = ctypes.addressof(buf)
+    out, off = [], 0
+    while True:
+        e = SPI.from_address(base + off)
+        pid = e.UniqueProcessId or 0
+        name = ctypes.wstring_at(e.ImageName.Buffer, e.ImageName.Length // 2) if e.ImageName.Buffer else (
+            "System Idle Process" if pid == 0 else "")
+        out.append((pid, name, e.UserTime + e.KernelTime, e.WorkingSetPrivateSize))
+        if not e.NextEntryOffset:
+            break
+        off += e.NextEntryOffset
+    return out
+
+
 class ProcessSampler:
-    """psutil.Process 객체를 유지해 cpu_percent(interval=None)가 직전 샘플 대비 값을 내게 한다."""
+    """직전 샘플과의 CPU 시간 차이로 CPU%를 계산한다(작업 관리자처럼 전체 코어 기준).
+    Windows는 nt_process_snapshot, 그 외/실패 시 psutil 경로를 쓴다."""
 
     def __init__(self):
         self._procs: dict[int, psutil.Process] = {}
         self._ncpu = psutil.cpu_count() or 1
+        self._prev: dict[tuple[int, str], int] = {}
+        self._prev_t: Optional[float] = None
+        self._nt_ok = IS_WINDOWS
 
     def sample(self) -> list[dict]:
+        if self._nt_ok:
+            try:
+                return self._sample_nt()
+            except Exception as e:
+                log.warning("NtQuerySystemInformation 실패, psutil로 전환: %s", e)
+                self._nt_ok = False
+        return self._sample_psutil()
+
+    def _sample_nt(self) -> list[dict]:
+        now = time.perf_counter()
+        snap = nt_process_snapshot()
+        dt = (now - self._prev_t) if self._prev_t else None
+        cur: dict[tuple[int, str], int] = {}
+        rows = []
+        for pid, name, cpu_time, priv in snap:
+            if pid == 0:
+                continue
+            cur[(pid, name)] = cpu_time
+            prev = self._prev.get((pid, name))
+            cpu = 0.0
+            if dt and prev is not None:
+                cpu = max(0.0, min(100.0, (cpu_time - prev) / 1e7 / dt / self._ncpu * 100))
+            rows.append({"pid": pid, "name": name, "cpu": round(cpu, 1), "mem_mb": round(priv / 2**20, 1)})
+        self._prev, self._prev_t = cur, now
+        rows.sort(key=lambda r: (r["cpu"], r["mem_mb"]), reverse=True)
+        return rows
+
+    def _sample_psutil(self) -> list[dict]:
         seen: dict[int, psutil.Process] = {}
         rows = []
         for p in psutil.process_iter(["name"]):
@@ -284,6 +620,10 @@ class SystemSampler:
                 if self._temps.get("error"):
                     self._errors["temps"] = self._temps["error"]
                 self._gpus = self._guard("gpu", lambda: self._gpu_collector.read(self._temps), []) or []
+                for k in [k for k in self._errors if k.startswith("gpu.")]:
+                    del self._errors[k]
+                for k, v in self._gpu_collector.errors.items():
+                    self._errors[f"gpu.{k}"] = v
             snap = {
                 "cpu": self._guard("cpu", lambda: read_cpu(self._temps)),
                 "gpu": self._gpus,
