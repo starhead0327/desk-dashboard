@@ -9,9 +9,11 @@ import copy
 import logging
 import math
 import random
+import re
 import sys
 import threading
 import time
+from collections import deque
 from typing import Any, Callable, Optional
 
 import psutil
@@ -320,53 +322,123 @@ def dxgi_adapters() -> list[dict]:
     return out
 
 
-def aggregate_engine_util(values: dict[str, float]) -> dict[str, float]:
-    """GPU Engine 카운터 인스턴스별 값 → 어댑터(luid)별 사용률.
-    작업 관리자와 같이 엔진 종류(engtype)별로 합산한 뒤 그중 최댓값을 쓴다."""
-    import re
-    per: dict[str, dict[str, float]] = {}
+# ============================================================
+# GPU 성능 카운터 집계 (어댑터별 + 프로세스별)
+# ============================================================
+_LUID_RE = re.compile(r"(luid_0x[0-9a-fA-F]+_0x[0-9a-fA-F]+)")
+_PID_RE = re.compile(r"pid_(\d+)_")
+_ENG_RE = re.compile(r"engtype_(.+)$")
+
+
+def aggregate_engines(values: dict[str, float]) -> tuple[dict[str, float], dict[int, dict[str, float]]]:
+    """GPU Engine 카운터(인스턴스: pid_X_luid_Y_phys_0_eng_N_engtype_T) →
+    (어댑터별 사용률, 프로세스별 {luid: 사용률}).
+    작업 관리자와 같이 엔진 종류별로 합산한 뒤 그중 최댓값을 사용률로 쓴다."""
+    per_adapter: dict[str, dict[str, float]] = {}
+    per_proc: dict[tuple[int, str], dict[str, float]] = {}
     for inst, v in values.items():
-        m = re.search(r"(luid_0x[0-9A-Fa-f]+_0x[0-9A-Fa-f]+).*engtype_(\w+)", inst)
-        if not m:
+        lm, em = _LUID_RE.search(inst), _ENG_RE.search(inst)
+        if not lm or not em:
             continue
-        luid, eng = m.group(1).lower(), m.group(2)
-        per.setdefault(luid, {}).setdefault(eng, 0.0)
-        per[luid][eng] += float(v or 0)
-    return {luid: round(min(100.0, max(e.values())), 1) for luid, e in per.items()}
+        luid, eng, val = lm.group(1).lower(), em.group(1), float(v or 0)
+        a = per_adapter.setdefault(luid, {})
+        a[eng] = a.get(eng, 0.0) + val
+        pm = _PID_RE.search(inst)
+        if pm:
+            p = per_proc.setdefault((int(pm.group(1)), luid), {})
+            p[eng] = p.get(eng, 0.0) + val
+    adapters = {luid: round(min(100.0, max(e.values())), 1) for luid, e in per_adapter.items()}
+    procs: dict[int, dict[str, float]] = {}
+    for (pid, luid), e in per_proc.items():
+        u = round(min(100.0, max(e.values())), 1)
+        if u > 0:
+            procs.setdefault(pid, {})[luid] = u
+    return adapters, procs
+
+
+def aggregate_engine_util(values: dict[str, float]) -> dict[str, float]:
+    return aggregate_engines(values)[0]
+
+
+def aggregate_process_memory(values: dict[str, float]) -> dict[int, dict[str, float]]:
+    """GPU Process Memory(pid_X_luid_Y_phys_0) → {pid: {luid: MB}}"""
+    out: dict[int, dict[str, float]] = {}
+    for inst, v in values.items():
+        pm, lm = _PID_RE.search(inst), _LUID_RE.search(inst)
+        if pm and lm and v:
+            mb = float(v) / 2**20
+            if mb >= 0.1:
+                d = out.setdefault(int(pm.group(1)), {})
+                key = lm.group(1).lower()
+                d[key] = round(d.get(key, 0.0) + mb, 1)
+    return out
+
+
+def _per_luid_mb(values: dict[str, float]) -> dict[str, float]:
+    out: dict[str, float] = {}
+    for inst, v in values.items():
+        lm = _LUID_RE.search(inst)
+        if lm and v is not None:
+            key = lm.group(1).lower()
+            out[key] = out.get(key, 0.0) + float(v) / 2**20
+    return {k: round(v, 0) for k, v in out.items()}
 
 
 class WindowsGpuCounters:
     def __init__(self):
         import win32pdh  # Windows 전용 (pywin32)
         self.pdh = win32pdh
-        self.adapters = [a for a in dxgi_adapters() if a["vendor"] != "microsoft"]
+        self.adapters = [dict(a, luid=a["luid"].lower()) for a in dxgi_adapters() if a["vendor"] != "microsoft"]
         self.query = win32pdh.OpenQuery()
-        path = r"\GPU Engine(*)\Utilization Percentage"
         add = getattr(win32pdh, "AddEnglishCounter", None) or win32pdh.AddCounter  # 지역화된 OS 대응
-        self.counter = add(self.query, path)
+        self.c_engine = add(self.query, r"\GPU Engine(*)\Utilization Percentage")
+        self.c_pmem = self._try_add(add, r"\GPU Process Memory(*)\Dedicated Usage")
+        self.c_amem = self._try_add(add, r"\GPU Adapter Memory(*)\Dedicated Usage")
+        self.c_ashared = self._try_add(add, r"\GPU Adapter Memory(*)\Shared Usage")
         win32pdh.CollectQueryData(self.query)  # 기준 샘플
 
-    def read(self) -> list[dict]:
-        self.pdh.CollectQueryData(self.query)
+    def _try_add(self, add, path):
         try:
-            values = self.pdh.GetFormattedCounterArray(self.counter, self.pdh.PDH_FMT_DOUBLE | self.pdh.PDH_FMT_NOCAP100)
+            return add(self.query, path)
+        except Exception:
+            return None
+
+    def _array(self, counter, fmt) -> dict:
+        if counter is None:
+            return {}
+        try:
+            return self.pdh.GetFormattedCounterArray(counter, fmt)
         except self.pdh.error:
-            values = {}
-        util = aggregate_engine_util(values)
-        out = []
+            return {}
+
+    def read(self) -> dict:
+        pdh = self.pdh
+        pdh.CollectQueryData(self.query)
+        util, proc_util = aggregate_engines(self._array(self.c_engine, pdh.PDH_FMT_DOUBLE | pdh.PDH_FMT_NOCAP100))
+        proc_vram = aggregate_process_memory(self._array(self.c_pmem, pdh.PDH_FMT_LARGE))
+        amem = _per_luid_mb(self._array(self.c_amem, pdh.PDH_FMT_LARGE))
+        ashared = _per_luid_mb(self._array(self.c_ashared, pdh.PDH_FMT_LARGE))
+        gpus = []
         for a in self.adapters:
-            key = a["luid"].lower()
-            out.append({"vendor": a["vendor"], "name": a["name"], "usage": util.get(key, 0.0 if util else None),
-                        "temp": None, "mem_used_mb": None, "mem_total_mb": _r(a["dedicated_mb"], 0) or None,
-                        "power_w": None, "fan_pct": None, "clock_mhz": None, "source": "perf-counter"})
-        return out
+            luid = a["luid"]
+            gpus.append({"vendor": a["vendor"], "name": a["name"], "luid": luid,
+                         "usage": util.get(luid, 0.0 if util else None), "temp": None,
+                         "mem_used_mb": amem.get(luid), "shared_used_mb": ashared.get(luid),
+                         "mem_total_mb": _r(a["dedicated_mb"], 0) or None,
+                         "power_w": None, "fan_pct": None, "clock_mhz": None, "source": "perf-counter"})
+        return {"gpus": gpus, "proc_util": proc_util, "proc_vram": proc_vram}
 
 
 class GpuCollector:
+    """빠른 주기: Windows GPU 성능 카운터(어댑터·프로세스별 사용률/VRAM, 약 1ms)
+    느린 주기: nvidia-smi(온도·전력·클럭, 약 70ms)"""
+
     def __init__(self, cfg: dict):
         self.cfg = cfg or {}
         self._win: Optional[WindowsGpuCounters] = None
         self._win_failed = False
+        self._nv: Optional[list[dict]] = None
+        self._counters: dict = {"gpus": [], "proc_util": {}, "proc_vram": {}}
         self.errors: dict[str, str] = {}
 
     def _windows(self) -> Optional[WindowsGpuCounters]:
@@ -378,44 +450,74 @@ class GpuCollector:
                 self.errors["perf-counter"] = f"{type(e).__name__}: {e}"
         return self._win
 
-    def read(self, temps: Optional[dict] = None) -> list[dict]:
-        gpus: list[dict] = []
-        nv: Optional[list[dict]] = None
-        if self.cfg.get("nvidia_smi", True):
-            try:
-                nv = query_nvidia_smi(self.cfg.get("nvidia_smi_path") or None)
-                self.errors.pop("nvidia-smi", None)
-            except Exception as e:
-                self.errors["nvidia-smi"] = f"{type(e).__name__}: {e}"
-        gpus.extend(nv or [])
+    def read_slow(self) -> None:
+        if not self.cfg.get("nvidia_smi", True):
+            self._nv = None
+            return
+        try:
+            self._nv = query_nvidia_smi(self.cfg.get("nvidia_smi_path") or None)
+            self.errors.pop("nvidia-smi", None)
+        except Exception as e:
+            self._nv = None
+            self.errors["nvidia-smi"] = f"{type(e).__name__}: {e}"
 
+    def read_fast(self) -> None:
         win = self._windows()
-        if win is not None:
-            try:
-                for g in win.read():
-                    # NVIDIA는 nvidia-smi 값이 더 풍부하므로, nvidia-smi가 실패했을 때만 카운터 값을 쓴다.
-                    if g["vendor"] == "nvidia" and nv:
-                        continue
-                    gpus.append(g)
-            except Exception as e:
-                self.errors["perf-counter"] = f"{type(e).__name__}: {e}"
+        if win is None:
+            return
+        try:
+            self._counters = win.read()
+            self.errors.pop("perf-counter", None)
+        except Exception as e:
+            self._counters = {"gpus": [], "proc_util": {}, "proc_vram": {}}
+            self.errors["perf-counter"] = f"{type(e).__name__}: {e}"
 
+    @property
+    def proc_util(self) -> dict[int, dict[str, float]]:
+        return self._counters.get("proc_util") or {}
+
+    @property
+    def proc_vram(self) -> dict[int, dict[str, float]]:
+        return self._counters.get("proc_vram") or {}
+
+    def merged(self, temps: Optional[dict] = None) -> list[dict]:
+        """카운터 어댑터 목록에 nvidia-smi 값을 합친다. 사용률은 작업 관리자와 같은 카운터 값을 우선한다."""
+        nv = [dict(n) for n in (self._nv or [])]
+        gpus: list[dict] = []
+        for g in self._counters.get("gpus") or []:
+            if g["vendor"] == "nvidia" and nv:
+                n = nv.pop(0)
+                n["luid"] = g["luid"]
+                n["usage_smi"] = n.get("usage")
+                if g.get("usage") is not None:
+                    n["usage"] = g["usage"]
+                n["source"] = "perf-counter + nvidia-smi"
+                gpus.append(n)
+            else:
+                gpus.append(dict(g))
+        for n in nv:  # 카운터가 없는 환경(비 Windows 등)
+            n["luid"] = f"nvidia-{n.get('index', 0)}"
+            gpus.append(n)
         gtemps = (temps or {}).get("gpu") or {}
         for g in gpus:
             if g.get("temp") is None and gtemps.get(g["vendor"]) is not None:
                 g["temp"] = gtemps[g["vendor"]]
                 g["temp_source"] = (temps or {}).get("source")
-        # 외장(전용 메모리 큰 쪽/NVIDIA)을 먼저
         gpus.sort(key=lambda g: (g["vendor"] != "nvidia", -(g.get("mem_total_mb") or 0)))
         return gpus
+
+    def read(self, temps: Optional[dict] = None) -> list[dict]:
+        self.read_slow()
+        self.read_fast()
+        return self.merged(temps)
 
 
 # ============================================================
 # 프로세스 샘플러
 # ============================================================
-def nt_process_snapshot() -> list[tuple[int, str, int, int]]:
+def nt_process_snapshot() -> list[tuple[int, str, int, int, int]]:
     """Windows: NtQuerySystemInformation(SystemProcessInformation) 한 번으로 전체 프로세스의
-    (pid, 이름, 누적 CPU 시간[100ns], 개인 작업 집합[bytes])을 읽는다.
+    (pid, 이름, 누적 CPU 시간[100ns], 개인 작업 집합[bytes], 누적 I/O 읽기+쓰기[bytes])를 읽는다.
     psutil은 권한 없는 프로세스마다 전체 목록을 다시 조회해 수백 개 프로세스에서 수 초가 걸린다."""
     import ctypes
     from ctypes import wintypes
@@ -423,13 +525,24 @@ def nt_process_snapshot() -> list[tuple[int, str, int, int]]:
     class UNICODE_STRING(ctypes.Structure):
         _fields_ = [("Length", wintypes.USHORT), ("MaximumLength", wintypes.USHORT), ("Buffer", ctypes.c_void_p)]
 
-    class SPI(ctypes.Structure):  # SYSTEM_PROCESS_INFORMATION 앞부분
+    class SPI(ctypes.Structure):  # SYSTEM_PROCESS_INFORMATION (x64에서 0x100 바이트)
         _fields_ = [("NextEntryOffset", wintypes.ULONG), ("NumberOfThreads", wintypes.ULONG),
                     ("WorkingSetPrivateSize", ctypes.c_longlong), ("HardFaultCount", wintypes.ULONG),
                     ("NumberOfThreadsHighWatermark", wintypes.ULONG), ("CycleTime", ctypes.c_ulonglong),
                     ("CreateTime", ctypes.c_longlong), ("UserTime", ctypes.c_longlong),
                     ("KernelTime", ctypes.c_longlong), ("ImageName", UNICODE_STRING),
-                    ("BasePriority", wintypes.LONG), ("UniqueProcessId", ctypes.c_void_p)]
+                    ("BasePriority", wintypes.LONG), ("UniqueProcessId", ctypes.c_void_p),
+                    ("InheritedFromUniqueProcessId", ctypes.c_void_p), ("HandleCount", wintypes.ULONG),
+                    ("SessionId", wintypes.ULONG), ("UniqueProcessKey", ctypes.c_void_p),
+                    ("PeakVirtualSize", ctypes.c_size_t), ("VirtualSize", ctypes.c_size_t),
+                    ("PageFaultCount", wintypes.ULONG), ("PeakWorkingSetSize", ctypes.c_size_t),
+                    ("WorkingSetSize", ctypes.c_size_t), ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaPagedPoolUsage", ctypes.c_size_t), ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaNonPagedPoolUsage", ctypes.c_size_t), ("PagefileUsage", ctypes.c_size_t),
+                    ("PeakPagefileUsage", ctypes.c_size_t), ("PrivatePageCount", ctypes.c_size_t),
+                    ("ReadOperationCount", ctypes.c_longlong), ("WriteOperationCount", ctypes.c_longlong),
+                    ("OtherOperationCount", ctypes.c_longlong), ("ReadTransferCount", ctypes.c_longlong),
+                    ("WriteTransferCount", ctypes.c_longlong), ("OtherTransferCount", ctypes.c_longlong)]
 
     ntdll = ctypes.WinDLL("ntdll")
     size = ctypes.c_ulong(1 << 20)
@@ -450,7 +563,8 @@ def nt_process_snapshot() -> list[tuple[int, str, int, int]]:
         pid = e.UniqueProcessId or 0
         name = ctypes.wstring_at(e.ImageName.Buffer, e.ImageName.Length // 2) if e.ImageName.Buffer else (
             "System Idle Process" if pid == 0 else "")
-        out.append((pid, name, e.UserTime + e.KernelTime, e.WorkingSetPrivateSize))
+        out.append((pid, name, e.UserTime + e.KernelTime, e.WorkingSetPrivateSize,
+                    e.ReadTransferCount + e.WriteTransferCount))
         if not e.NextEntryOffset:
             break
         off += e.NextEntryOffset
@@ -458,15 +572,16 @@ def nt_process_snapshot() -> list[tuple[int, str, int, int]]:
 
 
 class ProcessSampler:
-    """직전 샘플과의 CPU 시간 차이로 CPU%를 계산한다(작업 관리자처럼 전체 코어 기준).
-    Windows는 nt_process_snapshot, 그 외/실패 시 psutil 경로를 쓴다."""
+    """직전 샘플과의 차이로 CPU%(전체 논리 코어 대비)와 I/O 속도를 계산한다.
+    메모리는 개인 작업 집합(작업 관리자 '메모리' 열). psutil 폴백에서는 RSS(작업 집합)."""
 
     def __init__(self):
         self._procs: dict[int, psutil.Process] = {}
         self._ncpu = psutil.cpu_count() or 1
-        self._prev: dict[tuple[int, str], int] = {}
+        self._prev: dict[tuple[int, str], tuple[int, int]] = {}
         self._prev_t: Optional[float] = None
         self._nt_ok = IS_WINDOWS
+        self.memory_source = "private_working_set" if IS_WINDOWS else "rss"
 
     def sample(self) -> list[dict]:
         if self._nt_ok:
@@ -475,29 +590,36 @@ class ProcessSampler:
             except Exception as e:
                 log.warning("NtQuerySystemInformation 실패, psutil로 전환: %s", e)
                 self._nt_ok = False
+                self.memory_source = "rss"
+        self.memory_source = "rss"
         return self._sample_psutil()
 
     def _sample_nt(self) -> list[dict]:
         now = time.perf_counter()
         snap = nt_process_snapshot()
         dt = (now - self._prev_t) if self._prev_t else None
-        cur: dict[tuple[int, str], int] = {}
+        cur: dict[tuple[int, str], tuple[int, int]] = {}
         rows = []
-        for pid, name, cpu_time, priv in snap:
+        for pid, name, cpu_time, priv, io in snap:
             if pid == 0:
                 continue
-            cur[(pid, name)] = cpu_time
+            cur[(pid, name)] = (cpu_time, io)
             prev = self._prev.get((pid, name))
-            cpu = 0.0
+            cpu, io_bps = 0.0, 0.0
             if dt and prev is not None:
-                cpu = max(0.0, min(100.0, (cpu_time - prev) / 1e7 / dt / self._ncpu * 100))
-            rows.append({"pid": pid, "name": name, "cpu": round(cpu, 1), "mem_mb": round(priv / 2**20, 1)})
+                cpu = max(0.0, min(100.0, (cpu_time - prev[0]) / 1e7 / dt / self._ncpu * 100))
+                io_bps = max(0.0, (io - prev[1]) / dt)
+            rows.append({"pid": pid, "name": name, "cpu": round(cpu, 1), "mem_mb": round(priv / 2**20, 1),
+                         "disk_bps": round(io_bps)})
         self._prev, self._prev_t = cur, now
         rows.sort(key=lambda r: (r["cpu"], r["mem_mb"]), reverse=True)
         return rows
 
     def _sample_psutil(self) -> list[dict]:
+        now = time.perf_counter()
+        dt = (now - self._prev_t) if self._prev_t else None
         seen: dict[int, psutil.Process] = {}
+        cur: dict[tuple[int, str], tuple[int, int]] = {}
         rows = []
         for p in psutil.process_iter(["name"]):
             pid = p.pid
@@ -511,8 +633,18 @@ class ProcessSampler:
                 name = p.info.get("name") or proc.name()
             except (psutil.Error, OSError):
                 continue
-            rows.append({"pid": pid, "name": name, "cpu": round(cpu, 1), "mem_mb": round(mem, 1)})
-        self._procs = seen
+            io_total = 0
+            try:
+                ioc = proc.io_counters()
+                io_total = ioc.read_bytes + ioc.write_bytes
+            except (psutil.Error, OSError, AttributeError):
+                pass
+            prev = self._prev.get((pid, name))
+            io_bps = max(0.0, (io_total - prev[1]) / dt) if dt and prev else 0.0
+            cur[(pid, name)] = (0, io_total)
+            rows.append({"pid": pid, "name": name, "cpu": round(cpu, 1), "mem_mb": round(mem, 1),
+                         "disk_bps": round(io_bps)})
+        self._procs, self._prev, self._prev_t = seen, cur, now
         rows.sort(key=lambda r: (r["cpu"], r["mem_mb"]), reverse=True)
         return rows
 
@@ -560,16 +692,75 @@ def read_battery() -> Optional[dict]:
     return {"percent": _r(b.percent, 0), "plugged": b.power_plugged}
 
 
+def read_disk_usage(path: str) -> Optional[dict]:
+    try:
+        u = psutil.disk_usage(path)
+    except Exception:
+        return None
+    gb = 2**30
+    return {"path": path.rstrip("\\/") or path, "total_gb": _r(u.total / gb, 1), "free_gb": _r(u.free / gb, 1),
+            "used_pct": _r(u.percent), "free_pct": _r(100 - u.percent)}
+
+
+class IoSampler:
+    """네트워크 업/다운, 디스크 읽기/쓰기 속도(bytes/s). 첫 호출은 기준점이라 null."""
+
+    KEYS = ("net_up_bps", "net_down_bps", "disk_read_bps", "disk_write_bps")
+
+    def __init__(self):
+        self._prev: Optional[tuple] = None
+
+    def sample(self) -> dict:
+        now = time.perf_counter()
+        n = psutil.net_io_counters()
+        try:
+            d = psutil.disk_io_counters()
+        except Exception:
+            d = None
+        cur = (now, n.bytes_sent if n else None, n.bytes_recv if n else None,
+               d.read_bytes if d else None, d.write_bytes if d else None)
+        out: dict[str, Optional[float]] = {k: None for k in self.KEYS}
+        if self._prev:
+            dt = now - self._prev[0]
+            if dt > 0:
+                for i, k in enumerate(self.KEYS, start=1):
+                    if cur[i] is not None and self._prev[i] is not None:
+                        out[k] = round(max(0.0, (cur[i] - self._prev[i]) / dt))
+        self._prev = cur
+        return out
+
+
+class History:
+    """최근 N초(기본 60) 추세. 키별 고정 길이 링 버퍼."""
+
+    def __init__(self, size: int = 60):
+        self.size = size
+        self._d: dict[str, deque] = {}
+
+    def add(self, key: str, value: Optional[float]) -> None:
+        dq = self._d.get(key)
+        if dq is None:
+            dq = self._d[key] = deque(maxlen=self.size)
+        dq.append(None if value is None else round(float(value), 1))
+
+    def to_dict(self) -> dict[str, list]:
+        return {k: list(v) for k, v in self._d.items()}
+
+
 # ============================================================
 # Mock
 # ============================================================
+MOCK_LUID_NV, MOCK_LUID_IGPU = "luid_mock_nvidia", "luid_mock_igpu"
+
+
 class MockProcessStore:
     """mock 모드용 가짜 프로세스 목록. 종료하면 목록에서 사라진다."""
 
     BASE = [
-        ("chrome.exe", 1200), ("Code.exe", 900), ("python.exe", 180), ("Discord.exe", 420),
-        ("notepad.exe", 25), ("Spotify.exe", 310), ("svchost.exe", 60), ("explorer.exe", 150),
-        ("dwm.exe", 110), ("MsMpEng.exe", 230), ("steam.exe", 260), ("lsass.exe", 30),
+        ("chrome.exe", 1200), ("chrome.exe", 480), ("chrome.exe", 260), ("Code.exe", 900), ("python.exe", 180),
+        ("Discord.exe", 420), ("notepad.exe", 25), ("Spotify.exe", 310), ("svchost.exe", 60),
+        ("explorer.exe", 150), ("dwm.exe", 110), ("MsMpEng.exe", 230), ("steam.exe", 260), ("lsass.exe", 30),
+        ("game.exe", 2400),
     ]
 
     def __init__(self):
@@ -581,7 +772,7 @@ class MockProcessStore:
             self._items = {
                 1000 + i * 4: {"pid": 1000 + i * 4, "name": n, "mem_mb": float(m), "status": "running",
                                "exe": f"C:\\Mock\\{n}", "username": "mock", "threads": 8 + i,
-                               "ppid": 900, "started_at": "2026-01-01T09:00:00", "cmdline": f"C:\\Mock\\{n}"}
+                               "ppid": 900, "started_at": "2026-01-01T09:00:00"}
                 for i, (n, m) in enumerate(self.BASE)
             }
 
@@ -600,9 +791,19 @@ class MockProcessStore:
             items = list(self._items.values())
         rows = []
         for i, p in enumerate(items):
-            cpu = max(0.0, 6 * math.sin(t / 7 + i) + 4 - i * 0.4)
+            cpu = max(0.0, 6 * math.sin(t / 7 + i) + 4 - i * 0.25)
+            gpu_by, vram_by = {}, {}
+            if p["name"] in ("game.exe", "chrome.exe", "dwm.exe", "Code.exe"):
+                amp = 35 if p["name"] == "game.exe" else 4
+                gpu_by[MOCK_LUID_NV] = round(max(0.0, amp * (1 + math.sin(t / 9 + i))), 1)
+                vram_by[MOCK_LUID_NV] = 1800.0 if p["name"] == "game.exe" else 120.0
+            if p["name"] in ("chrome.exe", "dwm.exe", "explorer.exe"):
+                gpu_by[MOCK_LUID_IGPU] = round(max(0.0, 3 * (1 + math.sin(t / 5 + i))), 1)
+                vram_by[MOCK_LUID_IGPU] = 40.0
+            disk = max(0.0, 4e6 * math.sin(t / 13 + i)) if p["name"] in ("MsMpEng.exe", "steam.exe", "chrome.exe") else 0.0
             rows.append({"pid": p["pid"], "name": p["name"], "cpu": round(cpu, 1),
-                         "mem_mb": round(p["mem_mb"] * (1 + 0.05 * math.sin(t / 11 + i)), 1)})
+                         "mem_mb": round(p["mem_mb"] * (1 + 0.05 * math.sin(t / 11 + i)), 1),
+                         "disk_bps": round(disk), "gpu_by": gpu_by, "vram_by": vram_by})
         rows.sort(key=lambda r: (r["cpu"], r["mem_mb"]), reverse=True)
         return rows
 
@@ -611,22 +812,26 @@ def mock_snapshot(store: MockProcessStore) -> dict:
     t = time.time()
     wave = lambda period, lo, hi, ph=0.0: round(lo + (hi - lo) * (0.5 + 0.5 * math.sin(t / period + ph)), 1)
     per_core = [round(max(0, min(100, wave(9, 5, 70, i) + random.uniform(-3, 3))), 1) for i in range(16)]
+    used = wave(29, 11, 19)
     return {
         "cpu": {"name": "Mock CPU 8C/16T", "usage": round(sum(per_core) / 16, 1), "per_core": per_core,
                 "cores": 8, "threads": 16, "freq_mhz": wave(13, 2800, 4900), "temp": wave(17, 45, 78),
                 "temp_source": "mock"},
         "gpu": [
-            {"vendor": "nvidia", "name": "Mock RTX GPU", "usage": wave(11, 2, 65), "temp": wave(19, 40, 70),
-             "mem_used_mb": wave(23, 800, 5200, 1), "mem_total_mb": 8192.0, "power_w": wave(11, 8, 90),
-             "fan_pct": None, "clock_mhz": wave(11, 300, 2400), "source": "mock"},
-            {"vendor": "amd", "name": "Mock iGPU", "usage": wave(7, 0, 25), "temp": None, "mem_used_mb": None,
-             "mem_total_mb": None, "power_w": None, "fan_pct": None, "clock_mhz": None, "source": "mock"},
+            {"vendor": "nvidia", "name": "Mock RTX GPU", "luid": MOCK_LUID_NV, "usage": wave(11, 2, 65),
+             "temp": wave(19, 40, 70), "mem_used_mb": wave(23, 800, 5200, 1), "mem_total_mb": 8192.0,
+             "power_w": wave(11, 8, 90), "fan_pct": None, "clock_mhz": wave(11, 300, 2400), "source": "mock"},
+            {"vendor": "amd", "name": "Mock iGPU", "luid": MOCK_LUID_IGPU, "usage": wave(7, 0, 25), "temp": None,
+             "mem_used_mb": 300.0, "shared_used_mb": wave(15, 200, 900), "mem_total_mb": 512.0, "power_w": None,
+             "fan_pct": None, "clock_mhz": None, "source": "mock"},
         ],
-        "ram": {"total_gb": 32.0, "used_gb": (used := wave(29, 11, 19)), "available_gb": round(32 - used, 1),
-                "usage": round(used / 32 * 100, 1),
-                "swap_total_gb": 4.0, "swap_used_gb": 0.3, "swap_usage": 7.5},
+        "ram": {"total_gb": 32.0, "used_gb": used, "available_gb": round(32 - used, 1),
+                "usage": round(used / 32 * 100, 1), "swap_total_gb": 4.0, "swap_used_gb": 0.3, "swap_usage": 7.5},
         "battery": {"percent": 87.0, "plugged": True},
-        "processes": store.rows(),
+        "io": {"net_up_bps": wave(5, 2e4, 9e5), "net_down_bps": wave(7, 5e4, 6e6),
+               "disk_read_bps": wave(9, 0, 4e7), "disk_write_bps": wave(6, 0, 1.5e7)},
+        "disk": {"path": "C:", "total_gb": 953.0, "free_gb": 211.4, "used_pct": 77.8, "free_pct": 22.2},
+        "rows": store.rows(),
     }
 
 
@@ -636,28 +841,43 @@ def mock_snapshot(store: MockProcessStore) -> dict:
 class SystemSampler:
     def __init__(self, cfg: dict, mock: bool = False, mock_store: Optional[MockProcessStore] = None,
                  protect_fn: Optional[Callable[[int, str], Optional[str]]] = None):
+        from collectors.alerts import AlertEngine
+        from collectors.process_rank import LoadRanker
         self.cfg = cfg or {}
         s = self.cfg.get("sampler", {})
         self.fast_s = float(s.get("fast_interval_s", 1.0))
         self.slow_s = float(s.get("slow_interval_s", 3.0))
         self.top_n = int(self.cfg.get("process", {}).get("top_n", 8))
+        self.disk_path = str(self.cfg.get("disk_path") or ("C:\\" if IS_WINDOWS else "/"))
         self.mock = mock
         self.mock_store = mock_store or MockProcessStore()
         self.protect_fn = protect_fn
+        self.ranker = LoadRanker(self.cfg.get("load_score"), self.fast_s)
+        self.alert_engine = AlertEngine(self.cfg.get("alerts"))
+        self.history = History(int(s.get("history_seconds", 60)))
+        self.memory_source = "mock" if mock else ("private_working_set" if IS_WINDOWS else "rss")
         self._snap: dict = {}
+        self._rows: list[dict] = []
         self._errors: dict[str, str] = {}
-        self._lock = threading.Lock()          # _snap 보호
+        self._lock = threading.Lock()          # _snap/_rows 보호
         self._sample_lock = threading.Lock()   # sample_once 직렬화
         self._stop = threading.Event()
         self._wake = threading.Event()         # 즉시 재수집 요청
         self._first = threading.Event()        # 첫 스냅샷 완료
         self._thread: Optional[threading.Thread] = None
         self._temps = {"cpu": None, "gpu": {}, "source": None}
-        self._gpus: list[dict] = []
+        self._disk: Optional[dict] = None
         self._next_slow = 0.0
+        self._slow_hooks: list[Callable[[], None]] = []
+        self._proc_hist: dict[int, deque] = {}  # pid → 최근 60초 (cpu, mem_mb, gpu)
         self._proc_sampler: Optional[ProcessSampler] = None
         self._temp_provider: Optional[TemperatureProvider] = None
         self._gpu_collector: Optional[GpuCollector] = None
+        self._io: Optional[IoSampler] = None
+
+    def add_slow_hook(self, fn: Callable[[], None]) -> None:
+        """느린 주기(기본 3초)마다 샘플러 스레드에서 실행할 작업(전원 계획 목록 갱신 등)."""
+        self._slow_hooks.append(fn)
 
     # ---- 수명 ----
     def start(self):
@@ -691,6 +911,7 @@ class SystemSampler:
         """요청 스레드에서는 직접 수집하지 않고(COM 객체는 샘플러 스레드 소유) 샘플러를 깨운다."""
         if drop_pid is not None:
             with self._lock:
+                self._rows = [r for r in self._rows if r["pid"] != drop_pid]
                 if self._snap.get("processes"):
                     self._snap["processes"] = [p for p in self._snap["processes"] if p["pid"] != drop_pid]
         if self._thread and self._thread.is_alive():
@@ -714,9 +935,21 @@ class SystemSampler:
             self._sample_once()
         self._first.set()
 
+    def _run_slow_hooks(self):
+        for fn in self._slow_hooks:
+            self._guard("hook", fn)
+
     def _sample_once(self):
+        now = time.monotonic()
+        slow = now >= self._next_slow
+        if slow:
+            self._next_slow = now + self.slow_s
         if self.mock:
-            snap = mock_snapshot(self.mock_store)
+            m = mock_snapshot(self.mock_store)
+            cpu, gpus, ram, battery, io, disk, rows = (m["cpu"], m["gpu"], m["ram"], m["battery"], m["io"],
+                                                       m["disk"], m["rows"])
+            if slow:
+                self._run_slow_hooks()
         else:
             if self._proc_sampler is None:
                 self._proc_sampler = ProcessSampler()
@@ -724,41 +957,110 @@ class SystemSampler:
                 self._temp_provider = TemperatureProvider(sc.get("temp_retry_s", 30),
                                                           sc.get("lhm_http_url", "http://127.0.0.1:8085/data.json"))
                 self._gpu_collector = GpuCollector(self.cfg.get("gpu", {}))
-            now = time.monotonic()
-            if now >= self._next_slow:
-                self._next_slow = now + self.slow_s
+                self._io = IoSampler()
+            gc = self._gpu_collector
+            if slow:
                 self._temps = self._guard("temps", self._temp_provider.read, {"cpu": None, "gpu": {}, "source": None}) or {}
                 if self._temps.get("error"):
                     self._errors["temps"] = self._temps["error"]
-                self._gpus = self._guard("gpu", lambda: self._gpu_collector.read(self._temps), []) or []
-                for k in [k for k in self._errors if k.startswith("gpu.")]:
-                    del self._errors[k]
-                for k, v in self._gpu_collector.errors.items():
-                    self._errors[f"gpu.{k}"] = v
-            snap = {
-                "cpu": self._guard("cpu", lambda: read_cpu(self._temps)),
-                "gpu": self._gpus,
-                "ram": self._guard("ram", read_ram),
-                "battery": self._guard("battery", read_battery),
-                "processes": self._guard("processes", self._proc_sampler.sample, []) or [],
-            }
-        procs = snap.get("processes") or []
-        snap["process_count"] = len(procs)
-        top = procs[: self.top_n]
+                self._guard("gpu", gc.read_slow)
+                self._disk = self._guard("disk", lambda: read_disk_usage(self.disk_path))
+                self._run_slow_hooks()
+            self._guard("gpu", gc.read_fast)
+            gpus = self._guard("gpu", lambda: gc.merged(self._temps), []) or []
+            for k in [k for k in self._errors if k.startswith("gpu.")]:
+                del self._errors[k]
+            for k, v in gc.errors.items():
+                self._errors[f"gpu.{k}"] = v
+            cpu = self._guard("cpu", lambda: read_cpu(self._temps))
+            ram = self._guard("ram", read_ram)
+            battery = self._guard("battery", read_battery)
+            io = self._guard("io", self._io.sample)
+            disk = self._disk
+            rows = self._guard("processes", self._proc_sampler.sample, []) or []
+            self.memory_source = self._proc_sampler.memory_source
+            pu, pv = gc.proc_util, gc.proc_vram
+            for r in rows:
+                r["gpu_by"] = pu.get(r["pid"], {})
+                r["vram_by"] = pv.get(r["pid"], {})
+
+        total_ram_mb = ((ram or {}).get("total_gb") or 0) * 1024
+        rows = self._guard("rank", lambda: self.ranker.update(rows, total_ram_mb), rows) or rows
         if self.protect_fn:
-            for p in top:
-                p["killable"] = self.protect_fn(p["pid"], p["name"]) is None
-        snap["processes"] = top
-        snap["sampled_at"] = time.time()
+            for r in rows:
+                r["killable"] = self.protect_fn(r["pid"], r["name"]) is None
+
+        ph: dict[int, deque] = {}
+        for r in rows:
+            dq = self._proc_hist.get(r["pid"]) or deque(maxlen=self.history.size)
+            dq.append((r.get("cpu") or 0.0, r.get("mem_mb") or 0.0, r.get("gpu") or 0.0))
+            ph[r["pid"]] = dq
+        self._proc_hist = ph
+
+        h = self.history
+        h.add("cpu", (cpu or {}).get("usage"))
+        h.add("ram", (ram or {}).get("usage"))
+        for g in gpus or []:
+            h.add(f"gpu:{g.get('luid')}", g.get("usage"))
+        for k in IoSampler.KEYS:
+            h.add(k, (io or {}).get(k))
+
+        alerts = self._guard("alerts", lambda: self.alert_engine.evaluate(
+            cpu=cpu, gpus=gpus or [], ram=ram, disk=disk, rows=rows, now=time.monotonic()), []) or []
+
+        from collectors.process_rank import process_view
+        snap = {
+            "cpu": cpu, "gpu": gpus or [], "ram": ram, "battery": battery, "io": io, "disk": disk,
+            "process_count": len(rows), "alerts": alerts, "sampled_at": time.time(),
+            "processes": process_view(rows, "load", group=False, limit=self.top_n),
+            "memory_source": self.memory_source,
+        }
         with self._lock:
             self._snap = snap
+            self._rows = rows
             self._snap["errors"] = dict(self._errors)
 
-    def snapshot(self) -> dict:
+    def _ensure_first(self):
         if not self._first.is_set():
             if self._thread and self._thread.is_alive():
                 self._first.wait(timeout=8)  # 첫 수집은 샘플러 스레드가 끝내기를 기다린다
             else:  # 스레드 없이 쓰는 경우(테스트 등)만 직접 수집
                 self.sample_once()
+
+    def snapshot(self) -> dict:
+        self._ensure_first()
         with self._lock:
-            return copy.deepcopy(self._snap)
+            snap = copy.deepcopy(self._snap)
+        snap["history"] = self.history.to_dict()
+        return snap
+
+    def rows(self) -> list[dict]:
+        self._ensure_first()
+        with self._lock:
+            return self._rows  # 매 주기 새 리스트로 교체되므로 참조를 넘겨도 안전(읽기 전용)
+
+    def process_history(self, pid: int) -> dict[str, list]:
+        dq = self._proc_hist.get(pid)
+        items = list(dq) if dq else []
+        return {"cpu": [x[0] for x in items], "mem_mb": [x[1] for x in items], "gpu": [x[2] for x in items]}
+
+    def process_view(self, sort: str = "load", group: bool = True, limit: int = 12) -> list[dict]:
+        from collectors.process_rank import process_view
+        return process_view(self.rows(), sort, group, limit)
+
+    def breakdown(self, kind: str, group: bool = True, gpu: Optional[str] = None, limit: int = 150) -> dict:
+        from collectors.process_rank import breakdown
+        rows = self.rows()
+        with self._lock:
+            snap = self._snap
+            cpu, ram, gpus = snap.get("cpu") or {}, snap.get("ram") or {}, snap.get("gpu") or []
+        total_mb = (ram.get("total_gb") or 0) * 1024
+        used_mb = (ram.get("used_gb") or 0) * 1024 if ram.get("used_gb") is not None else None
+        adapters = [{"luid": g.get("luid"), "name": g.get("name"), "vendor": g.get("vendor"), "usage": g.get("usage"),
+                     "mem_used_mb": g.get("mem_used_mb"), "mem_total_mb": g.get("mem_total_mb")} for g in gpus]
+        out = breakdown(kind, rows, group=group, limit=limit, total_ram_mb=total_mb, used_ram_mb=used_mb,
+                        cpu_total=cpu.get("usage"), adapters=adapters, gpu=gpu)
+        hist = self.history.to_dict()
+        out["history"] = hist.get(f"gpu:{out.get('gpu')}", []) if kind == "gpu" else hist.get(kind, [])
+        out["memory_source"] = self.memory_source if kind == "ram" else None
+        return out

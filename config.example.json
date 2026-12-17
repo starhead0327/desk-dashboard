@@ -10,7 +10,8 @@
     "fast_interval_s": 1.0,
     "slow_interval_s": 3.0,
     "temp_retry_s": 30,
-    "lhm_http_url": "http://127.0.0.1:8085/data.json"
+    "lhm_http_url": "http://127.0.0.1:8085/data.json",
+    "history_seconds": 60
   },
   "gpu": {
     "nvidia_smi": true,
@@ -42,5 +43,31 @@
     "path": "ai_usage.json",
     "fallback_to_sample": true,
     "stale_after_minutes": 120
+  },
+  "disk_path": "C:\\",
+  "load_score": {
+    "weights": {
+      "cpu": 0.4,
+      "memory": 0.2,
+      "gpu": 0.3,
+      "disk": 0.1
+    },
+    "smooth_seconds": 5,
+    "disk_ref_mbps": 50,
+    "badges": {
+      "cpu_pct": 10,
+      "gpu_pct": 10,
+      "mem_pct": 5,
+      "disk_mbps": 5
+    }
+  },
+  "alerts": {
+    "enabled": true,
+    "cpu_temp_c": 85,
+    "gpu_temp_c": 85,
+    "ram_pct": 90,
+    "disk_free_pct": 10,
+    "proc_cpu_pct": 50,
+    "proc_cpu_seconds": 30
   }
 }
