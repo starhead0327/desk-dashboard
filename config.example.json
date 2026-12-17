@@ -69,5 +69,17 @@
     "disk_free_pct": 10,
     "proc_cpu_pct": 50,
     "proc_cpu_seconds": 30
-  }
+  },
+  "quick_actions": [
+    {
+      "id": "lock",
+      "label": "화면 잠금",
+      "action": "lock_workstation"
+    },
+    {
+      "id": "monitor_off",
+      "label": "모니터 끄기",
+      "action": "monitor_off"
+    }
+  ]
 }

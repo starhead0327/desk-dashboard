@@ -1,6 +1,8 @@
-"""시스템 볼륨 제어. 폴백 순서: pycaw → nircmd → 오류 메시지(크래시 없음).
+"""시스템 볼륨·마이크 음소거·출력 장치 제어. 폴백 순서: pycaw → nircmd → 오류 메시지(크래시 없음).
 
 COM 객체는 스레드별 초기화가 필요하므로 모든 호출을 전용 단일 워커 스레드에서 실행한다.
+/api/state는 snapshot()의 캐시를 읽고, 캐시는 같은 워커 스레드가 백그라운드로 갱신한다
+(장치 열거는 약 75ms, 기본 장치 조회는 약 16ms라 매 폴링마다 하면 응답이 느려진다).
 """
 from __future__ import annotations
 
@@ -9,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Optional
 
@@ -34,8 +37,14 @@ class MockBackend:
     name = "mock"
     readable = True
 
+    OUTPUTS = [{"id": "{0.0.0.mock}.{speakers}", "name": "스피커(Mock Audio)"},
+               {"id": "{0.0.0.mock}.{headset}", "name": "헤드셋(Mock USB)"},
+               {"id": "{0.0.0.mock}.{monitor}", "name": "모니터(Mock HDMI)"}]
+
     def __init__(self):
         self.level, self.muted = 42, False
+        self.mic_muted = False
+        self.default_out = self.OUTPUTS[0]["id"]
 
     def get(self):
         return self.level, self.muted
@@ -45,6 +54,23 @@ class MockBackend:
 
     def set_mute(self, muted: bool):
         self.muted = muted
+
+    def get_mic(self) -> dict:
+        return {"muted": self.mic_muted, "name": "마이크(Mock)", "level": 80}
+
+    def set_mic_mute(self, muted: bool):
+        self.mic_muted = muted
+
+    def list_outputs(self) -> list[dict]:
+        return [dict(d) for d in self.OUTPUTS]
+
+    def default_output_id(self) -> Optional[str]:
+        return self.default_out
+
+    def set_default_output(self, dev_id: str):
+        if dev_id not in {d["id"] for d in self.OUTPUTS}:
+            raise AudioError("없는 출력 장치")
+        self.default_out = dev_id
 
 
 class PycawBackend:
@@ -82,6 +108,62 @@ class PycawBackend:
     def set_mute(self, muted: bool):
         self._endpoint().SetMute(1 if muted else 0, None)
 
+    # ---- 마이크(기본 녹음 장치) ----
+    @staticmethod
+    def _mic():
+        from ctypes import POINTER, cast
+        from comtypes import CLSCTX_ALL
+        from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
+        dev = AudioUtilities.GetMicrophone()  # IMMDevice (기본 녹음 장치)
+        if dev is None:
+            raise AudioError("기본 녹음 장치 없음")
+        iface = dev.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
+        return cast(iface, POINTER(IAudioEndpointVolume)), dev.GetId()
+
+    def get_mic(self) -> dict:
+        ev, dev_id = self._mic()
+        return {"muted": bool(ev.GetMute()), "name": self._names.get(dev_id),
+                "level": int(round(ev.GetMasterVolumeLevelScalar() * 100))}
+
+    def set_mic_mute(self, muted: bool):
+        self._mic()[0].SetMute(1 if muted else 0, None)
+
+    # ---- 출력 장치 ----
+    _names: dict = {}
+
+    def _active(self, flow: str) -> list[dict]:
+        from pycaw.constants import DEVICE_STATE, EDataFlow
+        from pycaw.pycaw import AudioUtilities
+        f = EDataFlow.eRender.value if flow == "render" else EDataFlow.eCapture.value
+        out = []
+        for d in AudioUtilities.GetAllDevices(f, DEVICE_STATE.ACTIVE.value):
+            if d.id:
+                out.append({"id": d.id, "name": d.FriendlyName or d.id})
+        return out
+
+    def list_outputs(self) -> list[dict]:
+        outs = self._active("render")
+        names = {d["id"]: d["name"] for d in outs}
+        try:
+            names.update({d["id"]: d["name"] for d in self._active("capture")})
+        except Exception:
+            pass
+        type(self)._names = names  # 마이크 이름 표시에 재사용
+        return outs
+
+    def default_output_id(self) -> Optional[str]:
+        from pycaw.pycaw import AudioUtilities
+        dev = AudioUtilities.GetSpeakers()
+        return getattr(dev, "id", None) if dev is not None else None
+
+    def set_default_output(self, dev_id: str):
+        from pycaw.constants import ERole
+        from pycaw.pycaw import AudioUtilities
+        if dev_id not in {d["id"] for d in self._active("render")}:  # 현재 활성 출력 장치만 허용
+            raise AudioError("활성 출력 장치 목록에 없는 id")
+        # Windows '기본 장치로 설정'과 같은 역할(콘솔·멀티미디어). 통신 기본 장치는 건드리지 않는다.
+        AudioUtilities.SetDefaultDevice(dev_id, roles=[ERole.eConsole, ERole.eMultimedia])
+
 
 class NircmdBackend:
     """nircmd는 현재 볼륨을 읽을 수 없어 마지막으로 설정한 값을 기억해 보여준다."""
@@ -113,17 +195,41 @@ class NircmdBackend:
         self._run("mutesysvolume", "1" if muted else "0")
         self.muted = muted
 
+    def get_mic(self) -> dict:
+        raise AudioError("nircmd 백엔드는 마이크 상태를 읽을 수 없음")
+
+    def set_mic_mute(self, muted: bool):
+        raise AudioError("nircmd 백엔드는 마이크 제어 미지원")
+
+    def list_outputs(self) -> list[dict]:
+        raise AudioError("nircmd 백엔드는 출력 장치 목록 미지원")
+
+    def default_output_id(self) -> Optional[str]:
+        return None
+
+    def set_default_output(self, dev_id: str):
+        raise AudioError("nircmd 백엔드는 출력 장치 전환 미지원")
+
 
 # ---------------- 컨트롤러 ----------------
 class AudioController:
-    def __init__(self, mock: bool = False, nircmd_path: Optional[str] = None):
+    def __init__(self, mock: bool = False, nircmd_path: Optional[str] = None,
+                 refresh_s: float = 1.0, devices_refresh_s: float = 15.0):
         self.mock = mock
         self.nircmd_path = nircmd_path or None
+        self.refresh_s = refresh_s
+        self.devices_refresh_s = devices_refresh_s
         self._backend: Any = None
         self._errors: list[str] = []
         self._lock = threading.Lock()
         self._pool: Optional[ThreadPoolExecutor] = None
         self._pending = None
+        self._bg = None                       # 백그라운드 캐시 갱신 future
+        self._cache: Optional[dict] = None    # {"volume", "mic", "outputs"}
+        self._cache_at = 0.0
+        self._devices: Optional[list[dict]] = None
+        self._devices_err: Optional[str] = None
+        self._devices_at = 0.0
 
     def _executor(self) -> ThreadPoolExecutor:
         if self._pool is None:
@@ -186,7 +292,9 @@ class AudioController:
             b = self._select_backend()
             b.set_level(lv)
             return self._state()
-        return self._failsafe(op)
+        st = self._failsafe(op)
+        self._patch_cache("volume", st)
+        return st
 
     def set_mute(self, muted: Optional[bool] = None) -> dict:
         def op():
@@ -197,7 +305,107 @@ class AudioController:
                 target = not bool(cur)
             b.set_mute(bool(target))
             return self._state()
-        return self._failsafe(op)
+        st = self._failsafe(op)
+        self._patch_cache("volume", st)
+        return st
+
+    # ---- 캐시 스냅샷 (/api/state 용) ----
+    @staticmethod
+    def _unavailable(err: str) -> dict:
+        return {"available": False, "backend": None, "readable": False, "level": None, "muted": None, "error": err}
+
+    def _collect(self) -> dict:
+        """워커 스레드에서 실행: 볼륨·마이크·출력 장치 상태를 한 번에 읽는다."""
+        try:
+            vol = self._state()
+        except Exception as e:
+            if not self.mock:
+                self._backend = None
+            return {"volume": self._unavailable(str(e)),
+                    "mic": {"available": False, "muted": None, "name": None, "level": None, "error": str(e)},
+                    "outputs": {"available": False, "default_id": None, "devices": [], "error": str(e)}}
+        b = self._backend
+        try:
+            mic = {"available": True, "error": None, **b.get_mic()}
+        except Exception as e:
+            mic = {"available": False, "muted": None, "name": None, "level": None, "error": str(e)}
+        now = time.monotonic()
+        if self._devices is None or now - self._devices_at >= self.devices_refresh_s:
+            try:
+                self._devices, self._devices_err = b.list_outputs(), None
+            except Exception as e:
+                self._devices, self._devices_err = [], str(e)
+            self._devices_at = now
+        try:
+            default_id = b.default_output_id()
+        except Exception:
+            default_id = None
+        outputs = {"available": bool(self._devices), "default_id": default_id,
+                   "devices": [dict(d) for d in self._devices or []], "error": self._devices_err}
+        return {"volume": vol, "mic": mic, "outputs": outputs}
+
+    def _store(self, data: dict) -> dict:
+        self._cache, self._cache_at = data, time.monotonic()
+        return data
+
+    def _bg_refresh(self):
+        try:
+            self._store(self._collect())
+        except Exception:
+            log.exception("audio cache refresh failed")
+
+    def snapshot(self) -> dict:
+        """마지막으로 읽은 오디오 상태. 오래됐으면 백그라운드 갱신을 걸고 즉시 돌려준다."""
+        if self._cache is None:
+            try:
+                self._store(self._call(self._collect))
+            except Exception as e:
+                return {"volume": self._unavailable(str(e)),
+                        "mic": {"available": False, "muted": None, "name": None, "level": None, "error": str(e)},
+                        "outputs": {"available": False, "default_id": None, "devices": [], "error": str(e)}}
+        elif time.monotonic() - self._cache_at >= self.refresh_s and (self._bg is None or self._bg.done()):
+            try:
+                self._bg = self._executor().submit(self._bg_refresh)
+            except RuntimeError:  # 종료 중
+                pass
+        return {k: (dict(v) if isinstance(v, dict) else v) for k, v in (self._cache or {}).items()}
+
+    def _patch_cache(self, key: str, value: dict):
+        if self._cache is not None:
+            self._cache = {**self._cache, key: value}
+
+    def set_mic_mute(self, muted: Optional[bool] = None) -> dict:
+        def op():
+            b = self._select_backend()
+            target = muted
+            if target is None:
+                target = not bool(b.get_mic().get("muted"))
+            b.set_mic_mute(bool(target))
+            return {"available": True, "error": None, **b.get_mic()}
+        try:
+            st = self._call(op)
+        except Exception as e:
+            log.warning("mic error: %s", e)
+            return {"available": False, "muted": None, "name": None, "level": None, "error": str(e)}
+        self._patch_cache("mic", st)
+        return st
+
+    def set_output(self, dev_id: str) -> dict:
+        def op():
+            b = self._select_backend()
+            b.set_default_output(dev_id)
+            self._devices_at = 0.0  # 다음 수집 때 목록도 새로
+            return self._collect()
+        try:
+            data = self._call(op, timeout=5.0)
+        except Exception as e:
+            log.warning("output switch error: %s", e)
+            return {"available": False, "default_id": None, "devices": [], "error": str(e)}
+        self._store(data)
+        out = data["outputs"]
+        if out.get("default_id") != dev_id:
+            return {**out, "available": False, "error": out.get("error") or "기본 장치가 바뀌지 않았습니다"}
+        return out
 
     def close(self):
         if self._pool:
