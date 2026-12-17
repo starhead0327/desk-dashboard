@@ -20,12 +20,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from collectors.ai_usage import AiUsageService
+from collectors.process_rank import SORT_KEYS
 from collectors.system_stats import MockProcessStore, SystemSampler
 from controllers.process_control import KillResult, ProcessController
 from controllers.windows_audio import AudioController
@@ -49,6 +50,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "gpu": {"nvidia_smi": True, "nvidia_smi_path": "", "windows_counters": True},
     "audio": {"nircmd_path": ""},
     "process": {"top_n": 8, "kill_blocklist": []},
+    "disk_path": "",  # 비우면 C:\\(Windows) 또는 /
+    "load_score": {"weights": {"cpu": 0.4, "memory": 0.2, "gpu": 0.3, "disk": 0.1}, "smooth_seconds": 5,
+                   "disk_ref_mbps": 50},
+    "alerts": {"enabled": True, "cpu_temp_c": 85, "gpu_temp_c": 85, "ram_pct": 90, "disk_free_pct": 10,
+               "proc_cpu_pct": 50, "proc_cpu_seconds": 30},
     "ai_usage": {"adapter": "file", "path": "ai_usage.json", "fallback_to_sample": True, "stale_after_minutes": 120},
 }
 
@@ -157,10 +163,11 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
         return {"ok": True, "mock": mock, "time": time.time()}
 
     @app.get("/api/state")
-    def state():
+    def state(proc_sort: str = "load", proc_group: bool = True, proc_limit: int = Query(12, ge=1, le=80)):
         errors: dict[str, str] = {}
         snap = _safe(sampler.snapshot, errors, "system") or {}
         errors.update(snap.pop("errors", {}) or {})
+        procs_view = _safe(lambda: sampler.process_view(proc_sort, proc_group, proc_limit), errors, "processes")
         now = datetime.now().astimezone()
         return {
             "ok": True,
@@ -172,8 +179,15 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
             "gpu": snap.get("gpu") or [],
             "ram": snap.get("ram"),
             "battery": snap.get("battery"),
-            "processes": snap.get("processes") or [],
+            "io": snap.get("io"),
+            "disk": snap.get("disk"),
+            "processes": procs_view if procs_view is not None else (snap.get("processes") or []),
+            "process_sort": proc_sort if proc_sort in SORT_KEYS else "load",
+            "process_group": proc_group,
             "process_count": snap.get("process_count"),
+            "memory_source": snap.get("memory_source"),
+            "alerts": snap.get("alerts") or [],
+            "history": snap.get("history") or {},
             "sampled_at": snap.get("sampled_at"),
             "volume": _safe(audio.get_state, errors, "volume"),
             "ai_usage": _safe(ai.get, errors, "ai_usage"),
@@ -190,15 +204,31 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
         st = audio.set_mute(body.muted if body else None)
         return JSONResponse({"ok": st["available"], **st}, status_code=200 if st["available"] else 503)
 
+    @app.get("/api/breakdown/{kind}")
+    def resource_breakdown(kind: str, group: bool = True, gpu: Optional[str] = None,
+                           limit: int = Query(150, ge=1, le=500)):
+        """리소스별 전체 프로세스 내림차순. 모달이 열려 있을 때만 폴링된다."""
+        if kind not in ("cpu", "gpu", "ram"):
+            return JSONResponse({"ok": False, "error": "kind는 cpu, gpu, ram 중 하나"}, status_code=400)
+        try:
+            return {"ok": True, **sampler.breakdown(kind, group=group, gpu=gpu, limit=limit)}
+        except Exception as e:
+            log.exception("breakdown %s failed", kind)
+            return {"ok": False, "kind": kind, "rows": [], "rest": {"count": 0, "value": 0}, "history": [],
+                    "error": f"{type(e).__name__}: {e}"}
+
     @app.get("/api/process/{pid}")
     def process_detail(pid: int):
         d = procs.details(pid)
         if d is None:
             return JSONResponse({"ok": False, "error": f"PID {pid} 없음"}, status_code=404)
-        snap_rows = sampler.snapshot().get("processes") or []
-        row = next((r for r in snap_rows if r["pid"] == pid), None) or {}
+        row = next((r for r in sampler.rows() if r["pid"] == pid), None) or {}
         d["cpu"] = row.get("cpu", d.get("cpu"))
         d["mem_mb"] = row.get("mem_mb", d.get("mem_mb"))  # 개인 작업 집합(작업 관리자 '메모리' 열)
+        for k in ("gpu", "vram_mb", "disk_bps", "score", "badges"):
+            if k in row:
+                d[k] = row[k]
+        d["history"] = sampler.process_history(pid)
         return {"ok": True, **d}
 
     @app.post("/api/process/kill")

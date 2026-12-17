@@ -39,7 +39,7 @@ def test_pick_temps_prefers_package():
 def test_temperature_provider_without_wmi(monkeypatch):
     monkeypatch.setitem(sys.modules, "wmi", None)  # import wmi → ImportError
     monkeypatch.setattr(ss, "IS_WINDOWS", True)
-    t = ss.TemperatureProvider(retry_s=0).read()
+    t = ss.TemperatureProvider(retry_s=0, http_url=None).read()  # LHM 웹 서버 폴백도 끈 상태
     assert t["cpu"] is None and t["source"] is None and t["error"]
 
 
@@ -65,7 +65,8 @@ def test_gpu_collector_survives_failures(monkeypatch):
 
 def test_real_sampler_with_everything_broken(monkeypatch):
     monkeypatch.setattr(ss, "read_cpu", lambda *_: (_ for _ in ()).throw(RuntimeError("x")))
-    monkeypatch.setattr(ss.GpuCollector, "read", lambda *_: (_ for _ in ()).throw(RuntimeError("y")))
+    monkeypatch.setattr(ss.GpuCollector, "read_fast", lambda *_: (_ for _ in ()).throw(RuntimeError("y")))
+    monkeypatch.setattr(ss.GpuCollector, "merged", lambda *_: (_ for _ in ()).throw(RuntimeError("y")))
     monkeypatch.setattr(ss.TemperatureProvider, "read", lambda *_: (_ for _ in ()).throw(RuntimeError("z")))
     s = ss.SystemSampler({"process": {"top_n": 5}}, mock=False)
     snap = s.snapshot()

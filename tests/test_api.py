@@ -112,6 +112,7 @@ def test_state_survives_collector_failures(client):
     def boom(*a, **k):
         raise RuntimeError("센서 폭발")
     app.state.sampler.snapshot = boom
+    app.state.sampler.process_view = boom
     app.state.ai.get = boom
     r = client.get("/api/state")
     assert r.status_code == 200
@@ -155,3 +156,46 @@ def test_invalid_pid_values(client):
     assert client.post("/api/process/kill", json={"pid": -5, "name": "x", "confirm": True}).status_code == 422
     assert client.post("/api/process/kill", json={"pid": 2**40, "name": "x", "confirm": True}).status_code == 422
     assert client.get("/api/process/-1").status_code == 404
+
+
+def test_state_process_sort_and_group(client):
+    d = client.get("/api/state", params={"proc_sort": "memory", "proc_group": "true", "proc_limit": 5}).json()
+    assert d["process_sort"] == "memory" and len(d["processes"]) <= 5
+    mems = [p["mem_mb"] for p in d["processes"]]
+    assert mems == sorted(mems, reverse=True)
+    assert any(p["name"] == "chrome.exe" and p["count"] == 3 for p in d["processes"])
+    assert all({"score", "badges", "cpu_avg"} <= p.keys() for p in d["processes"])
+    d = client.get("/api/state", params={"proc_sort": "x", "proc_group": "false"}).json()
+    assert d["process_sort"] == "load" and all(p["count"] == 1 for p in d["processes"])
+    assert {"io", "disk", "history", "alerts", "memory_source"} <= d.keys()
+    assert client.get("/api/state", params={"proc_limit": 0}).status_code == 422
+
+
+def test_breakdown_endpoints(client):
+    for kind in ("cpu", "ram", "gpu"):
+        r = client.get(f"/api/breakdown/{kind}")
+        assert r.status_code == 200, kind
+        d = r.json()
+        assert d["ok"] and d["kind"] == kind and "rest" in d and isinstance(d["history"], list)
+        vals = [x["value"] for x in d["rows"]]
+        assert vals == sorted(vals, reverse=True)
+    d = client.get("/api/breakdown/gpu", params={"group": "false"}).json()
+    luids = [a["luid"] for a in d["adapters"]]
+    assert len(luids) == 2 and d["gpu"] == luids[0]
+    d2 = client.get("/api/breakdown/gpu", params={"gpu": luids[1]}).json()
+    assert d2["gpu"] == luids[1]
+    assert client.get("/api/breakdown/disk").status_code == 400
+
+
+def test_breakdown_failure_is_not_500(client):
+    def boom(*a, **k):
+        raise RuntimeError("x")
+    client.app.state.sampler.breakdown = boom
+    r = client.get("/api/breakdown/cpu")
+    assert r.status_code == 200 and r.json()["ok"] is False
+
+
+def test_process_detail_has_history(client):
+    pid = client.get("/api/state").json()["processes"][0]["pid"]
+    d = client.get(f"/api/process/{pid}").json()
+    assert d["ok"] and isinstance(d["history"]["cpu"], list)
