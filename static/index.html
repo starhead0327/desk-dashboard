@@ -101,6 +101,8 @@
   .aisvc + .aisvc { border-top: 1px solid var(--line); padding-top: clamp(6px, 1.2vh, 12px); }
   .aih { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
   .aih b { font-size: var(--fs-m); font-weight: 600; white-space: nowrap; }
+  .aih .logo { width: 1.25em; height: 1.25em; object-fit: contain; align-self: center; flex: none; font-size: var(--fs-m); }
+  .aih .logo.inv { filter: invert(1); } /* ChatGPT 로고는 검은색이라 어두운 카드에서 흰색으로 */
   .aih .plan { color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .aih .badge { margin-left: auto; flex: none; }
   #ai { container-type: inline-size; }
@@ -792,6 +794,8 @@ function spanText(sec) {
   return d ? (h ? `${d}일 ${h}시간` : `${d}일`) : h ? (mm ? `${h}시간 ${mm}분` : `${h}시간`) : `${mm}분`;
 }
 const ageText = (sec) => !isNum(sec) ? "" : sec < 60 ? "방금" : spanText(sec) + " 전";
+// 서비스 로고(ai-usage-widget과 같은 파일). 목록에 없는 서비스는 이름만 표시
+const AI_LOGOS = { claude: {}, chatgpt: { inv: true }, antigravity: {} };
 const SVC_STATUS = { stale: ["이전 값", "warn"], error: ["오류", "bad"], unsupported: ["미설치", ""] };
 // 위젯 표시와 같게 버림(89.6%를 90%로 올리면 색 단계와 어긋난다)
 const pctText = (p) => isNum(p) ? Math.floor(p) + "%" : "–";
@@ -808,7 +812,7 @@ function limitReset(l) {
 let aiwSig = "";
 function renderAiWidget(w) {
   const view = (w.services || []).map(s => ({
-    name: s.name, plan: s.plan || "", status: s.status, error: s.error || "",
+    id: s.id, name: s.name, plan: s.plan || "", status: s.status, error: s.error || "",
     limits: (s.limits || []).map(l => ({ n: limitName(l), r: limitReset(l), p: l.pct, u: l.state === "unused" })),
   }));
   const foot = `작업 표시줄 위젯 · ${ageText(w.age_s) || "시각 없음"} 갱신` + (w.outdated ? " · 갱신 지연" : "");
@@ -819,6 +823,12 @@ function renderAiWidget(w) {
   const blocks = view.map(s => {
     const b = el("div", "aisvc");
     const h = el("div", "aih");
+    if (Object.hasOwn(AI_LOGOS, s.id)) {
+      const img = el("img", "logo" + (AI_LOGOS[s.id].inv ? " inv" : ""));
+      img.src = `/static/logos/${s.id}.png`; img.alt = ""; img.decoding = "async";
+      img.onerror = () => img.remove();  // 파일이 없으면 이름만
+      h.append(img);
+    }
     h.append(el("b", null, s.name));
     if (s.plan) h.append(el("span", "plan", s.plan));
     const st = Object.hasOwn(SVC_STATUS, s.status) ? SVC_STATUS[s.status] : null;
