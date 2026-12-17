@@ -319,6 +319,7 @@
 </style>
 <link rel="stylesheet" href="/static/pages/schedule.css">
 <link rel="stylesheet" href="/static/pages/claude.css">
+<link rel="stylesheet" href="/static/pages/reentry.css">
 </head>
 <body>
 <div class="pager" id="pager">
@@ -462,7 +463,8 @@ if (qs.get("token")) { localStorage.setItem("dd_token", qs.get("token")); histor
 const token = () => localStorage.getItem("dd_token") || "";
 
 async function api(path, body) {
-  const opt = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json", "X-API-Token": token() }, body: JSON.stringify(body) };
+  // v3: LAN 모드에서는 개인 정보 조회(일정·할 일·창 기록·Claude 세션)에도 토큰이 필요해 GET에도 붙인다
+  const opt = body === undefined ? (token() ? { headers: { "X-API-Token": token() } } : {}) : { method: "POST", headers: { "Content-Type": "application/json", "X-API-Token": token() }, body: JSON.stringify(body) };
   const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 7000);
   try {
     // 이 PC는 새 TCP 연결의 일부가 OS 수준에서 리셋된다(NOTES 9-7). GET만 한 번 재시도한다.
@@ -1363,6 +1365,7 @@ DD.register({ id: "system", title: "시스템", start() { sysActive = true; poll
 <!--PAGE_MODULES-->
 <script src="/static/pages/schedule.js"></script>
 <script src="/static/pages/claude.js"></script>
+<script src="/static/pages/reentry.js"></script>
 <script src="/static/pages/pager.js"></script>
 </body>
 </html>

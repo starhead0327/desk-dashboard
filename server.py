@@ -27,7 +27,9 @@ from pydantic import BaseModel, Field
 
 from collectors.ai_usage import AiProviders, AiUsageService
 from collectors.ai_widget import WidgetUsage
+from collectors.activity import DEFAULT_EXCLUDE_APPS, ActivityRecorder
 from collectors.claude_sessions import ClaudeSessions
+from collectors import llm
 from collectors.google_workspace import GoogleWorkspace
 from collectors.process_rank import SORT_KEYS
 from collectors.system_stats import MockProcessStore, SystemSampler
@@ -77,7 +79,15 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "schedule": {"hours": [8, 24]},
     # v3 3·4번 페이지의 AI 요약(Anthropic). 키는 환경 변수 ANTHROPIC_API_KEY 또는 secrets/anthropic_api_key.txt
     "ai": {"model": "claude-haiku-5-5"},
+    # v3 4번 페이지: 앞 창 기록(이 PC의 data/activity.db에만). ai_summary를 켜면 재진입 카드 요약 때만
+    # 자리 비우기 전 앱 이름·창 제목을 Claude API로 보낸다(기본 꺼짐).
+    "reentry": {"enabled": True, "interval_s": 5, "idle_s": 60, "retention_days": 7, "away_minutes": 5,
+                "lookback_minutes": 30, "card_window_minutes": 60, "card": True, "ai_summary": False,
+                "exclude_apps": list(DEFAULT_EXCLUDE_APPS)},
 }
+
+# LAN 모드에서 조회(GET)에도 토큰을 요구하는 개인 정보 API(창 제목·일정·할 일·Claude 요청문)
+PRIVATE_GET_PREFIXES = ("/api/reentry", "/api/schedule", "/api/tasks", "/api/claude/sessions")
 
 LOCAL_HOSTS = {"127.0.0.1", "::1", "localhost"}
 
@@ -166,6 +176,18 @@ class TaskDoneIn(BaseModel):
     done: bool = True
 
 
+class PauseIn(BaseModel):
+    paused: bool
+
+
+class CardIn(BaseModel):
+    id: str = Field(..., min_length=1, max_length=100)
+
+
+class FocusIn(BaseModel):
+    segment_id: int = Field(..., ge=1)
+
+
 class TodoIn(BaseModel):
     index: int = Field(..., ge=0, le=200)
     done: bool
@@ -208,6 +230,18 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
     quick = QuickActions(cfg.get("quick_actions"), mock=mock)
     google = GoogleWorkspace(cfg.get("google"), BASE_DIR, mock=mock)
     claude = ClaudeSessions(cfg, BASE_DIR, mock=mock)
+    re_cfg = cfg.get("reentry") or {}
+    ai_model = (cfg.get("ai") or {}).get("model") or "claude-haiku-5-5"
+
+    def reentry_summary(text: str) -> Optional[str]:
+        """재진입 카드 AI 요약(reentry.ai_summary가 켜졌을 때만 recorder가 부른다). 앱 이름·창 제목만 담긴 text."""
+        return llm.complete(
+            "사용자가 자리를 비우기 전 30분 동안 PC에서 본 앱 이름과 창 제목 목록이다. 무슨 작업을 하고 있었는지 "
+            "한국어 1–2문장으로, '…작업 중이었고, 마지막으로 …를 보고 있었어요' 같은 말투로 요약하라. 목록에 없는 내용은 지어내지 마라.",
+            text, model=ai_model, max_tokens=800, timeout=20, base_dir=BASE_DIR)
+
+    recorder = ActivityRecorder(re_cfg, BASE_DIR, mock=mock, summarize_fn=reentry_summary,
+                                finished_fn=claude.finished_between)
     for e in quick.errors:
         log.warning("quick_actions 설정: %s", e)
 
@@ -218,6 +252,7 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
         audio.start()   # 오디오·미디어·전원 상태를 미리 읽어 둔다(첫 요청이 기다리지 않게)
         media.start()
         power.start()
+        recorder.start()  # 앞 창 기록(설정에서 끄거나 mock이면 아무것도 안 함)
         log.info("desk-dashboard 시작 (mock=%s, lan_mode=%s)", mock, cfg.get("lan_mode"))
         yield
         sampler.stop()
@@ -225,22 +260,29 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
         audio.close()
         media.close()
         claude.close()
+        recorder.close()
 
     app = FastAPI(title="desk-dashboard", lifespan=lifespan)
     app.state.cfg, app.state.sampler, app.state.audio, app.state.ai, app.state.procs = cfg, sampler, audio, ai, procs
     app.state.mock_store = store
     app.state.media, app.state.power, app.state.quick = media, power, quick
     app.state.providers, app.state.widgets, app.state.ai_widget = providers, widgets, ai_widget
-    app.state.google, app.state.claude = google, claude
+    app.state.google, app.state.claude, app.state.recorder = google, claude, recorder
     app.state.badge_hooks = []  # v3 페이지 모듈이 배지 요약에 값을 더한다(claude_waiting, reentry_card)
 
-    # ---- LAN 모드: 모든 변경 요청에 토큰 요구 ----
+    def _token_ok(request: Request) -> bool:
+        """LAN 모드가 아니면 항상 True. LAN 모드면 X-API-Token이 맞아야 한다."""
+        if not cfg.get("lan_mode"):
+            return True
+        given = request.headers.get("x-api-token", "")
+        return bool(token) and hmac.compare_digest(given.encode(), token.encode())
+
+    # ---- LAN 모드: 모든 변경 요청과 개인 정보 조회(v3)에 토큰 요구 ----
     @app.middleware("http")
     async def token_guard(request: Request, call_next):
-        if cfg.get("lan_mode") and request.method not in ("GET", "HEAD", "OPTIONS"):
-            given = request.headers.get("x-api-token", "")
-            if not (token and hmac.compare_digest(given.encode(), token.encode())):
-                return JSONResponse({"ok": False, "error": "API 토큰이 없거나 틀렸습니다(X-API-Token)."}, status_code=401)
+        private_get = request.url.path.startswith(PRIVATE_GET_PREFIXES)
+        if (request.method not in ("GET", "HEAD", "OPTIONS") or private_get) and not _token_ok(request):
+            return JSONResponse({"ok": False, "error": "API 토큰이 없거나 틀렸습니다(X-API-Token)."}, status_code=401)
         return await call_next(request)
 
     # 정적 파일(페이지 모듈 JS·CSS)을 고치면 새로고침만으로 반영되게 매번 재검증
@@ -284,13 +326,16 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
         return {"ok": True, "pages": _pages()}
 
     @app.get("/api/badges")
-    def badges():
+    def badges(request: Request):
         """다른 페이지에 있어도 점에 빨간 표시를 하기 위한 아주 작은 요약(5초마다 호출)."""
         errors: dict[str, str] = {}
         alerts = _safe(sampler.alerts, errors, "alerts") or []
         out = {"ok": True, "alerts": len(alerts), "claude_waiting": 0, "reentry_card": None}
+        # 재진입 카드에는 창 제목이 있어 LAN 모드에서는 토큰이 맞을 때만 넣는다(숫자 배지는 공개)
+        out["_private_ok"] = _token_ok(request)
         for hook in app.state.badge_hooks:
             _safe(lambda h=hook: h(out), errors, "badges")
+        out.pop("_private_ok", None)
         out["errors"] = errors
         return out
 
@@ -382,6 +427,36 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
     def _claude_badge(out: dict) -> None:
         out["claude_waiting"] = claude.waiting_count()
     app.state.badge_hooks.append(_claude_badge)
+
+    # ---- v3 4번 페이지: 작업 재진입 ----
+    @app.get("/api/reentry")
+    def reentry():
+        errors: dict[str, str] = {}
+        st = _safe(recorder.status, errors, "reentry") or {"available": False, "reason": "상태를 읽지 못했습니다"}
+        today = _safe(recorder.today, errors, "reentry_today") or {"segments": [], "apps": [], "active_s": 0, "away_s": 0}
+        card = _safe(recorder.pending_card, errors, "reentry_card")
+        privacy = {"exclude_apps": list(re_cfg.get("exclude_apps") or DEFAULT_EXCLUDE_APPS),
+                   "retention_days": re_cfg.get("retention_days", 7), "ai_summary": bool(re_cfg.get("ai_summary"))}
+        return {"ok": True, "status": st, "today": today, "card": card, "privacy": privacy, "errors": errors}
+
+    @app.post("/api/reentry/pause")
+    def reentry_pause(body: PauseIn):
+        return {"ok": True, "status": recorder.set_paused(body.paused)}
+
+    @app.post("/api/reentry/dismiss")
+    def reentry_dismiss(body: CardIn):
+        return {"ok": True, "dismissed": recorder.dismiss(body.id)}
+
+    @app.post("/api/reentry/focus")
+    def reentry_focus(body: FocusIn):
+        """기록에 있는 창만 앞으로 가져온다(새 프로그램 실행·임의 창 번호 없음)."""
+        r = recorder.focus(body.segment_id)
+        return JSONResponse({**r, "ok": bool(r.get("ok"))}, status_code=200 if r.get("ok") else 409)
+
+    def _reentry_badge(out: dict) -> None:
+        if out.get("_private_ok"):
+            out["reentry_card"] = recorder.pending_card()
+    app.state.badge_hooks.append(_reentry_badge)
 
     @app.get("/api/health")
     def health():
