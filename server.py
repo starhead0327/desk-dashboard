@@ -227,6 +227,8 @@ def main():
     ap.add_argument("--config")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    # Windows Proactor 루프가 클라이언트가 먼저 끊은 연결을 정리할 때 내는 무해한 WinError 10022 로그를 숨긴다.
+    logging.getLogger("asyncio").addFilter(lambda r: "_call_connection_lost" not in r.getMessage())
 
     cfg = load_config(args.config)
     if args.mock:
