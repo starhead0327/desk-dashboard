@@ -26,6 +26,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from collectors.ai_usage import AiProviders, AiUsageService
+from collectors.ai_widget import WidgetUsage
 from collectors.process_rank import SORT_KEYS
 from collectors.system_stats import MockProcessStore, SystemSampler
 from collectors.widgets import WidgetService
@@ -60,7 +61,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "alerts": {"enabled": True, "cpu_temp_c": 85, "gpu_temp_c": 85, "ram_pct": 90, "disk_free_pct": 10,
                "proc_cpu_pct": 50, "proc_cpu_seconds": 30},
     "ai_usage": {"adapter": "file", "path": "ai_usage.json", "fallback_to_sample": True, "stale_after_minutes": 120,
-                 "providers": {k: {"enabled": False} for k in ("claude", "chatgpt", "gemini", "antigravity")}},
+                 "providers": {k: {"enabled": False} for k in ("claude", "chatgpt", "gemini", "antigravity")},
+                 # 작업 표시줄 위젯(ai-usage-widget)의 usage.json. path가 비면 %LOCALAPPDATA%\ai-usage-widget\usage.json
+                 "widget": {"enabled": True, "path": None, "outdated_minutes": 15}},
     "widgets": {"weather": {"enabled": True, "api_key": "", "city": "", "lat": None, "lon": None, "refresh_minutes": 15},
                 "calendar": {"enabled": True, "ics_url": "", "days": 2, "limit": 4, "refresh_minutes": 10}},
     "quick_actions": copy.deepcopy(DEFAULT_QUICK_ACTIONS),
@@ -170,6 +173,7 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
     ai_cfg = cfg.get("ai_usage", {}) or {}
     providers = AiProviders(ai_cfg.get("providers"), BASE_DIR, mock=mock, stale_after_minutes=ai_cfg.get("stale_after_minutes"))
     widgets = WidgetService(cfg.get("widgets"), mock=mock)
+    ai_widget = WidgetUsage(ai_cfg.get("widget"), mock=mock, base_dir=BASE_DIR)
     media = MediaController(mock=mock)
     power = PowerController(mock=mock)
     quick = QuickActions(cfg.get("quick_actions"), mock=mock)
@@ -194,7 +198,7 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
     app.state.cfg, app.state.sampler, app.state.audio, app.state.ai, app.state.procs = cfg, sampler, audio, ai, procs
     app.state.mock_store = store
     app.state.media, app.state.power, app.state.quick = media, power, quick
-    app.state.providers, app.state.widgets = providers, widgets
+    app.state.providers, app.state.widgets, app.state.ai_widget = providers, widgets, ai_widget
 
     # ---- LAN 모드: 모든 변경 요청에 토큰 요구 ----
     @app.middleware("http")
@@ -260,6 +264,7 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
             "quick_actions": quick.list(),
             "ai_usage": _safe(ai.get, errors, "ai_usage"),
             "ai_providers": _safe(providers.get, errors, "ai_providers") or [],
+            "ai_widget": _safe(ai_widget.get, errors, "ai_widget"),
             "widgets": _safe(widgets.get, errors, "widgets") or {"weather": None, "calendar": None},
             "errors": errors,
         }

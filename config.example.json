@@ -60,6 +60,11 @@
         "enabled": false,
         "path": "ai_usage_antigravity.json"
       }
+    },
+    "widget": {
+      "enabled": true,
+      "path": null,
+      "outdated_minutes": 15
     }
   },
   "disk_path": "C:\\",

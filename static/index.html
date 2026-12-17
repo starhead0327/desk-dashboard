@@ -96,6 +96,22 @@
   .ringinfo { min-width: 0; }
   .ringinfo b { display: block; font-size: var(--fs-m); }
   .ringinfo span { color: var(--muted); font-size: var(--fs-xs); }
+  .aiw { display: flex; flex-direction: column; gap: clamp(6px, 1.3vh, 14px); flex: 1; min-height: 0; overflow: hidden; }
+  .aisvc { display: flex; flex-direction: column; gap: 5px; min-height: 0; }
+  .aisvc + .aisvc { border-top: 1px solid var(--line); padding-top: clamp(6px, 1.2vh, 12px); }
+  .aih { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+  .aih b { font-size: var(--fs-m); font-weight: 600; white-space: nowrap; }
+  .aih .plan { color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .aih .badge { margin-left: auto; flex: none; }
+  #ai { container-type: inline-size; }
+  .ail { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 8px; row-gap: 3px; align-items: baseline; }
+  .ail .n { font-size: var(--fs-s); color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ail .v { font-size: var(--fs-m); font-weight: 600; text-align: right; }
+  .ail .meter { grid-column: 1 / -1; height: 6px; }
+  .ail .r { color: var(--muted); font-size: var(--fs-xs); text-align: right; white-space: nowrap; }
+  @container (max-width: 280px) { .ail .r { display: none; } }
+  .aierr { color: var(--muted); font-size: var(--fs-xs); line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .aifoot { margin-top: auto; color: var(--dim); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .provs { display: flex; flex-direction: column; gap: 5px; border-top: 1px solid var(--line); padding-top: 6px; }
   .prov { display: grid; grid-template-columns: 5.4em 1fr 2.6em; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--muted); }
   .prov .v { text-align: right; color: var(--text); font-weight: 600; }
@@ -276,7 +292,7 @@
   #toast.bad { border-color: #6b2a30; color: #ffb3b3; }
   input.tok { width: 100%; font: inherit; font-size: var(--fs-m); padding: 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--text); user-select: text; -webkit-user-select: text; }
 
-  @media (max-height: 680px) { .qhint { display: none; } #ctrl { gap: 4px; } .qa button { min-height: 32px; } }
+  @media (max-height: 680px) { .qhint, .aifoot, .ail.unused { display: none; } .aiw { gap: 4px; } .aisvc { gap: 2px; } #ctrl { gap: 4px; } .qa button { min-height: 32px; } }
   @media (orientation: portrait) {
     html, body { overflow: auto; }
     .grid { height: auto; grid-template-columns: 1fr 1fr; grid-template-rows: auto;
@@ -327,6 +343,7 @@
     <div class="label"><span id="aiTitle">AI 한도</span><span class="sp"></span><span class="badge" id="aiBadge" hidden></span></div>
     <div class="rings" id="rings"></div>
     <div class="provs" id="provs" hidden></div>
+    <div class="aiw" id="aiw" hidden></div>
   </section>
 
   <section class="card" id="audio">
@@ -769,8 +786,74 @@ function ringEl(key) {
   $("rings").appendChild(r); return r;
 }
 const meterColor = (p) => !isNum(p) ? "var(--dim)" : p >= 90 ? "var(--crit)" : p >= 70 ? "var(--warn)" : "var(--s-cpu)";
-function renderAi(a, provs) {
+// ---------- 작업 표시줄 위젯(ai-usage-widget) 값 ----------
+function spanText(sec) {
+  const m = Math.max(1, Math.floor(sec / 60)), d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60), mm = m % 60;
+  return d ? (h ? `${d}일 ${h}시간` : `${d}일`) : h ? (mm ? `${h}시간 ${mm}분` : `${h}시간`) : `${mm}분`;
+}
+const ageText = (sec) => !isNum(sec) ? "" : sec < 60 ? "방금" : spanText(sec) + " 전";
+const SVC_STATUS = { stale: ["이전 값", "warn"], error: ["오류", "bad"], unsupported: ["미설치", ""] };
+// 위젯 표시와 같게 버림(89.6%를 90%로 올리면 색 단계와 어긋난다)
+const pctText = (p) => isNum(p) ? Math.floor(p) + "%" : "–";
+function limitName(l) {
+  const short = String(l.label || "").replace(/\s*한도/, "").trim() || "한도";
+  return l.group ? `${l.group} · ${short}` : short;
+}
+function limitReset(l) {
+  if (l.state === "reset") return "리셋됨 · 갱신 대기";
+  if (l.state === "unused") return "사용 안 함";
+  if (isNum(l.reset_in_s)) return spanText(l.reset_in_s) + " 후 리셋";
+  return "리셋 시각 알 수 없음";
+}
+let aiwSig = "";
+function renderAiWidget(w) {
+  const view = (w.services || []).map(s => ({
+    name: s.name, plan: s.plan || "", status: s.status, error: s.error || "",
+    limits: (s.limits || []).map(l => ({ n: limitName(l), r: limitReset(l), p: l.pct, u: l.state === "unused" })),
+  }));
+  const foot = `작업 표시줄 위젯 · ${ageText(w.age_s) || "시각 없음"} 갱신` + (w.outdated ? " · 갱신 지연" : "");
+  const sig = JSON.stringify([view, foot]);
+  if (sig === aiwSig) return;
+  aiwSig = sig;
+  const box = $("aiw");
+  const blocks = view.map(s => {
+    const b = el("div", "aisvc");
+    const h = el("div", "aih");
+    h.append(el("b", null, s.name));
+    if (s.plan) h.append(el("span", "plan", s.plan));
+    const st = Object.hasOwn(SVC_STATUS, s.status) ? SVC_STATUS[s.status] : null;
+    if (st) { const bd = el("span", "badge" + (st[1] ? " " + st[1] : ""), st[0]); bd.title = s.error; h.append(bd); }
+    b.append(h);
+    for (const l of s.limits) {
+      const row = el("div", "ail" + (l.u ? " unused" : ""));
+      const n = el("span", "n", l.n);
+      const m = el("div", "meter"), i = el("i");
+      i.style.width = (isNum(l.p) ? l.p : 0) + "%"; i.style.background = meterColor(l.p); m.append(i);
+      m.setAttribute("role", "img"); m.setAttribute("aria-label", `${s.name} ${l.n} ${pctText(l.p)}`);
+      row.append(n, el("span", "r", l.r), el("span", "v num", pctText(l.p)), m);
+      b.append(row);
+    }
+    if (!s.limits.length) b.append(el("div", "aierr", s.error || "표시할 한도가 없습니다"));
+    return b;
+  });
+  if (!blocks.length) blocks.push(el("div", "aierr", "위젯 설정에서 고른 서비스가 없습니다"));
+  box.replaceChildren(...blocks, el("div", "aifoot", foot));
+}
+
+function renderAi(a, provs, w) {
   const badge = $("aiBadge");
+  const useW = !!(w && w.available);
+  $("aiw").hidden = !useW; $("rings").hidden = useW;
+  if (useW) {
+    $("provs").hidden = true;
+    $("aiTitle").textContent = "AI 사용량";
+    const tag = w.source === "mock" ? "MOCK" : w.outdated ? "갱신 지연" : w.error ? "읽기 오류" : "";
+    badge.hidden = !tag; badge.textContent = tag; badge.title = w.error || "";
+    badge.className = "badge" + (tag && w.source !== "mock" ? " warn" : "");
+    renderAiWidget(w);
+    return;
+  }
+  aiwSig = "";
   if (!a || !a.available) { $("aiTitle").textContent = "AI 한도"; badge.hidden = false; badge.className = "badge bad"; badge.textContent = "데이터 없음"; }
   else {
     $("aiTitle").textContent = `${a.provider || "AI"} 한도` + (a.plan ? ` · ${a.plan}` : "");
@@ -1215,7 +1298,7 @@ async function poll(once = false) {
     safe(renderCpu, d.cpu, h); safe(renderGpu, d.gpu, h); safe(renderRam, d.ram, h); safe(renderIo, d.io, d.disk, h);
     safe(renderBattery, d.battery); safe(renderVolume, d.volume); safe(renderMic, d.mic); safe(renderOutputs, d.outputs);
     safe(renderMedia, d.media); safe(renderPower, d.power); safe(renderQuick, d.quick_actions);
-    safe(renderAi, d.ai_usage, d.ai_providers); safe(renderWidgets, d.widgets);
+    safe(renderAi, d.ai_usage, d.ai_providers, d.ai_widget); safe(renderWidgets, d.widgets);
     safe(renderProcs, d.processes, d.process_count, d.process_sort); safe(renderAlerts, d.alerts);
     if (drawer?.type === "breakdown") safe(renderBdChips);
   } else { failCount++; setConn(false, r.status); }
