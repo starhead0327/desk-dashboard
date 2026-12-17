@@ -276,7 +276,9 @@ class AudioController:
             return self._call(op)
         except Exception as e:
             # pycaw가 런타임에 실패하면(장치 분리 등) 다음 호출에서 백엔드를 다시 고른다.
-            if not self.mock:
+            # 단, 워커가 잠깐 바쁜 경우(대기 시간 초과)는 백엔드를 버리지 않는다.
+            busy = isinstance(e, (AudioError, TimeoutError)) and ("대기" in str(e) or "응답하지" in str(e) or isinstance(e, TimeoutError))
+            if not self.mock and not busy:
                 self._backend = None
             log.warning("audio error: %s", e)
             return {"available": False, "backend": None, "readable": False,
@@ -293,7 +295,8 @@ class AudioController:
             b.set_level(lv)
             return self._state()
         st = self._failsafe(op)
-        self._patch_cache("volume", st)
+        if st.get("available"):  # 실패 응답으로 캐시를 덮지 않는다(다음 갱신에서 실제 상태로)
+            self._patch_cache("volume", st)
         return st
 
     def set_mute(self, muted: Optional[bool] = None) -> dict:
@@ -306,7 +309,8 @@ class AudioController:
             b.set_mute(bool(target))
             return self._state()
         st = self._failsafe(op)
-        self._patch_cache("volume", st)
+        if st.get("available"):  # 실패 응답으로 캐시를 덮지 않는다(다음 갱신에서 실제 상태로)
+            self._patch_cache("volume", st)
         return st
 
     # ---- 캐시 스냅샷 (/api/state 용) ----
@@ -357,18 +361,33 @@ class AudioController:
     def snapshot(self) -> dict:
         """마지막으로 읽은 오디오 상태. 오래됐으면 백그라운드 갱신을 걸고 즉시 돌려준다."""
         if self._cache is None:
+            # 요청 스레드에서 COM을 기다리지 않는다: 워커가 수집해 캐시에 넣은 결과를 잠깐만 기다린다.
+            bg = self.start()
             try:
-                self._store(self._call(self._collect))
-            except Exception as e:
-                return {"volume": self._unavailable(str(e)),
-                        "mic": {"available": False, "muted": None, "name": None, "level": None, "error": str(e)},
-                        "outputs": {"available": False, "default_id": None, "devices": [], "error": str(e)}}
+                if bg is not None:
+                    bg.result(timeout=0.8)
+            except Exception:
+                pass
+            if self._cache is None:
+                err = "오디오 장치 읽는 중"
+                return {"volume": self._unavailable(err),
+                        "mic": {"available": False, "muted": None, "name": None, "level": None, "error": err},
+                        "outputs": {"available": False, "default_id": None, "devices": [], "error": err}}
         elif time.monotonic() - self._cache_at >= self.refresh_s and (self._bg is None or self._bg.done()):
             try:
                 self._bg = self._executor().submit(self._bg_refresh)
             except RuntimeError:  # 종료 중
                 pass
         return {k: (dict(v) if isinstance(v, dict) else v) for k, v in (self._cache or {}).items()}
+
+    def start(self):
+        """백그라운드 첫 수집(서버 시작 시 호출). 이미 진행 중이면 그 future를 돌려준다."""
+        if self._bg is None or self._bg.done():
+            try:
+                self._bg = self._executor().submit(self._bg_refresh)
+            except RuntimeError:
+                return None
+        return self._bg
 
     def _patch_cache(self, key: str, value: dict):
         if self._cache is not None:
