@@ -25,9 +25,10 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from collectors.ai_usage import AiUsageService
+from collectors.ai_usage import AiProviders, AiUsageService
 from collectors.process_rank import SORT_KEYS
 from collectors.system_stats import MockProcessStore, SystemSampler
+from collectors.widgets import WidgetService
 from controllers.media import MediaController
 from controllers.power import PowerController
 from controllers.process_control import KillResult, ProcessController
@@ -58,11 +59,31 @@ DEFAULT_CONFIG: dict[str, Any] = {
                    "disk_ref_mbps": 50},
     "alerts": {"enabled": True, "cpu_temp_c": 85, "gpu_temp_c": 85, "ram_pct": 90, "disk_free_pct": 10,
                "proc_cpu_pct": 50, "proc_cpu_seconds": 30},
-    "ai_usage": {"adapter": "file", "path": "ai_usage.json", "fallback_to_sample": True, "stale_after_minutes": 120},
+    "ai_usage": {"adapter": "file", "path": "ai_usage.json", "fallback_to_sample": True, "stale_after_minutes": 120,
+                 "providers": {k: {"enabled": False} for k in ("claude", "chatgpt", "gemini", "antigravity")}},
+    "widgets": {"weather": {"enabled": True, "api_key": "", "city": "", "lat": None, "lon": None, "refresh_minutes": 15},
+                "calendar": {"enabled": True, "ics_url": "", "days": 2, "limit": 4, "refresh_minutes": 10}},
     "quick_actions": copy.deepcopy(DEFAULT_QUICK_ACTIONS),
 }
 
 TRUTHY = {"1", "true", "yes", "on"}
+
+
+def load_dotenv(path: Path) -> list[str]:
+    """.env의 KEY=VALUE를 환경 변수로 읽는다(이미 있는 값은 덮어쓰지 않음). 의존성 없이 단순 형식만 지원."""
+    loaded = []
+    if not path.exists():
+        return loaded
+    for line in path.read_text(encoding="utf-8-sig").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        k, v = k.strip().removeprefix("export ").strip(), v.strip().strip('"').strip("'")
+        if k and k not in os.environ:
+            os.environ[k] = v
+            loaded.append(k)
+    return loaded
 
 
 def _merge(base: dict, over: dict) -> dict:
@@ -146,6 +167,9 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
     sampler = SystemSampler(cfg, mock=mock, mock_store=store, protect_fn=procs.block_reason)
     audio = AudioController(mock=mock, nircmd_path=cfg["audio"].get("nircmd_path"))
     ai = AiUsageService(cfg.get("ai_usage", {}), BASE_DIR, mock=mock)
+    ai_cfg = cfg.get("ai_usage", {}) or {}
+    providers = AiProviders(ai_cfg.get("providers"), BASE_DIR, mock=mock, stale_after_minutes=ai_cfg.get("stale_after_minutes"))
+    widgets = WidgetService(cfg.get("widgets"), mock=mock)
     media = MediaController(mock=mock)
     power = PowerController(mock=mock)
     quick = QuickActions(cfg.get("quick_actions"), mock=mock)
@@ -155,9 +179,11 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         sampler.start()
+        widgets.start()
         log.info("desk-dashboard 시작 (mock=%s, lan_mode=%s)", mock, cfg.get("lan_mode"))
         yield
         sampler.stop()
+        widgets.stop()
         audio.close()
         media.close()
 
@@ -165,6 +191,7 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
     app.state.cfg, app.state.sampler, app.state.audio, app.state.ai, app.state.procs = cfg, sampler, audio, ai, procs
     app.state.mock_store = store
     app.state.media, app.state.power, app.state.quick = media, power, quick
+    app.state.providers, app.state.widgets = providers, widgets
 
     # ---- LAN 모드: 모든 변경 요청에 토큰 요구 ----
     @app.middleware("http")
@@ -229,6 +256,8 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
             "power": _safe(power.state, errors, "power"),
             "quick_actions": quick.list(),
             "ai_usage": _safe(ai.get, errors, "ai_usage"),
+            "ai_providers": _safe(providers.get, errors, "ai_providers") or [],
+            "widgets": _safe(widgets.get, errors, "widgets") or {"weather": None, "calendar": None},
             "errors": errors,
         }
 
@@ -332,6 +361,7 @@ def main():
 
     import lan
 
+    load_dotenv(BASE_DIR / ".env")  # 날씨 키 등 비밀값(git 제외)
     config_path = Path(args.config or os.environ.get("DASHBOARD_CONFIG") or CONFIG_PATH)
     if config_path == CONFIG_PATH:
         lan.ensure_config_file(CONFIG_PATH, EXAMPLE_CONFIG_PATH)

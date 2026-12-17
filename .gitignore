@@ -9,3 +9,4 @@ data/ai_usage.local.json
 *.log
 ai_usage.json
 sandbox/
+ai_usage_*.json
