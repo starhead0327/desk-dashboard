@@ -1040,6 +1040,12 @@ class SystemSampler:
         snap["history"] = self.history.to_dict()
         return snap
 
+    def alerts(self) -> list[dict]:
+        """현재 경고 목록만(스냅샷 전체 복사 없이). 다른 페이지의 배지 표시에 쓴다."""
+        self._ensure_first()
+        with self._lock:
+            return [dict(a) for a in (self._snap.get("alerts") or [])]
+
     def rows(self) -> list[dict]:
         self._ensure_first()
         with self._lock:
