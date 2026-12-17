@@ -7,17 +7,19 @@
 | 파일 | 역할 |
 |---|---|
 | `server.py` | FastAPI 서버, 설정 로드(config.json + 환경변수), LAN 토큰 미들웨어, API 라우트, 정적 파일 |
-| `config.json` | 바인딩·LAN 모드·토큰·폴링 주기·수집 주기·GPU/오디오 옵션·차단 리스트·AI 어댑터 |
+| `config.example.json` | 커밋되는 기본 설정(LAN 모드 기본, 토큰 비어 있음). 처음 실행 시 `config.json`으로 복사됨 |
+| `config.json` | 로컬 설정. 자동 생성된 API 토큰이 저장되므로 **git 제외** |
+| `lan.py` | LAN 모드 보조: 설정 파일 준비, 토큰 생성·저장, LAN IP 탐지, 방화벽/네트워크 프로필 읽기 전용 점검, 시작 안내문 |
 | `collectors/system_stats.py` | CPU/RAM/배터리, 온도(LHM→OHM→null), GPU(nvidia-smi + DXGI×성능 카운터), 프로세스 샘플러, mock 데이터, 백그라운드 샘플러 |
 | `collectors/ai_usage.py` | AI 사용량 어댑터 구조(`file`, `sample`, `register_adapter`)와 정규화 |
 | `controllers/windows_audio.py` | 볼륨/음소거: pycaw → nircmd → 오류 반환, 전용 COM 워커 스레드 |
 | `controllers/process_control.py` | 프로세스 상세, 차단 리스트·보호 PID, 확인 절차가 있는 종료 |
 | `static/index.html` | 태블릿용 다크모드 터치 UI(단일 파일, 외부 의존성 없음) |
-| `tests/conftest.py`, `test_api.py`, `test_ai_usage.py`, `test_collectors.py` | mock 모드 테스트 39건 |
+| `tests/conftest.py`, `test_api.py`, `test_ai_usage.py`, `test_collectors.py`, `test_lan.py` | mock 모드 테스트 47건 |
 | `tests/test_real_hardware.py` | 실기 테스트 2건(`DASHBOARD_REAL_TESTS=1`일 때만) |
 | `requirements.txt` / `requirements-windows.txt` | 공통 / Windows 전용 의존성 |
 | `ai_usage.example.json` | AI 사용량 JSON 형식 예시 (`ai_usage.json`으로 복사해 사용, git 제외) |
-| `start.ps1` | adb reverse 설정 + 서버 실행 |
+| `start.ps1` | 서버 실행(기본 LAN). `-Usb`면 adb reverse + 로컬 전용 |
 | `pytest.ini` | 테스트 수집 범위를 `tests/`로 제한 |
 | `README.md`, `NOTES.md` | 사용 설명서 / 이 기록 |
 
@@ -49,7 +51,7 @@
 | 프로세스 종료 | ✅ | **직접 띄운 Notepad.exe만** 종료(스크립트, pytest, 브라우저 UI 2단계 확인 각각 1회). 확인 누락(400)·이름 불일치(409)·보호 PID(System, 버튼 비활성) 거부 확인 |
 | 실제 모드 서버 기동 | ✅ | `python server.py` → `/` 200, `/api/state` 200 |
 | UI 렌더링 | ✅ | PC Chrome에서 확인. P11 실제 뷰포트에 가까운 1067×640에서 한 화면에 모든 카드 표시 |
-| 테스트 | ✅ | mock 39 passed, 실기 2 passed (검토 반영 후 재실행) |
+| 테스트 | ✅ | mock 47 passed, 실기 2 passed |
 
 ## 4. 폴백(null)으로 남은 항목
 
@@ -96,7 +98,31 @@
 - 그 밖에: 음수·초대형 PID는 422/404, `pointercancel` 처리, AI JSON을 쓰는 중에 읽으면 직전 값 유지, 보호 PID를 `py.exe` 등 상위 런처 체인까지 확장.
 - 남은 한계: 이름 확인과 종료 사이에 PID가 재사용되는 경쟁은 이론상 마이크로초 단위로 남음(psutil 한계).
 
-## 6. 실행 방법
+## 6. LAN(Wi-Fi) 모드 기본화 (2026-12-17 추가)
+
+- `lan_mode: true`가 기본. 0.0.0.0에 바인딩하고, `api_token`이 비어 있으면 처음 실행 때 생성해 `config.json`에 저장(원자적 쓰기, 다른 키 보존).
+  두 번째 실행부터는 저장된 토큰을 재사용. 저장에 실패하면 이번 실행만 임시 토큰으로 동작.
+- **설계 판단**: 요청은 "토큰을 config.json에 저장"이었지만, 기존 `config.json`은 git에 커밋되는 파일이라 그대로 두면 비밀값이 커밋됨(사용자 지침 위반).
+  그래서 기본값은 `config.example.json`으로 커밋하고, `config.json`은 git 추적에서 빼서 토큰을 저장하는 로컬 파일로 바꿈.
+- 시작 시 콘솔에 노트북 LAN IP 목록(가상 어댑터 표시), 태블릿 첫 접속 주소(`?token=`)와 이후 주소를 출력.
+  Windows에서는 네트워크 프로필(공용이면 경고)과 해당 포트의 인바운드 허용 규칙 유무를 **읽기만** 해서 경고. 방화벽은 바꾸지 않음.
+- UI: `?token=` → localStorage 저장 후 주소에서 제거, 이후 POST에 `X-API-Token` 헤더. 토큰이 없으면 *토큰 없음 · 입력* 배지.
+  연속 2회 실패 시 빨간 배너(마지막 갱신 시각, 재시도 횟수, *지금 재시도*)와 카드 흐림 처리, 1–5초 간격 자동 재연결, `online` 이벤트 시 즉시 재시도, 복구 시 알림.
+- `--local`(또는 `start.ps1 -Usb`)로 기존 127.0.0.1 + adb reverse 방식 사용 가능.
+
+확인된 항목:
+- 토큰 자동 생성·`config.json` 저장(32자), 재실행 시 재사용, 토큰이 git 스테이징 대상에 없음.
+- 토큰 없음/틀림 POST → 401, 올바른 토큰 → 200. GET은 200.
+- 브라우저: `?token=` 접속 후 주소 정리, 저장된 토큰으로 UI 음소거 토글 성공(원래 상태로 복원).
+- 서버를 내리면 6초 안에 끊김 배너, 다시 올리면 자동 재연결과 *다시 연결되었습니다* 알림.
+- 콘솔 안내: 이 노트북의 기본 네트워크는 **`이더넷 2`(192.168.35.48)이고 프로필이 공용(Public)**이라 경고가 정상 출력됨. 8000 포트 허용 규칙도 아직 없음.
+
+확인하지 못한 항목:
+- 실제 0.0.0.0 바인딩과 태블릿 Wi-Fi 접속. 0.0.0.0으로 처음 띄우면 Windows 방화벽 허용 창이 떠서 사용자 판단이 필요하므로,
+  테스트는 `--host 127.0.0.1`로 LAN 모드 로직(토큰, 안내문, 인증)만 검증함.
+- Wi-Fi 접속은 HTTP라 Wake Lock이 동작하지 않음 → README 3-3에 태블릿 설정으로 대체하는 방법을 적음.
+
+## 7. 실행 방법
 
 ```powershell
 # 설치(최초 1회)
@@ -104,16 +130,21 @@ python -m venv .venv
 .\.venv\Scripts\python -m pip install -r requirements-windows.txt
 
 # 서버 실행
-.\.venv\Scripts\python server.py          # 실제 데이터, 127.0.0.1:8000
+.\start.ps1                               # LAN 모드(기본). 콘솔에 태블릿 접속 주소 출력
 .\.venv\Scripts\python server.py --mock   # 가짜 데이터
-.\start.ps1                               # adb reverse + 서버 실행
+.\start.ps1 -Usb                          # USB: adb reverse + 127.0.0.1 전용
 
 # 테스트
 .\.venv\Scripts\python -m pytest -q
 $env:DASHBOARD_REAL_TESTS="1"; .\.venv\Scripts\python -m pytest -q tests/test_real_hardware.py
 ```
 
-## 7. 태블릿 접속 (레노버 P11)
+## 8. 태블릿 접속 (레노버 P11)
+
+Wi-Fi(기본): 같은 Wi-Fi 연결 → 서버 콘솔의 `http://<노트북IP>:8000/?token=…`로 한 번 접속 → 이후 `http://<노트북IP>:8000/`.
+방화벽 명령(개인 프로필, TCP 8000)과 공유기 DHCP 예약은 README 3-1, 3-2 참고.
+
+USB(선택):
 
 1. 태블릿: 설정 → 태블릿 정보 → 빌드 번호 7회 탭 → 개발자 옵션 → **USB 디버깅 ON**
 2. PC: Android Platform-Tools 설치(`winget install Google.PlatformTools` 또는 수동 설치 후 PATH 추가)

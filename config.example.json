@@ -1,7 +1,7 @@
 {
   "host": "127.0.0.1",
   "port": 8000,
-  "lan_mode": false,
+  "lan_mode": true,
   "lan_host": "0.0.0.0",
   "api_token": "",
   "mock": false,

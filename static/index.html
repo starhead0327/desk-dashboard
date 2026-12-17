@@ -143,6 +143,13 @@
   .confirmbox { margin-top: 16px; padding: 16px; border-radius: 16px; background: #2a1518; border: 1px solid #5a2a2e; }
   .confirmbox p { margin: 0 0 4px; font-size: var(--fs-m); }
 
+  .connbanner { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 15; display: flex; align-items: center; gap: 14px;
+    background: #3d1c1f; border: 1px solid #6b2a30; color: #ffd0d0; padding: 10px 12px 10px 20px; border-radius: 16px;
+    font-size: var(--fs-m); box-shadow: 0 10px 40px rgba(0,0,0,.5); max-width: 92vw; }
+  .connbanner[hidden] { display: none; }
+  .connbanner button { min-height: 48px; padding: 0 18px; border-radius: 12px; background: #d64545; color: #fff; font-weight: 600; flex: none; }
+  body.offline .card:not(#clock) { opacity: .45; filter: grayscale(.5); transition: opacity .3s; }
+  button.badge { cursor: pointer; min-height: 32px; padding: 4px 12px; }
   #toast { position: fixed; left: 50%; bottom: 28px; transform: translate(-50%, 30px); background: #222939; border: 1px solid var(--line);
     padding: 14px 22px; border-radius: 14px; font-size: var(--fs-m); opacity: 0; transition: .2s; z-index: 20; pointer-events: none; max-width: 80vw; }
   #toast.show { opacity: 1; transform: translate(-50%, 0); }
@@ -164,7 +171,8 @@
     <div class="statusrow">
       <span class="dot" id="connDot"></span><span id="connText">연결 중…</span>
       <span class="badge warn" id="mockBadge" hidden>MOCK</span>
-      <span class="badge" id="lanBadge" hidden>LAN</span>
+      <button class="badge" id="lanBadge" hidden title="API 토큰 설정">LAN</button>
+      <button class="badge warn" id="tokenBadge" hidden>토큰 없음 · 입력</button>
       <span style="flex:1"></span>
       <span id="battery" class="num"></span>
       <button class="iconbtn" id="fsBtn" aria-label="전체화면">
@@ -230,6 +238,7 @@
   </section>
 </main>
 
+<div class="connbanner" id="connBanner" hidden role="alert"><span id="connBannerText">PC와 연결이 끊겼습니다</span><button id="retryBtn">지금 재시도</button></div>
 <div class="overlay" id="overlay"><div class="sheet" id="sheet"></div></div>
 <div id="toast"></div>
 
@@ -528,20 +537,34 @@ function openToken() {
   if (drawer?.type === "token") return;
   openSheet("token", true);
   const body = el("div", "sheetbody");
-  body.appendChild(el("p", "sub", "LAN 모드에서는 제어 요청에 API 토큰이 필요합니다. config.json의 api_token 값을 입력하세요."));
+  const msg = el("p", "sub", "LAN 모드에서는 볼륨·종료 같은 제어 요청에 API 토큰이 필요합니다. PC 콘솔에 출력된 접속 주소(…/?token=…)로 한 번 접속하거나, config.json의 api_token 값을 입력하세요.");
+  msg.style.whiteSpace = "normal"; body.appendChild(msg);
   const inp = el("input", "tok"); inp.type = "password"; inp.placeholder = "API 토큰"; inp.value = token();
   const actions = el("div", "actions");
-  const save = el("button", "btn", "저장"); save.onclick = () => { localStorage.setItem("dd_token", inp.value.trim()); closeSheet(); toast("토큰 저장됨"); };
+  const save = el("button", "btn", "저장"); save.onclick = () => { localStorage.setItem("dd_token", inp.value.trim()); closeSheet(); toast("토큰 저장됨"); $("tokenBadge").hidden = !!token() || !last?.lan_mode; };
   actions.appendChild(save); body.append(inp, actions);
   sheet.replaceChildren(head("API 토큰"), body);
 }
 
 // ---------- 폴링 ----------
-let last = null, pollMs = 1500, pollTimer = null, failCount = 0, polling = false;
-function setConn(ok) {
+let last = null, pollMs = 1500, pollTimer = null, failCount = 0, polling = false, lastOkAt = 0, wasOffline = false;
+const hhmmss = (t) => { const d = new Date(t); return [d.getHours(), d.getMinutes(), d.getSeconds()].map(n => String(n).padStart(2, "0")).join(":"); };
+function setConn(ok, status) {
   $("connDot").className = "dot " + (ok ? "on" : "off");
-  $("connText").textContent = ok ? "실시간" : failCount > 2 ? "연결 끊김 — 재시도 중" : "재연결 중…";
+  $("connText").textContent = ok ? "실시간" : failCount >= 2 ? "연결 끊김 — 자동 재연결 중" : "재연결 중…";
+  const offline = !ok && failCount >= 2;  // 한 번 실패는 무시(일시적인 Wi-Fi 끊김)
+  document.body.classList.toggle("offline", offline);
+  $("connBanner").hidden = !offline;
+  if (offline) {
+    const why = status ? `서버 응답 오류(${status})` : "PC와 연결이 끊겼습니다";
+    $("connBannerText").textContent = `${why} · 자동 재연결 ${failCount}회째` + (lastOkAt ? ` · 마지막 갱신 ${hhmmss(lastOkAt)}` : "");
+    wasOffline = true;
+  } else if (ok && wasOffline) { wasOffline = false; toast("다시 연결되었습니다"); }
 }
+$("retryBtn").onclick = () => { $("connBannerText").textContent = "재연결 시도 중…"; poll(); };
+window.addEventListener("online", () => poll());   // 태블릿 Wi-Fi가 다시 잡히면 즉시 재시도
+$("lanBadge").onclick = openToken;
+$("tokenBadge").onclick = openToken;
 async function poll(once = false) {
   if (polling) {                 // 요청이 겹치면 건너뛰되, 주기 폴링 체인은 끊기지 않게 잠시 뒤 다시 시도(체인은 항상 1개)
     if (!once) { clearTimeout(pollTimer); pollTimer = setTimeout(poll, 300); }
@@ -552,13 +575,14 @@ async function poll(once = false) {
   let r;
   try { r = await api("/api/state"); } finally { polling = false; }
   if (r.ok) {
-    failCount = 0; last = r.data; setConn(true);
+    failCount = 0; last = r.data; lastOkAt = Date.now(); setConn(true);
     pollMs = Math.max(1000, Math.min(5000, r.data.poll_interval_ms || 1500));
     $("mockBadge").hidden = !r.data.mock; $("lanBadge").hidden = !r.data.lan_mode;
+    $("tokenBadge").hidden = !(r.data.lan_mode && !token());
     renderCpu(r.data.cpu); renderGpu(r.data.gpu); renderRam(r.data.ram); renderBattery(r.data.battery);
     renderVolume(r.data.volume); renderAi(r.data.ai_usage); renderProcs(r.data.processes, r.data.process_count);
     if (drawer && ["cpu", "gpu", "ram"].includes(drawer.type)) renderDrawer();
-  } else { failCount++; setConn(false); }
+  } else { failCount++; setConn(false, r.status); }
   if (!once) pollTimer = setTimeout(poll, document.hidden ? 5000 : (r.ok ? pollMs : Math.min(5000, 1000 * failCount)));
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
