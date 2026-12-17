@@ -57,7 +57,7 @@
 
 | 항목 | 상태 | 원인 / 해결 방법 |
 |---|---|---|
-| **CPU 온도** | `null` (N/A) | LibreHardwareMonitor·OpenHardwareMonitor 둘 다 실행 중이 아님. LHM을 **관리자 권한으로 실행**하면 30초 안에 자동으로 잡힘. LHM 연동 코드는 센서 선택 로직만 단위 테스트했고 실제 LHM으로는 검증하지 못함 |
+| **CPU 온도** | `null` (N/A) | 6-1절 참고: LHM은 실행 중이나 WMI 게시 안 됨 → 웹 서버 폴백 추가, LHM에서 Remote Web Server를 켜면 표시됨. (최초 기록:) LibreHardwareMonitor·OpenHardwareMonitor 둘 다 실행 중이 아님. LHM을 **관리자 권한으로 실행**하면 30초 안에 자동으로 잡힘. LHM 연동 코드는 센서 선택 로직만 단위 테스트했고 실제 LHM으로는 검증하지 못함 |
 | AMD 780M 온도 | `null` | 표준 API 없음. LHM 실행 시 `/gpu-amd` 센서로 채워지도록 구현됨(미검증) |
 | AMD 780M VRAM 사용량·전력·클럭 | `null` | 성능 카운터로는 사용률만 신뢰성 있게 얻을 수 있어 사용률만 표시. 전용 메모리 크기(419 MB)만 표시 |
 | NVIDIA 팬 | `null` | 노트북 GPU라 nvidia-smi가 `[N/A]` 반환 |
@@ -121,6 +121,14 @@
 - 실제 0.0.0.0 바인딩과 태블릿 Wi-Fi 접속. 0.0.0.0으로 처음 띄우면 Windows 방화벽 허용 창이 떠서 사용자 판단이 필요하므로,
   테스트는 `--host 127.0.0.1`로 LAN 모드 로직(토큰, 안내문, 인증)만 검증함.
 - Wi-Fi 접속은 HTTP라 Wake Lock이 동작하지 않음 → README 3-3에 태블릿 설정으로 대체하는 방법을 적음.
+
+## 6-1. CPU 온도: LHM 웹 서버 폴백 추가 (2026-12-18)
+
+- 현상: 이 노트북에서 LibreHardwareMonitor가 관리자 권한으로 실행 중인데도 `root\LibreHardwareMonitor` WMI 네임스페이스가 없어 CPU 온도가 N/A.
+  공식 릴리스 노트(v0.9.4–0.9.6)에는 WMI 관련 언급이 없어 정확한 원인은 확인하지 못함.
+- 조치: 온도 소스에 LHM 내장 웹 서버(`/data.json`)를 3순위로 추가. WMI에 의존하지 않고 HTTP로 읽음(표준 라이브러리 urllib, 타임아웃 1.5초).
+  최신 형식(SensorId·Type)과 구형식(상위 노드 아이콘으로 CPU/GPU 판별)을 모두 파싱하고, `°C` 앞 숫자의 쉼표 소수점도 처리.
+- 확인: 파서·폴백 단위 테스트 통과(49건). 이 노트북의 LHM 웹 서버는 아직 꺼져 있어(8085 포트 없음) 실제 온도 표시는 사용자가 LHM에서 Remote Web Server를 켠 뒤 확인 필요.
 
 ## 7. 실행 방법
 

@@ -47,7 +47,7 @@ def cpu_name() -> Optional[str]:
 
 
 # ============================================================
-# 온도: LibreHardwareMonitor WMI → OpenHardwareMonitor WMI → None
+# 온도: LibreHardwareMonitor WMI → OpenHardwareMonitor WMI → LHM 웹 서버 → None
 # ============================================================
 CPU_TEMP_PREFERRED = ("cpu package", "core (tctl/tdie)", "core (tdie)", "core (tctl)", "cpu cores",
                       "core average", "core max", "cpu ccd1 (tdie)")
@@ -92,13 +92,80 @@ def pick_temps(sensors: list[dict]) -> dict:
     }
 
 
+def _lhm_value(v) -> Optional[float]:
+    """data.json의 값("65.4 °C", "65,4 °C", 65.4)을 숫자로."""
+    if isinstance(v, (int, float)):
+        return _r(v)
+    if not isinstance(v, str):
+        return None
+    num = "".join(ch for ch in v.replace(",", ".") if ch.isdigit() or ch in ".-")
+    return _r(num) if num not in ("", ".", "-") else None
+
+
+def _lhm_kind_from_image(url: str) -> Optional[str]:
+    u = (url or "").lower()
+    if "cpu" in u:
+        return "/cpu"
+    if "nvidia" in u:
+        return "/gpu-nvidia"
+    if "ati" in u or "amd" in u or "radeon" in u:
+        return "/gpu-amd"
+    if "intel" in u:
+        return "/gpu-intel"
+    return None
+
+
+def parse_lhm_data_json(data: dict) -> list[dict]:
+    """LibreHardwareMonitor 웹 서버의 /data.json 트리에서 온도 센서를 뽑아
+    WMI Sensor와 같은 모양({Name, Parent, Value})으로 돌려준다.
+    최신 버전은 센서마다 SensorId("/amdcpu/0/temperature/2")와 Type이 있고,
+    구버전은 없으므로 상위 하드웨어 노드의 아이콘(ImageURL)으로 종류를 추정한다."""
+    out: list[dict] = []
+
+    def walk(node: dict, hw: Optional[str], in_temp_group: bool):
+        if not isinstance(node, dict):
+            return
+        kind = _lhm_kind_from_image(node.get("ImageURL", "")) or hw
+        text = str(node.get("Text") or "")
+        children = node.get("Children") or []
+        is_group = text.lower() in ("temperatures", "temperature")
+        if not children:
+            sid = node.get("SensorId") or ""
+            typ = str(node.get("Type") or "")
+            raw = node.get("RawValue", node.get("Value"))
+            looks_temp = typ.lower() == "temperature" or (not typ and in_temp_group and "°" in str(node.get("Value", "")))
+            if looks_temp:
+                out.append({"Name": text, "Parent": sid or kind or "", "Value": _lhm_value(raw)})
+            return
+        for c in children:
+            walk(c, kind, in_temp_group or is_group)
+
+    walk(data, None, False)
+    return out
+
+
+def fetch_lhm_http(url: str, timeout: float = 1.5) -> list[dict]:
+    import json
+    import urllib.request
+    req = urllib.request.Request(url, headers={"Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:  # 로컬 LHM 웹 서버
+        data = json.loads(r.read().decode("utf-8", "replace"))
+    return parse_lhm_data_json(data)
+
+
 class TemperatureProvider:
+    """온도 소스: LHM WMI → OHM WMI → LHM 웹 서버(/data.json) → None.
+    최신 LibreHardwareMonitor는 관리자 권한으로 실행해도 WMI 네임스페이스가 생기지 않는 경우가 있어,
+    LHM의 'Remote Web Server'를 켜 두면 HTTP로 읽는다."""
+
     NAMESPACES = (("LibreHardwareMonitor", r"root\LibreHardwareMonitor"),
                   ("OpenHardwareMonitor", r"root\OpenHardwareMonitor"))
 
-    def __init__(self, retry_s: float = 30):
+    def __init__(self, retry_s: float = 30, http_url: Optional[str] = "http://127.0.0.1:8085/data.json"):
         self.retry_s = float(retry_s)
-        self._conn = None
+        self.http_url = http_url or None
+        self._conn = None          # WMI 연결
+        self._http = False         # HTTP 소스 사용 중
         self._source: Optional[str] = None
         self._next_probe = 0.0
         self._last_error: Optional[str] = None
@@ -108,39 +175,57 @@ class TemperatureProvider:
         try:
             import wmi  # Windows 전용
         except Exception as e:
-            self._last_error = f"wmi 모듈 사용 불가: {e}"
-            return
-        for label, ns in self.NAMESPACES:
+            wmi = None
+            errors.append(f"wmi 모듈 사용 불가: {e}")
+        if wmi is not None:
+            for label, ns in self.NAMESPACES:
+                try:
+                    conn = wmi.WMI(namespace=ns)
+                    if conn.query("SELECT Name FROM Sensor WHERE SensorType='Temperature'"):
+                        self._conn, self._source = conn, f"{label} (WMI)"
+                        self._last_error = None
+                        log.info("온도 소스: %s", self._source)
+                        return
+                    errors.append(f"{label} WMI: 온도 센서 없음")
+                except Exception:
+                    errors.append(f"{label} WMI: 없음")
+        if self.http_url:
             try:
-                conn = wmi.WMI(namespace=ns)
-                if conn.query("SELECT Name FROM Sensor WHERE SensorType='Temperature'"):
-                    self._conn, self._source = conn, label
+                sensors = fetch_lhm_http(self.http_url)
+                if any(s["Value"] is not None for s in sensors):
+                    self._http, self._source = True, "LibreHardwareMonitor (웹 서버)"
                     self._last_error = None
-                    log.info("온도 소스: %s", label)
+                    log.info("온도 소스: %s %s", self._source, self.http_url)
                     return
-                errors.append(f"{label}: 온도 센서 없음")
+                errors.append("LHM 웹 서버: 온도 센서 없음(관리자 권한 실행 필요)")
             except Exception:
-                errors.append(f"{label}: 실행 중 아님")
+                errors.append("LHM 웹 서버: 꺼져 있음")
         self._last_error = "온도 센서 없음 (" + ", ".join(errors) + ")"
+
+    def _empty(self, err):
+        return {"cpu": None, "gpu": {}, "source": None, "error": err}
 
     def read(self) -> dict:
         if not IS_WINDOWS:
-            return {"cpu": None, "gpu": {}, "source": None, "error": "Windows 아님"}
-        if self._conn is None:
+            return self._empty("Windows 아님")
+        if self._conn is None and not self._http:
             now = time.monotonic()
             if now < self._next_probe:
-                return {"cpu": None, "gpu": {}, "source": None, "error": self._last_error}
+                return self._empty(self._last_error)
             self._next_probe = now + self.retry_s
             self._probe()
-            if self._conn is None:
-                return {"cpu": None, "gpu": {}, "source": None, "error": self._last_error}
+            if self._conn is None and not self._http:
+                return self._empty(self._last_error)
         try:
-            rows = self._conn.query("SELECT Name, Identifier, Parent, Value FROM Sensor WHERE SensorType='Temperature'")
-            sensors = [{"Name": r.Name, "Identifier": r.Identifier, "Parent": r.Parent, "Value": r.Value} for r in rows]
+            if self._conn is not None:
+                rows = self._conn.query("SELECT Name, Identifier, Parent, Value FROM Sensor WHERE SensorType='Temperature'")
+                sensors = [{"Name": r.Name, "Identifier": r.Identifier, "Parent": r.Parent, "Value": r.Value} for r in rows]
+            else:
+                sensors = fetch_lhm_http(self.http_url)
         except Exception as e:  # LHM이 종료됨 → 다음 주기에 재탐색
-            self._conn = None
-            self._next_probe = 0.0
-            return {"cpu": None, "gpu": {}, "source": None, "error": f"{self._source} 조회 실패: {e}"}
+            src = self._source
+            self._conn, self._http, self._next_probe = None, False, 0.0
+            return self._empty(f"{src} 조회 실패: {e}")
         out = pick_temps(sensors)
         out.update({"source": self._source, "error": None})
         return out
@@ -635,7 +720,9 @@ class SystemSampler:
         else:
             if self._proc_sampler is None:
                 self._proc_sampler = ProcessSampler()
-                self._temp_provider = TemperatureProvider(self.cfg.get("sampler", {}).get("temp_retry_s", 30))
+                sc = self.cfg.get("sampler", {})
+                self._temp_provider = TemperatureProvider(sc.get("temp_retry_s", 30),
+                                                          sc.get("lhm_http_url", "http://127.0.0.1:8085/data.json"))
                 self._gpu_collector = GpuCollector(self.cfg.get("gpu", {}))
             now = time.monotonic()
             if now >= self._next_slow:

@@ -198,3 +198,48 @@ def test_ai_file_partial_write_keeps_last_value(tmp_path):
     os.utime(f, (1, 1))  # mtime 변경 보장
     d = svc.get()
     assert d["source"] == "file" and d["session"]["percent"] == 10
+
+
+LHM_NEW = {"id": 0, "Text": "Sensor", "Children": [{"id": 1, "Text": "LAPTOP", "ImageURL": "images_icon/computer.png", "Children": [
+    {"id": 2, "Text": "AMD Ryzen 7 260 w/ Radeon 780M Graphics", "ImageURL": "images_icon/cpu.png", "Children": [
+        {"id": 3, "Text": "Temperatures", "ImageURL": "images_icon/temperature.png", "Children": [
+            {"id": 4, "Text": "Core (Tctl/Tdie)", "Value": "65,4 °C", "SensorId": "/amdcpu/0/temperature/2", "Type": "Temperature"},
+            {"id": 5, "Text": "CCD1 (Tdie)", "Value": "61.0 °C", "SensorId": "/amdcpu/0/temperature/3", "Type": "Temperature"}]},
+        {"id": 6, "Text": "Load", "Children": [
+            {"id": 7, "Text": "CPU Total", "Value": "12.0 %", "SensorId": "/amdcpu/0/load/0", "Type": "Load"}]}]},
+    {"id": 8, "Text": "NVIDIA GeForce RTX 5060 Laptop GPU", "ImageURL": "images_icon/nvidia.png", "Children": [
+        {"id": 9, "Text": "Temperatures", "Children": [
+            {"id": 10, "Text": "GPU Core", "Value": "48.0 °C", "SensorId": "/gpu-nvidia/0/temperature/0", "Type": "Temperature"}]}]},
+    {"id": 11, "Text": "AMD Radeon 780M Graphics", "ImageURL": "images_icon/ati.png", "Children": [
+        {"id": 12, "Text": "Temperatures", "Children": [{"id": 13, "Text": "GPU Core", "Value": "52.0 °C"}]}]}]}]}
+
+
+def test_parse_lhm_data_json():
+    sensors = ss.parse_lhm_data_json(LHM_NEW)
+    names = {(s["Name"], s["Value"]) for s in sensors}
+    assert ("Core (Tctl/Tdie)", 65.4) in names and ("GPU Core", 48.0) in names
+    assert not any(s["Name"] == "CPU Total" for s in sensors)  # 부하 센서는 제외
+    t = ss.pick_temps(sensors)
+    assert t["cpu"] == 65.4 and t["gpu"] == {"nvidia": 48.0, "amd": 52.0}  # 구형식(SensorId 없음)은 아이콘으로 판별
+
+
+def test_temperature_provider_http_fallback(monkeypatch):
+    monkeypatch.setitem(sys.modules, "wmi", None)  # WMI 없음
+    monkeypatch.setattr(ss, "IS_WINDOWS", True)
+    calls = {"n": 0}
+
+    def fake_fetch(url, timeout=1.5):
+        calls["n"] += 1
+        return ss.parse_lhm_data_json(LHM_NEW)
+    monkeypatch.setattr(ss, "fetch_lhm_http", fake_fetch)
+    tp = ss.TemperatureProvider(retry_s=0, http_url="http://127.0.0.1:8085/data.json")
+    t = tp.read()
+    assert t["cpu"] == 65.4 and "웹 서버" in t["source"] and t["error"] is None
+
+    def down(url, timeout=1.5):
+        raise OSError("connection refused")
+    monkeypatch.setattr(ss, "fetch_lhm_http", down)
+    t = tp.read()  # LHM 종료 → null + 오류, 다음 주기에 재탐색
+    assert t["cpu"] is None and "조회 실패" in t["error"]
+    t = tp.read()
+    assert t["cpu"] is None and "꺼져 있음" in t["error"]
