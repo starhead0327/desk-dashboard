@@ -1,8 +1,9 @@
 """desk-dashboard: Windows PC ↔ 태블릿 터치 대시보드 서버.
 
-실행:  python server.py            (config.json 기준, 기본 127.0.0.1:8000)
+실행:  python server.py            (config.json 기준. 기본은 LAN 모드: 0.0.0.0:8000 + 토큰)
+       python server.py --local    (127.0.0.1 전용, USB adb reverse용)
        python server.py --mock     (가짜 데이터)
-       DASHBOARD_MOCK=1 python server.py
+config.json이 없으면 config.example.json을 복사해 만들고, LAN 모드에서 토큰이 비어 있으면 생성해 저장한다.
 """
 from __future__ import annotations
 
@@ -31,6 +32,8 @@ from controllers.windows_audio import AudioController
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
+CONFIG_PATH = BASE_DIR / "config.json"            # 로컬 설정(토큰 포함, git 제외)
+EXAMPLE_CONFIG_PATH = BASE_DIR / "config.example.json"  # 커밋되는 기본 설정
 log = logging.getLogger("desk-dashboard")
 
 DEFAULT_CONFIG: dict[str, Any] = {
@@ -62,7 +65,9 @@ def _merge(base: dict, over: dict) -> dict:
 
 def load_config(path: Optional[str | Path] = None) -> dict:
     cfg = copy.deepcopy(DEFAULT_CONFIG)
-    p = Path(path or os.environ.get("DASHBOARD_CONFIG") or BASE_DIR / "config.json")
+    p = Path(path or os.environ.get("DASHBOARD_CONFIG") or CONFIG_PATH)
+    if not p.exists() and p == CONFIG_PATH and EXAMPLE_CONFIG_PATH.exists():
+        p = EXAMPLE_CONFIG_PATH  # 아직 config.json이 없으면 기본 설정으로 읽기
     if p.exists():
         try:
             with p.open(encoding="utf-8-sig") as f:
@@ -221,7 +226,9 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
 def main():
     ap = argparse.ArgumentParser(description="desk-dashboard server")
     ap.add_argument("--mock", action="store_true", help="가짜 데이터로 실행")
-    ap.add_argument("--lan", action="store_true", help="LAN 모드(0.0.0.0 바인딩 + 토큰 필수)")
+    ap.add_argument("--lan", action="store_true", help="LAN 모드 강제(0.0.0.0 바인딩 + 토큰 필수)")
+    ap.add_argument("--local", action="store_true", help="LAN 모드 끄기(127.0.0.1 전용, USB adb reverse용)")
+    ap.add_argument("--no-firewall-check", action="store_true", help="시작 시 방화벽/네트워크 프로필 점검 생략")
     ap.add_argument("--host")
     ap.add_argument("--port", type=int)
     ap.add_argument("--config")
@@ -230,17 +237,26 @@ def main():
     # Windows Proactor 루프가 클라이언트가 먼저 끊은 연결을 정리할 때 내는 무해한 WinError 10022 로그를 숨긴다.
     logging.getLogger("asyncio").addFilter(lambda r: "_call_connection_lost" not in r.getMessage())
 
-    cfg = load_config(args.config)
+    import lan
+
+    config_path = Path(args.config or os.environ.get("DASHBOARD_CONFIG") or CONFIG_PATH)
+    if config_path == CONFIG_PATH:
+        lan.ensure_config_file(CONFIG_PATH, EXAMPLE_CONFIG_PATH)
+    cfg = load_config(config_path)
     if args.mock:
         cfg["mock"] = True
     if args.lan:
         cfg["lan_mode"] = True
+    if args.local:
+        cfg["lan_mode"] = False
+    new_token = lan.ensure_api_token(cfg, config_path)  # LAN 모드 + 토큰 없음 → 생성 후 config.json에 저장
     host = args.host or (cfg["lan_host"] if cfg.get("lan_mode") else cfg["host"])
     port = args.port or int(cfg["port"])
     app = create_app(cfg)
 
     import uvicorn
-    log.info("http://%s:%s 에서 대기 (태블릿: adb reverse tcp:%s tcp:%s → http://localhost:%s)", host, port, port, port, port)
+    print(lan.startup_banner(host, port, cfg, config_path, bool(new_token),
+                             check_firewall=not args.no_firewall_check), flush=True)
     uvicorn.run(app, host=host, port=port, log_level="warning")
 
 

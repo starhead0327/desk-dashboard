@@ -1,0 +1,103 @@
+"""LAN 모드 보조 기능 테스트 (네트워크 설정은 읽기만 하며, 방화벽 점검은 끈 상태로 테스트)."""
+import json
+
+import lan
+import server
+from fastapi.testclient import TestClient
+
+
+def _cfg_file(tmp_path, **over):
+    data = {"port": 8000, "lan_mode": True, "api_token": "", "process": {"top_n": 5}}
+    data.update(over)
+    p = tmp_path / "config.json"
+    p.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    return p
+
+
+def test_ensure_config_file_copies_example(tmp_path):
+    ex = tmp_path / "config.example.json"
+    ex.write_text('{"lan_mode": true}', encoding="utf-8")
+    cfg = tmp_path / "config.json"
+    assert lan.ensure_config_file(cfg, ex) is True
+    assert json.loads(cfg.read_text(encoding="utf-8")) == {"lan_mode": True}
+    cfg.write_text('{"lan_mode": false}', encoding="utf-8")
+    assert lan.ensure_config_file(cfg, ex) is False  # 기존 파일은 덮어쓰지 않음
+    assert json.loads(cfg.read_text(encoding="utf-8")) == {"lan_mode": False}
+
+
+def test_token_generated_and_persisted(tmp_path, monkeypatch):
+    monkeypatch.delenv("DASHBOARD_LAN_MODE")  # conftest가 끈 LAN 모드를 파일 값(true)대로
+    p = _cfg_file(tmp_path)
+    cfg = server.load_config(p)
+    tok = lan.ensure_api_token(cfg, p)
+    assert tok and len(tok) >= 24 and cfg["api_token"] == tok
+    saved = json.loads(p.read_text(encoding="utf-8"))
+    assert saved["api_token"] == tok and saved["process"] == {"top_n": 5}  # 다른 키 보존
+    # 두 번째 실행: 저장된 토큰을 그대로 사용
+    cfg2 = server.load_config(p)
+    assert lan.ensure_api_token(cfg2, p) is None and cfg2["api_token"] == tok
+    assert not (tmp_path / "config.json.tmp").exists()
+
+
+def test_no_token_when_not_lan_or_already_set(tmp_path, monkeypatch):
+    p = _cfg_file(tmp_path, lan_mode=False)
+    cfg = server.load_config(p)
+    cfg["lan_mode"] = False
+    assert lan.ensure_api_token(cfg, p) is None
+    assert json.loads(p.read_text(encoding="utf-8"))["api_token"] == ""
+    # 환경변수로 토큰을 준 경우 파일에 쓰지 않음
+    p2 = _cfg_file(tmp_path)
+    monkeypatch.setenv("DASHBOARD_LAN_MODE", "1")
+    monkeypatch.setenv("DASHBOARD_API_TOKEN", "from-env")
+    cfg = server.load_config(p2)
+    assert lan.ensure_api_token(cfg, p2) is None and cfg["api_token"] == "from-env"
+    assert json.loads(p2.read_text(encoding="utf-8"))["api_token"] == ""
+
+
+def test_token_save_failure_falls_back_to_memory(tmp_path):
+    missing_dir = tmp_path / "nope" / "config.json"
+    cfg = {"lan_mode": True, "api_token": ""}
+    tok = lan.ensure_api_token(cfg, missing_dir)
+    assert tok and cfg["api_token"] == tok and not missing_dir.exists()
+
+
+def test_generated_token_works_with_app(tmp_path):
+    p = _cfg_file(tmp_path)
+    cfg = server.load_config(p)
+    cfg["lan_mode"] = True  # conftest가 env로 LAN을 꺼 두었으므로 명시적으로 켬
+    tok = lan.ensure_api_token(cfg, p)
+    with TestClient(server.create_app(cfg)) as c:
+        assert c.get("/api/state").json()["lan_mode"] is True
+        assert c.post("/api/volume", json={"level": 20}).status_code == 401
+        assert c.post("/api/volume", json={"level": 20}, headers={"X-API-Token": tok}).status_code == 200
+
+
+def test_lan_ipv4s_shape():
+    ips = lan.lan_ipv4s()
+    assert isinstance(ips, list)
+    for d in ips:
+        assert {"ip", "iface", "primary", "virtual"} <= d.keys()
+        assert not d["ip"].startswith("127.")
+    assert sum(d["primary"] for d in ips) <= 1
+
+
+def test_startup_banner(tmp_path, monkeypatch):
+    monkeypatch.setattr(lan, "lan_ipv4s", lambda: [
+        {"ip": "172.20.0.1", "iface": "vEthernet (WSL)", "primary": False, "virtual": True, "private": True},
+        {"ip": "192.168.0.23", "iface": "Wi-Fi", "primary": True, "virtual": False, "private": True},
+    ])
+    cfg = {"lan_mode": True, "api_token": "abc123"}
+    b = lan.startup_banner("0.0.0.0", 8000, cfg, tmp_path / "config.json", True, check_firewall=False)
+    assert "http://192.168.0.23:8000/?token=abc123" in b and "방금 새로 만듦" in b
+    assert "172.20.0.1:8000/?token" not in b  # 가상 어댑터 주소는 접속 주소로 안내하지 않음
+    local = lan.startup_banner("127.0.0.1", 8000, {"lan_mode": False}, tmp_path / "c.json", False, check_firewall=False)
+    assert "adb reverse" in local and "token" not in local
+
+
+def test_firewall_check_never_raises(monkeypatch):
+    import subprocess
+
+    def boom(*a, **k):
+        raise subprocess.TimeoutExpired("powershell", 1)
+    monkeypatch.setattr(subprocess, "run", boom)
+    assert lan.windows_network_check(8000) == []

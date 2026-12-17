@@ -3,7 +3,8 @@ __pycache__/
 *.pyc
 .pytest_cache/
 .env
-config.local.json
+config.json
+config.json.tmp
 data/ai_usage.local.json
 *.log
 ai_usage.json
