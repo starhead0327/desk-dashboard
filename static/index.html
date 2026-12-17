@@ -8,161 +8,283 @@
 <title>Desk Dashboard</title>
 <style>
   :root {
-    --bg: #0b0d12; --card: #141821; --card2: #1a1f2b; --line: #252b3a;
+    color-scheme: dark;
+    --bg: #0b0d12; --card: #141821; --card2: #1b2030; --line: #252b3a; --grid: #232938;
     --text: #e8ecf3; --muted: #8a93a6; --dim: #5c6478;
-    --accent: #6ea8fe; --ok: #3ddc97; --warn: #f5c451; --bad: #ff6b6b;
-    --r: 18px; --gap: clamp(8px, 1.1vw, 14px);
-    --fs-xl: clamp(56px, 9.5vh, 112px); --fs-l: clamp(28px, 4.6vh, 48px);
-    --fs-m: clamp(15px, 2.2vh, 20px); --fs-s: clamp(12px, 1.75vh, 15px);
+    /* 데이터 색(검증된 범주형 팔레트, 어두운 카드 #141821 기준) — 항목에 고정, 순위에 따라 바뀌지 않음 */
+    --s-cpu: #338ced; --s-gpu1: #e76624; --s-ram: #00a888; --s-gpu2: #d28e05;
+    --s-down: #9887ef; --s-up: #e24d8b;
+    /* 상태 색(경고 전용, 항상 아이콘·글자와 함께) */
+    --good: #0aac23; --warn: #fbb315; --serious: #f18a59; --crit: #dc3c3d;
+    --r: 16px; --gap: clamp(6px, 0.9vw, 12px); --pad: clamp(9px, 1.5vh, 16px);
+    --fs-xl: clamp(38px, 7.6vh, 86px); --fs-l: clamp(22px, 3.9vh, 42px);
+    --fs-m: clamp(13px, 2vh, 19px); --fs-s: clamp(11px, 1.6vh, 14px); --fs-xs: clamp(10px, 1.4vh, 12px);
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); overflow: hidden;
     font-family: system-ui, -apple-system, "Segoe UI", "Noto Sans KR", "Malgun Gothic", Roboto, sans-serif;
     -webkit-user-select: none; user-select: none; overscroll-behavior: none; touch-action: manipulation; }
-  button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; }
+  button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; padding: 0; }
   .num { font-variant-numeric: tabular-nums; }
-
-  .grid { height: 100vh; height: 100dvh; padding: var(--gap); display: grid; gap: var(--gap);
-    grid-template-columns: 1fr 1fr 1fr 1.25fr; grid-template-rows: 1.1fr .78fr 1.32fr;
-    grid-template-areas: "clock clock ai proc" "vol vol ai proc" "cpu gpu ram proc"; }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--r);
-    padding: clamp(12px, 2vh, 20px); min-width: 0; min-height: 0; position: relative; display: flex; flex-direction: column; }
-  .card.tap { transition: transform .08s, background .15s; }
-  .card.tap:active { transform: scale(.985); background: var(--card2); }
-  .label { color: var(--muted); font-size: var(--fs-s); font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
-    display: flex; align-items: center; gap: 8px; }
-  .label .sp { flex: 1; }
-  .badge { font-size: 11px; padding: 2px 8px; border-radius: 99px; background: #2a2f3d; color: var(--muted); text-transform: none; letter-spacing: 0; font-weight: 600; }
-  .badge.warn { background: #3d3218; color: var(--warn); }
-  .badge.bad { background: #3d1c1f; color: var(--bad); }
   .na { color: var(--dim); }
+  [hidden] { display: none !important; }
 
-  /* 시계 */
-  #clock { grid-area: clock; justify-content: space-between; }
-  .time { font-size: var(--fs-xl); font-weight: 300; line-height: 1; letter-spacing: -.02em; }
-  .time small { font-size: .38em; color: var(--muted); margin-left: .2em; font-weight: 400; }
-  .date { font-size: var(--fs-l); font-weight: 500; color: #c9d1e0; margin-top: .3vh; font-size: clamp(18px, 3vh, 30px); }
-  .statusrow { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: var(--fs-s); flex-wrap: wrap; }
-  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--dim); }
-  .dot.on { background: var(--ok); box-shadow: 0 0 10px var(--ok); }
-  .dot.off { background: var(--bad); }
-  .iconbtn { width: 48px; height: 48px; border-radius: 14px; background: var(--card2); display: grid; place-items: center; }
-  .iconbtn:active { background: #242b3a; }
-  .iconbtn svg { width: 24px; height: 24px; }
+  /* ---------- 배치: 2000×1200 가로에서 스크롤 없이 ---------- */
+  .grid { height: 100vh; height: 100dvh; padding: var(--gap); display: grid; gap: var(--gap);
+    grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(0, 1.42fr);
+    grid-template-rows: minmax(0, .9fr) minmax(0, .78fr) minmax(0, 1.55fr);
+    grid-template-areas: "clock clock media ai proc" "audio audio ctrl ai proc" "cpu gpu ram io proc"; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--r); padding: var(--pad);
+    min-width: 0; min-height: 0; position: relative; display: flex; flex-direction: column; overflow: hidden; }
+  .card.tap { transition: transform .08s, background .15s; cursor: pointer; }
+  .card.tap:active { transform: scale(.985); background: var(--card2); }
+  .card.alert { border-color: var(--crit); box-shadow: inset 0 0 0 1px var(--crit), 0 0 18px rgba(220,60,61,.25); }
+  .label { color: var(--muted); font-size: var(--fs-s); font-weight: 600; letter-spacing: .03em;
+    display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; }
+  .label .sp { flex: 1; }
+  .badge { font-size: var(--fs-xs); padding: 2px 8px; border-radius: 99px; background: #2a2f3d; color: var(--muted);
+    letter-spacing: 0; font-weight: 600; white-space: nowrap; }
+  .badge.warn { background: #3d3218; color: var(--warn); }
+  .badge.bad { background: #3d1c1f; color: #ff9d9d; }
+  button.badge { min-height: 30px; padding: 4px 11px; }
+  .achip { display: none; color: #ff9d9d; font-size: var(--fs-xs); font-weight: 700; }
+  .card.alert .achip { display: inline; }
+  .chev { color: var(--dim); font-size: 18px; line-height: 1; }
+  .sub { color: var(--muted); font-size: var(--fs-s); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-  /* 볼륨 */
-  #vol { grid-area: vol; flex-direction: row; align-items: center; gap: clamp(10px, 1.6vw, 20px); }
-  #muteBtn { width: clamp(64px, 11vh, 92px); height: clamp(64px, 11vh, 92px); border-radius: 20px; background: var(--card2);
-    display: grid; place-items: center; flex: none; border: 1px solid var(--line); }
-  #muteBtn svg { width: 46%; height: 46%; }
-  #muteBtn.muted { background: #3d1c1f; color: var(--bad); border-color: #5a2a2e; }
-  .volmain { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1vh; }
-  .volhead { display: flex; align-items: baseline; gap: 10px; }
-  .volval { font-size: var(--fs-l); font-weight: 600; }
-  .volstep { width: clamp(54px, 9vh, 72px); height: clamp(54px, 9vh, 72px); border-radius: 18px; background: var(--card2);
-    font-size: 30px; font-weight: 300; flex: none; border: 1px solid var(--line); }
-  .volstep:active { background: #242b3a; }
-  input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: clamp(44px, 7vh, 60px); background: transparent; margin: 0; touch-action: none; }
-  input[type=range]::-webkit-slider-runnable-track { height: 16px; border-radius: 99px;
-    background: linear-gradient(90deg, var(--accent) var(--p, 50%), #2a3040 var(--p, 50%)); }
-  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 40px; height: 40px; margin-top: -12px; border-radius: 50%;
-    background: #fff; box-shadow: 0 2px 10px rgba(0,0,0,.5); }
-  input[type=range]::-moz-range-track { height: 16px; border-radius: 99px; background: #2a3040; }
-  input[type=range]::-moz-range-progress { height: 16px; border-radius: 99px; background: var(--accent); }
-  input[type=range]::-moz-range-thumb { width: 40px; height: 40px; border: 0; border-radius: 50%; background: #fff; }
-  #vol.muted input[type=range] { --accent: #59607a; }
-  #vol.disabled { opacity: .55; }
+  /* ---------- 시계 + 위젯 ---------- */
+  #clock { grid-area: clock; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto 1fr; gap: 4px 14px; }
+  .statusrow { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: var(--fs-s); min-width: 0; }
+  .statusrow .sp { flex: 1; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--dim); flex: none; }
+  .dot.on { background: var(--good); box-shadow: 0 0 8px var(--good); }
+  .dot.off { background: var(--crit); }
+  .clockmain { align-self: end; min-width: 0; }
+  .time { font-size: var(--fs-xl); font-weight: 300; line-height: 1; letter-spacing: -.02em; white-space: nowrap; }
+  .time small { font-size: .4em; color: var(--muted); margin-left: .15em; font-weight: 400; }
+  .date { font-size: clamp(14px, 2.4vh, 24px); color: #c9d1e0; margin-top: .4vh; white-space: nowrap; }
+  .widgets { align-self: stretch; display: flex; flex-direction: column; gap: 6px; min-width: 0; width: clamp(150px, 15vw, 260px); overflow: hidden; }
+  .wbox { background: var(--card2); border-radius: 12px; padding: 6px 10px; min-width: 0; }
+  .weather { display: flex; align-items: center; gap: 8px; }
+  .weather .ico { font-size: clamp(20px, 3.4vh, 32px); }
+  .weather b { font-size: var(--fs-l); font-weight: 500; }
+  .events { display: flex; flex-direction: column; gap: 2px; font-size: var(--fs-xs); min-height: 0; overflow: hidden; }
+  .events div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #c9d1e0; }
+  .events span { color: var(--muted); margin-right: 6px; }
+  .iconbtn { width: 40px; height: 40px; border-radius: 12px; background: var(--card2); display: grid; place-items: center; flex: none; }
+  .iconbtn:active { background: #262d3e; }
+  .iconbtn svg { width: 21px; height: 21px; }
 
-  /* AI 사용량 */
-  #ai { grid-area: ai; }
-  .rings { flex: 1; display: grid; grid-template-rows: 1fr 1fr; gap: 1vh; min-height: 0; }
-  .ring { display: flex; align-items: center; gap: clamp(10px, 1.4vw, 18px); min-height: 0; }
-  .ring svg { height: 100%; max-height: 17vh; aspect-ratio: 1; flex: none; }
+  /* ---------- 미디어 ---------- */
+  #media { grid-area: media; gap: 4px; }
+  .mtitle { font-size: var(--fs-m); font-weight: 600; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 2px; }
+  .mbtns { margin-top: auto; display: grid; grid-template-columns: 1fr 1.3fr 1fr; gap: 6px; }
+  .mbtn { height: clamp(40px, 7vh, 60px); border-radius: 14px; background: var(--card2); border: 1px solid var(--line); display: grid; place-items: center; }
+  .mbtn:active { background: #262d3e; }
+  .mbtn svg { width: 46%; max-width: 30px; height: 46%; }
+  .mbtn.main { background: #22304a; border-color: #2e4266; }
+
+  /* ---------- AI ---------- */
+  #ai { grid-area: ai; gap: 6px; }
+  .rings { display: grid; grid-template-rows: 1fr 1fr; gap: 6px; flex: 1; min-height: 0; max-height: 46vh; }
+  .ring { display: flex; align-items: center; gap: 10px; min-height: 0; }
+  .ring svg { height: 100%; max-height: 15vh; aspect-ratio: 1; flex: none; }
   .ring circle { fill: none; stroke-width: 11; }
   .ring .bgc { stroke: #252b3a; }
-  .ring .fg { stroke: var(--accent); stroke-linecap: round; transition: stroke-dashoffset .6s ease, stroke .3s; transform: rotate(-90deg); transform-origin: 50% 50%; }
-  .ring text { fill: var(--text); font-size: 26px; font-weight: 600; text-anchor: middle; dominant-baseline: central; }
+  .ring .fg { stroke: var(--s-cpu); stroke-linecap: round; transition: stroke-dashoffset .6s ease; transform: rotate(-90deg); transform-origin: 50% 50%; }
+  .ring text { fill: var(--text); font-size: 25px; font-weight: 600; text-anchor: middle; dominant-baseline: central; }
   .ringinfo { min-width: 0; }
   .ringinfo b { display: block; font-size: var(--fs-m); }
-  .ringinfo span { color: var(--muted); font-size: var(--fs-s); }
+  .ringinfo span { color: var(--muted); font-size: var(--fs-xs); }
+  .provs { display: flex; flex-direction: column; gap: 5px; border-top: 1px solid var(--line); padding-top: 6px; }
+  .prov { display: grid; grid-template-columns: 5.4em 1fr 2.6em; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--muted); }
+  .prov .v { text-align: right; color: var(--text); font-weight: 600; }
+  .prov .bars { display: flex; flex-direction: column; gap: 2px; }
 
-  /* 시스템 카드 */
-  #cpu { grid-area: cpu; } #gpu { grid-area: gpu; } #ram { grid-area: ram; }
-  .big { font-size: var(--fs-l); font-weight: 600; line-height: 1.1; margin: .8vh 0 .4vh; }
+  /* ---------- 오디오 ---------- */
+  #audio { grid-area: audio; display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; grid-template-rows: 1fr auto; gap: 6px 10px; align-items: center; }
+  #audio.muted input[type=range] { --accent: #59607a; }
+  #muteBtn { grid-row: 1; width: clamp(50px, 8.6vh, 78px); height: clamp(50px, 8.6vh, 78px); border-radius: 18px; background: var(--card2);
+    display: grid; place-items: center; border: 1px solid var(--line); }
+  #muteBtn svg { width: 46%; height: 46%; }
+  #muteBtn.muted { background: #3d1c1f; color: #ff9d9d; border-color: #5a2a2e; }
+  .volmain { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .volhead { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+  .volval { font-size: var(--fs-l); font-weight: 600; }
+  .volstep { width: clamp(44px, 7.4vh, 64px); height: clamp(44px, 7.4vh, 64px); border-radius: 16px; background: var(--card2);
+    font-size: 28px; font-weight: 300; border: 1px solid var(--line); }
+  .volstep:active { background: #262d3e; }
+  input[type=range] { --accent: var(--s-cpu); -webkit-appearance: none; appearance: none; width: 100%; height: clamp(36px, 6vh, 52px); background: transparent; margin: 0; touch-action: none; }
+  input[type=range]::-webkit-slider-runnable-track { height: 14px; border-radius: 99px;
+    background: linear-gradient(90deg, var(--accent) var(--p, 50%), #2a3040 var(--p, 50%)); }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 34px; height: 34px; margin-top: -10px; border-radius: 50%; background: #fff; box-shadow: 0 2px 10px rgba(0,0,0,.5); }
+  input[type=range]::-moz-range-track { height: 14px; border-radius: 99px; background: #2a3040; }
+  input[type=range]::-moz-range-progress { height: 14px; border-radius: 99px; background: var(--accent); }
+  input[type=range]::-moz-range-thumb { width: 34px; height: 34px; border: 0; border-radius: 50%; background: #fff; }
+  .arow { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: 8px; }
+  .pill { min-height: clamp(40px, 6.6vh, 56px); border-radius: 14px; background: var(--card2); border: 1px solid var(--line);
+    display: flex; align-items: center; gap: 8px; padding: 0 12px; text-align: left; min-width: 0; font-size: var(--fs-s); }
+  .pill:active { filter: brightness(1.25); }
+  .pill svg { width: 22px; height: 22px; flex: none; }
+  .pill .t { min-width: 0; display: flex; flex-direction: column; line-height: 1.2; }
+  .pill .t b { font-size: var(--fs-m); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pill .t span { color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pill.micoff { background: #3d1c1f; border-color: #6b2a30; color: #ffc2c2; }
+  .pill.dis { opacity: .5; }
+
+  /* ---------- 제어(전원·빠른 실행) ---------- */
+  #ctrl { grid-area: ctrl; gap: 6px; }
+  .seg { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; flex: none; }
+  .seg button { flex: 1 0 auto; max-width: 60%; overflow: hidden; text-overflow: ellipsis; min-height: clamp(32px, 5vh, 44px); padding: 0 10px; border-radius: 10px; background: var(--card2);
+    border: 1px solid var(--line); font-size: var(--fs-s); white-space: nowrap; }
+  .seg button.on { background: #22304a; border-color: var(--s-cpu); color: #fff; font-weight: 700; }
+  .qa { margin-top: auto; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .qa button { min-height: clamp(36px, 5.8vh, 52px); border-radius: 12px; background: var(--card2); border: 1px solid var(--line);
+    font-size: var(--fs-s); display: flex; align-items: center; justify-content: center; gap: 6px; }
+  .qa button svg { width: 18px; height: 18px; }
+  .qa button.arm { background: #3d3218; border-color: var(--warn); color: var(--warn); font-weight: 700; }
+
+  /* ---------- 시스템 카드 ---------- */
+  #cpu { grid-area: cpu; } #gpu { grid-area: gpu; padding: 0; } #ram { grid-area: ram; } #io { grid-area: io; }
+  .bigrow { display: flex; align-items: baseline; gap: 8px; margin: .5vh 0 .2vh; min-width: 0; }
+  .big { font-size: var(--fs-l); font-weight: 600; line-height: 1.05; white-space: nowrap; }
   .big small { font-size: .5em; color: var(--muted); font-weight: 500; }
-  .sub { color: var(--muted); font-size: var(--fs-s); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .meter { margin-top: auto; display: flex; flex-direction: column; gap: 1.1vh; }
-  .mrow { display: grid; grid-template-columns: 3.2em 1fr 4.2em; align-items: center; gap: 8px; font-size: var(--fs-s); color: var(--muted); }
-  .mrow .v { text-align: right; color: var(--text); font-weight: 600; }
-  .bar { height: 10px; border-radius: 99px; background: #252b3a; overflow: hidden; }
-  .bar i { display: block; height: 100%; width: 0; border-radius: 99px; background: var(--ok); transition: width .5s ease, background .3s; }
-  .chev { position: absolute; right: 14px; top: 12px; color: var(--dim); font-size: 20px; }
+  .chip { font-size: var(--fs-xs); padding: 2px 7px; border-radius: 8px; background: var(--card2); color: #c9d1e0; white-space: nowrap; }
+  .chip.hot { background: #3d1c1f; color: #ff9d9d; }
+  .spark { width: 100%; flex: 1 1 0; min-height: 28px; margin-top: 4px; display: block; }
+  .spark path { vector-effect: non-scaling-stroke; }
+  .spark .ln { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .spark .gl { stroke: var(--grid); stroke-width: 1; stroke-dasharray: 2 4; }
+  .cores { display: flex; align-items: flex-end; gap: 2px; height: clamp(22px, 5vh, 46px); margin-top: 6px; }
+  .cores i { flex: 1; min-width: 2px; background: #1e2433; border-radius: 3px 3px 0 0; position: relative; height: 100%; overflow: hidden; }
+  .cores i b { position: absolute; left: 0; right: 0; bottom: 0; background: var(--s-cpu); border-radius: 3px 3px 0 0; transition: height .4s; }
+  .legendline { display: flex; justify-content: space-between; color: var(--dim); font-size: var(--fs-xs); margin-top: 2px; }
+  .meter { height: 8px; border-radius: 99px; background: #252b3a; overflow: hidden; display: flex; gap: 2px; }
+  .meter i { display: block; height: 100%; border-radius: 99px; transition: width .5s ease; }
+  .mline { display: grid; grid-template-columns: 3.4em 1fr auto; gap: 8px; align-items: center; font-size: var(--fs-xs); color: var(--muted); margin-top: 5px; }
+  .mline .v { color: var(--text); font-weight: 600; text-align: right; }
+  .gsec { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; padding: var(--pad); padding-bottom: 6px; cursor: pointer; }
+  .gsec + .gsec { border-top: 1px solid var(--line); padding-top: 8px; }
+  .gsec:active { background: var(--card2); }
+  .gsec .bigrow { margin: 2px 0 0; }
+  .gsec .big { font-size: clamp(18px, 3.1vh, 34px); }
+  .gmeta { color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .key { display: inline-block; width: 10px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
+  .iorow { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; font-size: var(--fs-s); color: var(--muted); }
+  .iorow b { color: var(--text); font-size: var(--fs-m); font-weight: 600; }
 
-  /* 프로세스 */
-  #proc { grid-area: proc; padding-bottom: 8px; }
-  .plist { flex: 1; overflow-y: auto; margin: 1vh -8px 0; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
-  .prow { display: grid; grid-template-columns: 1fr 4.4em 5.6em; align-items: center; gap: 8px; width: 100%;
-    min-height: clamp(48px, 7.6vh, 64px); padding: 0 10px; border-radius: 12px; text-align: left; font-size: var(--fs-m); }
-  .prow:active { background: var(--card2); }
-  .prow .n { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .prow .n .lock { color: var(--dim); font-size: .8em; margin-left: 4px; }
-  .prow .c, .prow .m { text-align: right; color: var(--muted); }
-  .prow .c.hot { color: var(--warn); }
-  .phead { color: var(--dim); font-size: 12px; min-height: auto; padding-bottom: 4px; }
-  .phead:active { background: none; }
+  /* ---------- 프로세스 ---------- */
+  #proc { grid-area: proc; padding-bottom: 6px; }
+  .ptools { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+  .tabs { display: flex; gap: 3px; background: #10141c; border-radius: 11px; padding: 3px; flex: 1; min-width: 0; }
+  .tabs button { flex: 1; min-height: clamp(30px, 4.8vh, 42px); border-radius: 8px; font-size: var(--fs-s); color: var(--muted); white-space: nowrap; padding: 0 4px; }
+  .tabs button.on { background: #25304a; color: #fff; font-weight: 700; }
+  .toggle { min-height: clamp(30px, 4.8vh, 42px); padding: 0 10px; border-radius: 10px; background: #10141c; color: var(--muted); font-size: var(--fs-s); white-space: nowrap; border: 1px solid transparent; }
+  .toggle.on { color: #fff; border-color: var(--s-cpu); background: #1d2840; }
+  .plist { flex: 1; overflow: hidden; margin: 6px -6px 0; min-height: 0; display: flex; flex-direction: column; }
+  .prow { --w: 0%; display: grid; grid-template-columns: minmax(0, 1fr) 3.4em 4.3em 3.4em; align-items: center; gap: 6px; width: 100%;
+    height: var(--rowh, 46px); flex: none; padding: 0 8px; border-radius: 10px; text-align: left; font-size: var(--fs-m);
+    background: linear-gradient(90deg, rgba(51,140,237,.16) var(--w), transparent var(--w)); }
+  .prow:active { background-color: var(--card2); }
+  .prow .n { min-width: 0; display: flex; flex-direction: column; justify-content: center; line-height: 1.15; }
+  .prow .n .l1 { display: flex; align-items: center; gap: 4px; min-width: 0; }
+  .prow .n .l2 { display: flex; align-items: center; gap: 3px; min-width: 0; overflow: hidden; }
+  .prow .n .l2:empty { display: none; }
+  .prow .n span.t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .prow .n .cnt { color: var(--muted); font-size: var(--fs-xs); flex: none; }
+  .prow .n .lock { color: var(--dim); font-size: .75em; flex: none; }
+  .prow .c { text-align: right; color: var(--muted); font-size: var(--fs-s); }
+  .prow .c.sel { color: var(--text); font-weight: 600; }
+  .phead { height: auto; padding-bottom: 3px; color: var(--dim); font-size: var(--fs-xs); background: none; }
+  .phead .c { font-size: var(--fs-xs); color: var(--dim); }
+  .phead .c.sel { color: #c9d1e0; }
+  .rb { font-size: 9px; font-weight: 800; padding: 0 3px; line-height: 1.3; border-radius: 4px; flex: none; letter-spacing: .02em; border: 1px solid; }
+  .rb.CPU { color: #8ec2fb; border-color: #2b5a8f; } .rb.GPU { color: #f6a57d; border-color: #7a3a1a; }
+  .rb.RAM { color: #5fd8bd; border-color: #11624f; } .rb.DISK { color: #c3b8f7; border-color: #4b4282; }
 
-  /* 오버레이(드로어/모달) */
+  /* ---------- 오버레이 ---------- */
   .overlay { position: fixed; inset: 0; background: rgba(4,6,10,.62); display: none; z-index: 10; }
   .overlay.open { display: block; }
-  .sheet { position: absolute; top: var(--gap); right: var(--gap); bottom: var(--gap); width: min(560px, 52vw);
-    background: #121620; border: 1px solid var(--line); border-radius: 22px; padding: 22px; display: flex; flex-direction: column;
-    box-shadow: -20px 0 60px rgba(0,0,0,.5); animation: slidein .18s ease-out; }
-  .sheet.center { left: 50%; top: 50%; right: auto; bottom: auto; transform: translate(-50%, -50%); width: min(620px, 72vw);
-    max-height: calc(100dvh - 2 * var(--gap)); animation: pop .15s ease-out; }
-  @keyframes slidein { from { transform: translateX(40px); opacity: 0; } }
+  .sheet { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(640px, 74vw);
+    max-height: calc(100dvh - 2 * var(--gap)); background: #121620; border: 1px solid var(--line); border-radius: 20px;
+    padding: clamp(14px, 2.4vh, 22px); display: flex; flex-direction: column; box-shadow: 0 20px 60px rgba(0,0,0,.55); animation: pop .15s ease-out; }
+  .sheet.wide { width: min(1100px, 94vw); height: calc(100dvh - 2 * var(--gap)); }
   @keyframes pop { from { transform: translate(-50%, -48%) scale(.97); opacity: 0; } }
-  .sheethead { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
-  .sheethead h2 { margin: 0; font-size: clamp(20px, 3.4vh, 28px); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .sheetbody { overflow-y: auto; flex: 1; min-height: 0; }
-  .kv { display: grid; grid-template-columns: 8.5em 1fr; gap: 10px 14px; font-size: var(--fs-m); }
+  .sheethead { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+  .sheethead h2 { margin: 0; font-size: clamp(18px, 3.2vh, 26px); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sheetbody { overflow-y: auto; flex: 1; min-height: 0; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+  .kv { display: grid; grid-template-columns: 8em 1fr; gap: 6px 14px; font-size: var(--fs-m); }
   .kv dt { color: var(--muted); } .kv dd { margin: 0; word-break: break-all; }
-  .cores { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; margin-top: 16px; }
-  .core { background: var(--card); border-radius: 12px; padding: 8px 10px; font-size: 13px; color: var(--muted); }
-  .core b { color: var(--text); float: right; }
-  .core .bar { margin-top: 6px; height: 6px; }
-  .gpublock { background: var(--card); border-radius: 16px; padding: 14px 16px; margin-bottom: 12px; }
-  .gpublock h3 { margin: 0 0 10px; font-size: var(--fs-m); }
-  .actions { display: flex; gap: 12px; margin-top: 18px; }
-  .btn { flex: 1; min-height: 60px; border-radius: 16px; background: var(--card2); border: 1px solid var(--line); font-size: var(--fs-m); font-weight: 600; }
+  .actions { display: flex; gap: 10px; margin-top: 14px; }
+  .btn { flex: 1; min-height: 56px; border-radius: 14px; background: var(--card2); border: 1px solid var(--line); font-size: var(--fs-m); font-weight: 600; }
   .btn:active { filter: brightness(1.2); }
   .btn.danger { background: #4a1d22; border-color: #6b2a30; color: #ffb3b3; }
   .btn.danger.solid { background: #d64545; color: #fff; border-color: #d64545; }
   .btn:disabled { opacity: .4; }
-  .note { margin-top: 14px; padding: 12px 14px; border-radius: 12px; background: #1c2130; color: var(--muted); font-size: var(--fs-s); }
+  .note { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: #1c2130; color: var(--muted); font-size: var(--fs-s); white-space: pre-line; }
   .note.warn { background: #33291a; color: #f3d28b; }
-  .confirmbox { margin-top: 16px; padding: 16px; border-radius: 16px; background: #2a1518; border: 1px solid #5a2a2e; }
+  .confirmbox { margin-top: 14px; padding: 14px; border-radius: 14px; background: #2a1518; border: 1px solid #5a2a2e; }
   .confirmbox p { margin: 0 0 4px; font-size: var(--fs-m); }
 
-  .connbanner { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 15; display: flex; align-items: center; gap: 14px;
-    background: #3d1c1f; border: 1px solid #6b2a30; color: #ffd0d0; padding: 10px 12px 10px 20px; border-radius: 16px;
+  /* 상세(breakdown) */
+  .bdtools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+  .bdtools .tabs { flex: 0 1 auto; }
+  .bdtools .tabs button { padding: 0 16px; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+  .chips .chip { font-size: var(--fs-s); padding: 4px 10px; }
+  .chart { position: relative; height: clamp(110px, 22vh, 220px); margin: 4px 0 8px 34px; flex: none; touch-action: pan-y; }
+  .chart svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  .chart path { vector-effect: non-scaling-stroke; }
+  .chart .ln { fill: none; stroke-width: 2; stroke-linejoin: round; }
+  .chart .gl { stroke: var(--grid); stroke-width: 1; vector-effect: non-scaling-stroke; }
+  .chart .xh { stroke: #8a93a6; stroke-width: 1; vector-effect: non-scaling-stroke; }
+  .chart .yl { position: absolute; left: -34px; width: 30px; text-align: right; font-size: var(--fs-xs); color: var(--dim); transform: translateY(-50%); }
+  .chart .xl { position: absolute; bottom: -16px; font-size: var(--fs-xs); color: var(--dim); }
+  .chart .tip { position: absolute; top: 0; background: #222939; border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px;
+    font-size: var(--fs-xs); pointer-events: none; white-space: nowrap; transform: translateX(-50%); z-index: 2; }
+  .chart .dotm { position: absolute; width: 9px; height: 9px; border-radius: 50%; border: 2px solid #121620; transform: translate(-50%, -50%); pointer-events: none; }
+  .legend { display: flex; gap: 14px; font-size: var(--fs-xs); color: var(--muted); margin: 20px 0 4px 34px; }
+  .bdlist { display: flex; flex-direction: column; gap: 2px; }
+  .brow { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 2fr) 5.2em 5.4em; gap: 10px; align-items: center;
+    min-height: 44px; padding: 0 8px; border-radius: 10px; text-align: left; font-size: var(--fs-m); width: 100%; }
+  .brow:active { background: var(--card2); }
+  .brow .n { min-width: 0; display: flex; gap: 5px; align-items: center; }
+  .brow .n .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .brow .n .cnt { color: var(--muted); font-size: var(--fs-xs); flex: none; }
+  .brow .bar { height: 10px; border-radius: 0 4px 4px 0; background: #1e2433; overflow: hidden; }
+  .brow .bar i { display: block; height: 100%; border-radius: 0 4px 4px 0; transition: width .4s; }
+  .brow .v { text-align: right; font-weight: 600; }
+  .brow .s { text-align: right; color: var(--muted); font-size: var(--fs-s); }
+  .brow.rest { color: var(--muted); cursor: default; }
+  .brow.rest:active { background: none; }
+  .bdhead { color: var(--dim); font-size: var(--fs-xs); min-height: 22px; }
+  .opt { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 0 14px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); margin-bottom: 8px; font-size: var(--fs-m); text-align: left; }
+  .opt.on { border-color: var(--s-cpu); background: #1d2840; }
+  .opt .ck { margin-left: auto; color: var(--s-cpu); font-weight: 800; }
+  .alertrow { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; padding: 12px 14px; border-radius: 14px; background: #2a1518; border: 1px solid #5a2a2e; margin-bottom: 8px; text-align: left; }
+  .alertrow b { font-size: var(--fs-m); color: #ffc2c2; }
+  .alertrow span { font-size: var(--fs-s); color: #e8b4b4; }
+
+  .connbanner { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 15; display: flex; align-items: center; gap: 14px;
+    background: #3d1c1f; border: 1px solid #6b2a30; color: #ffd0d0; padding: 8px 10px 8px 18px; border-radius: 14px;
     font-size: var(--fs-m); box-shadow: 0 10px 40px rgba(0,0,0,.5); max-width: 92vw; }
-  .connbanner[hidden] { display: none; }
-  .connbanner button { min-height: 48px; padding: 0 18px; border-radius: 12px; background: #d64545; color: #fff; font-weight: 600; flex: none; }
+  .connbanner button { min-height: 44px; padding: 0 16px; border-radius: 10px; background: #d64545; color: #fff; font-weight: 600; flex: none; }
   body.offline .card:not(#clock) { opacity: .45; filter: grayscale(.5); transition: opacity .3s; }
-  button.badge { cursor: pointer; min-height: 32px; padding: 4px 12px; }
-  #toast { position: fixed; left: 50%; bottom: 28px; transform: translate(-50%, 30px); background: #222939; border: 1px solid var(--line);
-    padding: 14px 22px; border-radius: 14px; font-size: var(--fs-m); opacity: 0; transition: .2s; z-index: 20; pointer-events: none; max-width: 80vw; }
+  #toast { position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 30px); background: #222939; border: 1px solid var(--line);
+    padding: 12px 20px; border-radius: 14px; font-size: var(--fs-m); opacity: 0; transition: .2s; z-index: 20; pointer-events: none; max-width: 80vw; }
   #toast.show { opacity: 1; transform: translate(-50%, 0); }
   #toast.bad { border-color: #6b2a30; color: #ffb3b3; }
   input.tok { width: 100%; font: inherit; font-size: var(--fs-m); padding: 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--text); user-select: text; -webkit-user-select: text; }
 
+  @media (max-height: 680px) { .qhint { display: none; } #ctrl { gap: 4px; } .qa button { min-height: 32px; } }
   @media (orientation: portrait) {
     html, body { overflow: auto; }
     .grid { height: auto; grid-template-columns: 1fr 1fr; grid-template-rows: auto;
-      grid-template-areas: "clock clock" "vol vol" "ai ai" "cpu gpu" "ram ram" "proc proc"; }
-    .card { min-height: 180px; } #proc { min-height: 60vh; }
-    .sheet { width: auto; left: var(--gap); }
+      grid-template-areas: "clock clock" "media ai" "audio audio" "ctrl ai" "cpu gpu" "ram io" "proc proc"; }
+    .card { min-height: 190px; } #proc { min-height: 70vh; }
+    .sheet, .sheet.wide { width: 94vw; }
   }
+  @media (forced-colors: active) { .spark .ln, .chart .ln { stroke: CanvasText; } }
 </style>
 </head>
 <body>
@@ -173,19 +295,41 @@
       <span class="badge warn" id="mockBadge" hidden>MOCK</span>
       <button class="badge" id="lanBadge" hidden title="API 토큰 설정">LAN</button>
       <button class="badge warn" id="tokenBadge" hidden>토큰 없음 · 입력</button>
-      <span style="flex:1"></span>
+      <button class="badge bad" id="alertBadge" hidden></button>
+      <span class="sp"></span>
       <span id="battery" class="num"></span>
       <button class="iconbtn" id="fsBtn" aria-label="전체화면">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
       </button>
     </div>
-    <div>
+    <div class="clockmain">
       <div class="time num" id="time">--:--</div>
       <div class="date" id="date"></div>
     </div>
+    <div class="widgets" id="widgets" hidden>
+      <div class="wbox weather" id="weather" hidden></div>
+      <div class="wbox events" id="calendar" hidden></div>
+    </div>
   </section>
 
-  <section class="card" id="vol">
+  <section class="card" id="media">
+    <div class="label"><span>미디어</span><span class="sp"></span><span class="badge" id="mediaApp" hidden></span></div>
+    <div class="mtitle" id="mediaTitle">--</div>
+    <div class="sub" id="mediaSub"></div>
+    <div class="mbtns">
+      <button class="mbtn" data-media="prev" aria-label="이전"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg></button>
+      <button class="mbtn main" data-media="play_pause" aria-label="재생/일시정지" id="playBtn"></button>
+      <button class="mbtn" data-media="next" aria-label="다음"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg></button>
+    </div>
+  </section>
+
+  <section class="card" id="ai">
+    <div class="label"><span id="aiTitle">AI 한도</span><span class="sp"></span><span class="badge" id="aiBadge" hidden></span></div>
+    <div class="rings" id="rings"></div>
+    <div class="provs" id="provs" hidden></div>
+  </section>
+
+  <section class="card" id="audio">
     <button id="muteBtn" aria-label="음소거 토글"></button>
     <div class="volmain">
       <div class="volhead"><span class="label">볼륨</span><span class="volval num" id="volVal">--</span><span class="sub" id="volInfo"></span></div>
@@ -193,48 +337,60 @@
     </div>
     <button class="volstep" data-step="-5" aria-label="볼륨 내리기">−</button>
     <button class="volstep" data-step="5" aria-label="볼륨 올리기">+</button>
-  </section>
-
-  <section class="card" id="ai">
-    <div class="label"><span id="aiTitle">AI 한도</span><span class="sp"></span><span class="badge" id="aiBadge" hidden></span></div>
-    <div class="rings" id="rings"></div>
-  </section>
-
-  <section class="card tap" id="cpu" data-drawer="cpu">
-    <div class="label">CPU</div><span class="chev">›</span>
-    <div class="big num" id="cpuUse">--</div>
-    <div class="sub" id="cpuSub"></div>
-    <div class="meter">
-      <div class="mrow"><span>사용</span><div class="bar"><i id="cpuUseBar"></i></div><span class="v num" id="cpuUseV">--</span></div>
-      <div class="mrow"><span>온도</span><div class="bar"><i id="cpuTempBar"></i></div><span class="v num" id="cpuTempV">--</span></div>
+    <div class="arow">
+      <button class="pill" id="micBtn" aria-label="마이크 음소거 토글"></button>
+      <button class="pill" id="outBtn" aria-label="출력 장치 선택">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1v-6h3zM3 19a2 2 0 0 0 2 2h1v-6H3z"/></svg>
+        <span class="t"><span>출력 장치</span><b id="outName">--</b></span>
+      </button>
     </div>
   </section>
 
-  <section class="card tap" id="gpu" data-drawer="gpu">
-    <div class="label">GPU</div><span class="chev">›</span>
-    <div class="big num" id="gpuUse">--</div>
-    <div class="sub" id="gpuSub"></div>
-    <div class="meter">
-      <div class="mrow"><span>사용</span><div class="bar"><i id="gpuUseBar"></i></div><span class="v num" id="gpuUseV">--</span></div>
-      <div class="mrow"><span>온도</span><div class="bar"><i id="gpuTempBar"></i></div><span class="v num" id="gpuTempV">--</span></div>
-    </div>
+  <section class="card" id="ctrl">
+    <div class="label"><span>전원 계획</span></div>
+    <div class="seg" id="plans"></div>
+    <div class="label" style="margin-top:4px"><span>빠른 실행</span><span class="sp"></span><span class="sub qhint" style="font-weight:400">두 번 눌러 실행</span></div>
+    <div class="qa" id="quick"></div>
   </section>
 
-  <section class="card tap" id="ram" data-drawer="ram">
-    <div class="label">RAM</div><span class="chev">›</span>
-    <div class="big num" id="ramUse">--</div>
-    <div class="sub" id="ramSub"></div>
-    <div class="meter">
-      <div class="mrow"><span>사용</span><div class="bar"><i id="ramBar"></i></div><span class="v num" id="ramV">--</span></div>
-      <div class="mrow"><span>스왑</span><div class="bar"><i id="swapBar"></i></div><span class="v num" id="swapV">--</span></div>
-    </div>
+  <section class="card tap" id="cpu" data-bd="cpu">
+    <div class="label"><span>CPU</span><span class="achip">⚠ 경고</span><span class="sp"></span><span class="chip" id="cpuTemp">--</span><span class="chev">›</span></div>
+    <div class="bigrow"><span class="big num" id="cpuUse">--</span><span class="sub" id="cpuSub"></span></div>
+    <svg class="spark" id="cpuSpark" viewBox="0 0 100 40" preserveAspectRatio="none" aria-label="CPU 사용률 60초 추세"></svg>
+    <div class="legendline"><span>60초</span><span>지금</span></div>
+    <div class="cores" id="cores" aria-label="코어별 사용률"></div>
+  </section>
+
+  <section class="card" id="gpu">
+    <div id="gpuSecs" style="display:flex;flex-direction:column;flex:1;min-height:0"></div>
+  </section>
+
+  <section class="card tap" id="ram" data-bd="ram">
+    <div class="label"><span>메모리</span><span class="achip">⚠ 경고</span><span class="sp"></span><span class="chip num" id="ramPct">--</span><span class="chev">›</span></div>
+    <div class="bigrow"><span class="big num" id="ramUse">--</span></div>
+    <svg class="spark" id="ramSpark" viewBox="0 0 100 40" preserveAspectRatio="none" aria-label="메모리 사용률 60초 추세"></svg>
+    <div class="legendline"><span>60초</span><span>지금</span></div>
+    <div class="mline"><span>사용</span><div class="meter"><i id="ramBar" style="background:var(--s-ram)"></i></div><span class="v num" id="ramAvail">--</span></div>
+    <div class="mline"><span>스왑</span><div class="meter"><i id="swapBar" style="background:#6b7590"></i></div><span class="v num" id="swapV">--</span></div>
+  </section>
+
+  <section class="card" id="io">
+    <div class="label"><span>네트워크 · 디스크</span><span class="achip">⚠ 경고</span></div>
+    <div class="iorow" style="margin-top:4px"><span><i class="key" style="background:var(--s-down)"></i>받기</span><b class="num" id="netDown">--</b></div>
+    <div class="iorow"><span><i class="key" style="background:var(--s-up)"></i>보내기</span><b class="num" id="netUp">--</b></div>
+    <svg class="spark" id="netSpark" viewBox="0 0 100 40" preserveAspectRatio="none" aria-label="네트워크 60초 추세"></svg>
+    <div class="legendline"><span>60초</span><span id="netMax"></span></div>
+    <div class="iorow" style="margin-top:6px"><span>디스크 R/W</span><b class="num" id="diskRW" style="font-size:var(--fs-s)">--</b></div>
+    <div class="mline"><span id="diskPath">C:</span><div class="meter"><i id="diskBar" style="background:#6b7590"></i></div><span class="v num" id="diskFree">--</span></div>
   </section>
 
   <section class="card" id="proc">
-    <div class="label"><span>프로세스</span><span class="badge num" id="procCount"></span><span class="sp"></span><span style="text-transform:none;letter-spacing:0">CPU 순</span></div>
-    <div class="plist" id="plist">
-      <div class="prow phead"><span>이름</span><span class="c">CPU</span><span class="m">메모리</span></div>
-    </div>
+    <div class="label"><span>프로세스</span><span class="achip">⚠ 경고</span><span class="badge num" id="procCount"></span><span class="sp"></span>
+      <button class="toggle" id="groupBtn">앱별 묶기</button></div>
+    <div class="ptools"><div class="tabs" id="sortTabs">
+      <button data-sort="load">종합</button><button data-sort="cpu">CPU</button><button data-sort="memory">메모리</button><button data-sort="gpu">GPU</button><button data-sort="disk">디스크</button>
+    </div></div>
+    <div class="plist" id="plist"></div>
   </section>
 </main>
 
@@ -246,9 +402,20 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const svgEl = (tag, attrs = {}) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
 const isNum = (v) => typeof v === "number" && isFinite(v);
+const clamp01 = (v) => Math.max(0, Math.min(1, v));
 const fmt = (v, unit = "", d = 0) => isNum(v) ? v.toFixed(d) + unit : "N/A";
-const level = (p, warn = 60, bad = 85) => !isNum(p) ? "var(--dim)" : p >= bad ? "var(--bad)" : p >= warn ? "var(--warn)" : "var(--ok)";
+const fmtMB = (mb) => !isNum(mb) ? "N/A" : mb >= 1024 ? (mb / 1024).toFixed(1) + " GB" : mb.toFixed(0) + " MB";
+function fmtRate(bps) {
+  if (!isNum(bps)) return "N/A";
+  const kb = bps / 1024;
+  if (kb < 1000) return kb.toFixed(kb < 10 ? 1 : 0) + " KB/s";
+  const mb = kb / 1024; return mb.toFixed(mb < 10 ? 1 : 0) + " MB/s";
+}
+const shortGpu = (n) => (n || "GPU").replace(/^(NVIDIA|AMD|Intel\(R\))\s+/i, "").replace(/GeForce\s+/i, "").replace(/ Laptop GPU/i, "").replace(/.*w\/\s*/i, "").replace(/ Graphics$/i, "");
+const gpuColor = (i) => i === 0 ? "var(--s-gpu1)" : "var(--s-gpu2)";
+const RES_COLOR = { cpu: "var(--s-cpu)", ram: "var(--s-ram)" };
 
 // ---------- 토큰(LAN 모드) ----------
 const qs = new URLSearchParams(location.search);
@@ -257,7 +424,7 @@ const token = () => localStorage.getItem("dd_token") || "";
 
 async function api(path, body) {
   const opt = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json", "X-API-Token": token() }, body: JSON.stringify(body) };
-  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 6000);
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 7000);
   try {
     const r = await fetch(path, { ...opt, signal: ctl.signal, cache: "no-store" });
     let data = {}; try { data = await r.json(); } catch (_) {}
@@ -274,37 +441,148 @@ function toast(msg, bad = false) {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => t.className = "", 2600);
 }
 
-// ---------- 시계 ----------
+// ---------- 그래프 도구 ----------
+const SPAN = 60; // 초
+function segments(data, max, W, H, min = 0) {
+  const n = data.length, off = SPAN - n, segs = []; let cur = null;
+  data.forEach((v, i) => {
+    if (!isNum(v)) { cur = null; return; }
+    const x = (off + i) / (SPAN - 1) * W, y = H - clamp01((v - min) / (max - min || 1)) * H;
+    if (!cur) { cur = []; segs.push(cur); }
+    cur.push([x, y]);
+  });
+  return segs;
+}
+const linePath = (segs) => segs.map(s => s.map((p, i) => (i ? "L" : "M") + p[0].toFixed(2) + "," + p[1].toFixed(2)).join("")).join("");
+const areaPath = (segs, H) => segs.filter(s => s.length > 1).map(s => linePath([s]) + `L${s[s.length - 1][0].toFixed(2)},${H}L${s[0][0].toFixed(2)},${H}Z`).join("");
+function niceMax(v, floor) {
+  v = Math.max(v || 0, floor);
+  const p = Math.pow(10, Math.floor(Math.log10(v)));
+  for (const m of [1, 2, 5, 10]) if (m * p >= v) return m * p;
+  return 10 * p;
+}
+/** 카드용 미니 추세선. series: [{data, color, area}] */
+function spark(svg, series, max = 100) {
+  const W = 100, H = 40;
+  svg.replaceChildren(svgEl("path", { class: "gl", d: `M0,${H / 2}L${W},${H / 2}` }));
+  series.forEach((s, k) => {
+    const segs = segments(s.data || [], max, W, H);
+    if (s.area !== false && k === 0) svg.appendChild(svgEl("path", { d: areaPath(segs, H), fill: s.color, "fill-opacity": .16, stroke: "none" }));
+    svg.appendChild(svgEl("path", { class: "ln", d: linePath(segs), stroke: s.color }));
+  });
+}
+/** 상세 모달용 60초 차트(축·눈금·터치 십자선·툴팁) */
+function makeChart(host) {
+  host.className = "chart";
+  const W = 600, H = 200;
+  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: "none" });
+  const grid = svgEl("g"), plots = svgEl("g"), xh = svgEl("path", { class: "xh", visibility: "hidden" });
+  svg.append(grid, plots, xh);
+  const tip = el("div", "tip"); tip.hidden = true;
+  host.append(svg, tip);
+  const ylab = [0, 0.5, 1].map(f => { const d = el("div", "yl"); d.style.top = (100 - f * 100) + "%"; host.appendChild(d); return d; });
+  const xl1 = el("div", "xl", "−60초"); xl1.style.left = "0"; const xl2 = el("div", "xl", "지금"); xl2.style.right = "0";
+  host.append(xl1, xl2);
+  [0, .5, 1].forEach(f => grid.appendChild(svgEl("path", { class: "gl", d: `M0,${H - f * H}L${W},${H - f * H}` })));
+  let state = { series: [], max: 100, fmt: (v) => v.toFixed(0) + "%" }, dots = [], hoverX = null;
+  function draw() {
+    plots.replaceChildren();
+    state.series.forEach((s, k) => {
+      const segs = segments(s.data || [], state.max, W, H);
+      if (k === 0 && s.area !== false) plots.appendChild(svgEl("path", { d: areaPath(segs, H), fill: s.color, "fill-opacity": .14 }));
+      plots.appendChild(svgEl("path", { class: "ln", d: linePath(segs), stroke: s.color }));
+    });
+    ylab.forEach((d, i) => d.textContent = state.fmtAxis ? state.fmtAxis(state.max * [0, .5, 1][i]) : state.fmt(state.max * [0, .5, 1][i]));
+    if (hoverX != null) hover(hoverX);
+  }
+  function hover(px) {
+    const rect = host.getBoundingClientRect();
+    const f = clamp01((px - rect.left) / rect.width), slot = Math.round(f * (SPAN - 1));
+    const x = slot / (SPAN - 1);
+    const vals = state.series.map(s => { const d = s.data || []; const i = slot - (SPAN - d.length); return i >= 0 && i < d.length ? d[i] : null; });
+    if (vals.every(v => !isNum(v))) { leave(); return; }
+    hoverX = px;
+    xh.setAttribute("d", `M${x * W},0L${x * W},${H}`); xh.setAttribute("visibility", "visible");
+    dots.forEach(d => d.remove()); dots = [];
+    state.series.forEach((s, k) => {
+      if (!isNum(vals[k])) return;
+      const d = el("div", "dotm"); d.style.background = s.color; d.style.left = (x * 100) + "%";
+      d.style.top = (100 - clamp01(vals[k] / state.max) * 100) + "%"; host.appendChild(d); dots.push(d);
+    });
+    const ago = SPAN - 1 - slot;
+    tip.textContent = (ago ? `${ago}초 전` : "지금") + " · " + state.series.map((s, k) => (state.series.length > 1 ? s.label + " " : "") + (isNum(vals[k]) ? state.fmt(vals[k]) : "N/A")).join(" · ");
+    tip.style.left = Math.min(85, Math.max(15, x * 100)) + "%"; tip.hidden = false;
+  }
+  function leave() { hoverX = null; xh.setAttribute("visibility", "hidden"); tip.hidden = true; dots.forEach(d => d.remove()); dots = []; }
+  host.addEventListener("pointermove", (e) => hover(e.clientX));
+  host.addEventListener("pointerdown", (e) => hover(e.clientX));
+  host.addEventListener("pointerleave", leave);
+  host.addEventListener("pointercancel", leave);
+  return { update(series, max, fmtFn, fmtAxis) { state = { series, max, fmt: fmtFn || state.fmt, fmtAxis }; draw(); } };
+}
+function legend(items) {
+  const lg = el("div", "legend");
+  items.forEach(([label, color]) => { const s = el("span"); const k = el("i", "key"); k.style.background = color; s.append(k, label); lg.appendChild(s); });
+  return lg;
+}
+
+// ---------- 시계·위젯 ----------
 const dateFmt = new Intl.DateTimeFormat("ko-KR", { month: "long", day: "numeric", weekday: "long" });
 function tick() {
   const n = new Date();
-  const hh = String(n.getHours()).padStart(2, "0"), mm = String(n.getMinutes()).padStart(2, "0"), ss = String(n.getSeconds()).padStart(2, "0");
-  $("time").innerHTML = `${hh}:${mm}<small>${ss}</small>`;
+  const p = (x) => String(x).padStart(2, "0");
+  $("time").innerHTML = `${p(n.getHours())}:${p(n.getMinutes())}<small>${p(n.getSeconds())}</small>`;
   $("date").textContent = dateFmt.format(n);
 }
 tick(); setInterval(tick, 1000);
-
 $("fsBtn").onclick = () => {
   const d = document;
   if (d.fullscreenElement) d.exitFullscreen?.(); else d.documentElement.requestFullscreen?.().catch(() => toast("전체화면을 지원하지 않습니다", true));
 };
-// 화면 꺼짐 방지 (localhost / https 에서만 동작)
 let wakeLock = null;
 async function keepAwake() { try { if ("wakeLock" in navigator && !wakeLock) { wakeLock = await navigator.wakeLock.request("screen"); wakeLock.onrelease = () => wakeLock = null; } } catch (_) {} }
 document.addEventListener("pointerdown", keepAwake, { once: true });
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") keepAwake(); });
 
-// ---------- 볼륨 ----------
+const WX = { Clear: "☀️", Clouds: "☁️", Rain: "🌧️", Drizzle: "🌦️", Thunderstorm: "⛈️", Snow: "❄️", Mist: "🌫️", Fog: "🌫️", Haze: "🌫️" };
+function renderWidgets(w) {
+  const wt = w?.weather, cal = w?.calendar;
+  $("widgets").hidden = !wt && !cal;
+  const wb = $("weather"); wb.hidden = !wt;
+  if (wt) {
+    if (!wt.available) wb.replaceChildren(el("span", "sub", "날씨: " + (wt.error || "불러오는 중")));
+    else {
+      const t = el("div"); t.style.minWidth = "0";
+      t.append(el("b", "num", fmt(wt.temp, "°", 0)), el("div", "sub", [wt.desc, wt.city].filter(Boolean).join(" · ")));
+      wb.replaceChildren(el("span", "ico", WX[wt.main] || "🌡️"), t);
+    }
+  }
+  const cb = $("calendar"); cb.hidden = !cal;
+  if (cal) {
+    const evs = cal.events || [];
+    if (!cal.available) cb.replaceChildren(el("div", "na", "일정: " + (cal.error || "불러오는 중")));
+    else if (!evs.length) cb.replaceChildren(el("div", "na", "다가오는 일정 없음"));
+    else cb.replaceChildren(...evs.slice(0, 3).map(e => {
+      const d = new Date(e.start), today = new Date().toDateString() === d.toDateString();
+      const when = e.ongoing ? "진행 중" : e.all_day ? (today ? "오늘" : `${d.getMonth() + 1}/${d.getDate()}`) :
+        (today ? "" : `${d.getMonth() + 1}/${d.getDate()} `) + `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+      const row = el("div"); row.append(el("span", "num", when), e.title); return row;
+    }));
+  }
+}
+
+// ---------- 볼륨·마이크·출력 ----------
 const ICON_VOL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></svg>';
 const ICON_MUTE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="m23 9-6 6M17 9l6 6"/></svg>';
+const ICON_MIC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/></svg>';
+const ICON_MICOFF = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m2 2 20 20M9 9v2a3 3 0 0 0 5.1 2.1M15 9.3V5a3 3 0 0 0-5.9-.7"/><path d="M19 11a7 7 0 0 1-1.2 3.9M5 11a7 7 0 0 0 11 5.7M12 18v4"/></svg>';
 const slider = $("volSlider");
-let volLockUntil = 0, dragging = false, sendTimer = null, pendingLevel = null, sending = false, volState = null;
+let volLockUntil = 0, dragging = false, sendTimer = null, pendingLevel = null, sending = false, volState = null, micLockUntil = 0;
 
 function paintVol(level, muted) {
-  if (isNum(level)) { slider.value = level; $("volVal").textContent = level + "%"; }
-  else $("volVal").textContent = "--";
+  if (isNum(level)) { slider.value = level; $("volVal").textContent = level + "%"; } else $("volVal").textContent = "--";
   slider.style.setProperty("--p", (isNum(level) ? level : 0) + "%");
-  $("vol").classList.toggle("muted", !!muted);
+  $("audio").classList.toggle("muted", !!muted);
   $("muteBtn").classList.toggle("muted", !!muted);
   $("muteBtn").innerHTML = muted ? ICON_MUTE : ICON_VOL;
 }
@@ -335,19 +613,132 @@ $("muteBtn").onclick = async () => {
   else toast(r.data.error || "음소거 변경 실패", true);
 };
 function renderVolume(v) {
-  const box = $("vol");
-  if (!v || !v.available) {
-    box.classList.add("disabled"); $("volInfo").textContent = v?.error ? "사용 불가: " + v.error : "사용 불가";
-    $("volVal").textContent = "N/A"; return;
-  }
-  box.classList.remove("disabled");
+  if (!v || !v.available) { $("audio").style.opacity = ".6"; $("volInfo").textContent = v?.error ? "사용 불가: " + v.error : "사용 불가"; $("volVal").textContent = "N/A"; return; }
+  $("audio").style.opacity = "";
   $("volInfo").textContent = v.backend === "nircmd" ? "nircmd (마지막 설정값)" : "";
   volState = v;
   if (dragging || sending || Date.now() < volLockUntil) return;
   paintVol(v.level, v.muted);
 }
+let micState = null;
+function paintMic(m) {
+  const b = $("micBtn");
+  const ok = m && m.available, muted = ok && m.muted;
+  b.className = "pill" + (muted ? " micoff" : "") + (ok ? "" : " dis");
+  b.innerHTML = (muted ? ICON_MICOFF : ICON_MIC);
+  const t = el("span", "t"); t.append(el("span", null, ok ? (m.name || "기본 마이크") : "마이크"), el("b", null, !ok ? "사용 불가" : muted ? "마이크 꺼짐" : "마이크 켜짐"));
+  b.appendChild(t); b.title = m?.error || "";
+}
+$("micBtn").onclick = async () => {
+  if (!micState?.available) { toast(micState?.error || "마이크를 사용할 수 없습니다", true); return; }
+  const target = !micState.muted; micState = { ...micState, muted: target }; paintMic(micState); micLockUntil = Date.now() + 1500;
+  const r = await api("/api/mic/mute", { muted: target });
+  if (r.ok) { micState = r.data; paintMic(micState); toast(r.data.muted ? "마이크 음소거" : "마이크 켜짐"); }
+  else { toast(r.data.error || "마이크 변경 실패", true); }
+};
+function renderMic(m) { if (Date.now() < micLockUntil) return; micState = m; paintMic(m); }
+let outState = null;
+function renderOutputs(o) {
+  outState = o;
+  const cur = (o?.devices || []).find(d => d.id === o.default_id);
+  $("outName").textContent = cur ? cur.name : (o?.available ? "알 수 없음" : "사용 불가");
+  $("outBtn").classList.toggle("dis", !o?.available);
+  if (drawer?.type === "outputs") renderOutputsSheet();
+}
+$("outBtn").onclick = () => { openSheet("outputs"); renderOutputsSheet(); };
+function renderOutputsSheet() {
+  const body = el("div", "sheetbody");
+  const o = outState;
+  if (!o?.available) body.appendChild(el("div", "note warn", "출력 장치 목록을 읽을 수 없습니다. " + (o?.error || "")));
+  for (const d of o?.devices || []) {
+    const b = el("button", "opt" + (d.id === o.default_id ? " on" : ""));
+    b.append(el("span", null, d.name)); if (d.id === o.default_id) b.append(el("span", "ck", "✓ 사용 중"));
+    b.onclick = async () => {
+      if (d.id === o.default_id) { closeSheet(); return; }
+      b.disabled = true; b.lastChild.textContent = "전환 중…";
+      const r = await api("/api/audio/output", { id: d.id });
+      if (r.ok) { toast(`출력: ${d.name}`); renderOutputs(r.data); closeSheet(); }
+      else { toast(r.data.error || "전환 실패", true); renderOutputsSheet(); }
+    };
+    body.appendChild(b);
+  }
+  body.appendChild(el("div", "note", "Windows '기본 장치로 설정'과 같습니다(콘솔·멀티미디어). 통화용 기본 장치는 바꾸지 않습니다."));
+  sheet.replaceChildren(head("출력 장치"), body);
+}
 
-// ---------- AI 사용량 ----------
+// ---------- 미디어 ----------
+const ICON_PLAY = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4v16l13-8z"/></svg>';
+const ICON_PAUSE = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>';
+let mediaLockUntil = 0;
+function renderMedia(m) {
+  if (Date.now() < mediaLockUntil) return;
+  const app = $("mediaApp");
+  if (!m || !m.available) { $("mediaTitle").textContent = "미디어 제어 불가"; $("mediaSub").textContent = m?.error || ""; app.hidden = true; $("playBtn").innerHTML = ICON_PLAY; return; }
+  if (!m.has_session) {
+    $("mediaTitle").textContent = "재생 중인 미디어 없음";
+    $("mediaSub").textContent = m.source === "media-key" ? "버튼은 미디어 키로 전송됩니다" : "버튼은 미디어 키로 전송됩니다";
+    app.hidden = true; $("playBtn").innerHTML = ICON_PLAY; return;
+  }
+  $("mediaTitle").textContent = m.title || "(제목 없음)";
+  $("mediaSub").textContent = [m.artist, m.status === "playing" ? "재생 중" : m.status === "paused" ? "일시정지" : m.status].filter(Boolean).join(" · ");
+  app.hidden = !m.app; app.textContent = m.app || "";
+  $("playBtn").innerHTML = m.status === "playing" ? ICON_PAUSE : ICON_PLAY;
+}
+document.querySelectorAll("[data-media]").forEach(b => b.onclick = async () => {
+  b.disabled = true;
+  const r = await api("/api/media", { action: b.dataset.media });
+  b.disabled = false;
+  if (r.ok) { if (r.data.has_session) { renderMedia(r.data); mediaLockUntil = Date.now() + 1200; } else toast("미디어 키 전송"); }
+  else toast(r.data.error || "미디어 제어 실패", true);
+});
+
+// ---------- 전원 계획·빠른 실행 ----------
+let powerBusy = false;
+function renderPower(p) {
+  const box = $("plans");
+  if (powerBusy) return;
+  if (!p || !p.available) { box.replaceChildren(el("span", "sub", p?.error ? "사용 불가: " + p.error : "사용 불가")); return; }
+  box.replaceChildren(...p.plans.map(pl => {
+    const b = el("button", pl.active ? "on" : "", pl.name);
+    b.onclick = async () => {
+      if (pl.active) return;
+      powerBusy = true; box.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+      const r = await api("/api/power/plan", { guid: pl.guid });
+      powerBusy = false;
+      if (r.ok) toast(`전원 계획: ${pl.name}`); else toast(r.data.error || "전환 실패", true);
+      if (r.data.plans) renderPower(r.data);
+    };
+    return b;
+  }));
+  if (p.plans.length === 1) box.appendChild(el("span", "sub", "다른 계획 없음"));
+}
+const QA_ICON = {
+  lock_workstation: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
+  monitor_off: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4M3 3l18 14"/></svg>',
+};
+let quickSig = "";
+function renderQuick(list) {
+  const sig = JSON.stringify(list || []);
+  if (sig === quickSig) return; quickSig = sig;
+  const box = $("quick");
+  if (!list?.length) { box.replaceChildren(el("span", "sub", "config.json quick_actions 없음")); return; }
+  box.replaceChildren(...list.map(q => {
+    const b = el("button"); b.innerHTML = QA_ICON[q.icon] || ""; b.append(q.label);
+    let armTimer = null;
+    b.onclick = async () => {
+      if (!b.classList.contains("arm")) {   // 실수 방지: 3초 안에 한 번 더 눌러야 실행
+        b.classList.add("arm"); b.lastChild.textContent = "한 번 더";
+        armTimer = setTimeout(() => { b.classList.remove("arm"); b.lastChild.textContent = q.label; }, 3000); return;
+      }
+      clearTimeout(armTimer); b.classList.remove("arm"); b.lastChild.textContent = q.label;
+      const r = await api("/api/quick/" + encodeURIComponent(q.id), {});
+      toast(r.ok ? `${q.label} 실행` + (r.data.mock ? " (MOCK)" : "") : (r.data.error || "실행 실패"), !r.ok);
+    };
+    return b;
+  }));
+}
+
+// ---------- AI ----------
 const C = 2 * Math.PI * 48;
 function untilText(iso) {
   if (!iso) return "";
@@ -363,86 +754,192 @@ function ringEl(key) {
   r.innerHTML = `<svg viewBox="0 0 120 120"><circle class="bgc" cx="60" cy="60" r="48"/><circle class="fg" cx="60" cy="60" r="48" stroke-dasharray="${C}" stroke-dashoffset="${C}"/><text x="60" y="60">--</text></svg><div class="ringinfo"><b></b><span></span></div>`;
   $("rings").appendChild(r); return r;
 }
-function renderAi(a) {
+const meterColor = (p) => !isNum(p) ? "var(--dim)" : p >= 90 ? "var(--crit)" : p >= 70 ? "var(--warn)" : "var(--s-cpu)";
+function renderAi(a, provs) {
   const badge = $("aiBadge");
-  if (!a || !a.available) { $("aiTitle").textContent = "AI 한도"; badge.hidden = false; badge.className = "badge bad"; badge.textContent = "데이터 없음"; return; }
-  $("aiTitle").textContent = `${a.provider || "AI"} 한도` + (a.plan ? ` · ${a.plan}` : "");
-  const tag = a.source === "sample" ? "샘플 데이터" : a.source === "mock" ? "MOCK" : a.stale ? "오래된 데이터" : "";
-  badge.hidden = !tag; badge.textContent = tag; badge.className = "badge" + (a.stale || a.source === "sample" ? " warn" : "");
-  badge.title = a.error || "";
-  for (const key of ["session", "weekly"]) {
-    const m = a[key]; const r = ringEl(key);
-    const p = m && isNum(m.percent) ? m.percent : null;
-    const fg = r.querySelector(".fg");
-    fg.style.strokeDashoffset = C * (1 - (p ?? 0) / 100); fg.style.stroke = level(p, 70, 90);
-    r.querySelector("text").textContent = p == null ? "N/A" : Math.round(p) + "%";
-    r.querySelector("b").textContent = (m?.label || (key === "session" ? "세션" : "주간")) + (m && isNum(m.used) && isNum(m.limit) ? ` ${m.used}/${m.limit}${m.unit && m.unit !== "%" ? " " + m.unit : ""}` : "");
-    r.querySelector("span").textContent = m ? untilText(m.resets_at) : "데이터 없음";
+  if (!a || !a.available) { $("aiTitle").textContent = "AI 한도"; badge.hidden = false; badge.className = "badge bad"; badge.textContent = "데이터 없음"; }
+  else {
+    $("aiTitle").textContent = `${a.provider || "AI"} 한도` + (a.plan ? ` · ${a.plan}` : "");
+    const tag = a.source === "sample" ? "샘플" : a.source === "mock" ? "MOCK" : a.stale ? "오래됨" : "";
+    badge.hidden = !tag; badge.textContent = tag; badge.className = "badge" + (a.stale || a.source === "sample" ? " warn" : ""); badge.title = a.error || "";
+    for (const key of ["session", "weekly"]) {
+      const m = a[key]; const r = ringEl(key);
+      const p = m && isNum(m.percent) ? m.percent : null;
+      const fg = r.querySelector(".fg");
+      fg.style.strokeDashoffset = C * (1 - (p ?? 0) / 100); fg.style.stroke = meterColor(p);
+      r.querySelector("text").textContent = p == null ? "N/A" : Math.round(p) + "%";
+      r.querySelector("b").textContent = (m?.label || (key === "session" ? "세션" : "주간")) + (m && isNum(m.used) && isNum(m.limit) ? ` ${m.used}/${m.limit}` : "");
+      r.querySelector("span").textContent = m ? untilText(m.resets_at) : "데이터 없음";
+    }
   }
+  const box = $("provs");
+  box.hidden = !provs?.length;
+  if (provs?.length) box.replaceChildren(...provs.map(p => {
+    const row = el("div", "prov"); row.title = p.error || "";
+    row.appendChild(el("span", null, p.provider || p.id));
+    const bars = el("div", "bars");
+    const s = p.session?.percent, w = p.weekly?.percent;
+    for (const v of [s, w]) { const m = el("div", "meter"); m.style.height = "5px"; const i = el("i"); i.style.width = (isNum(v) ? v : 0) + "%"; i.style.background = meterColor(v); m.appendChild(i); bars.appendChild(m); }
+    row.append(bars, el("span", "v num", p.available ? (isNum(s) ? Math.round(s) + "%" : "N/A") : "없음"));
+    return row;
+  }));
 }
 
 // ---------- 시스템 카드 ----------
-function bar(id, p, warn, bad) { const b = $(id); b.style.width = (isNum(p) ? Math.max(0, Math.min(100, p)) : 0) + "%"; b.style.background = level(p, warn, bad); }
-function tempPct(t) { return isNum(t) ? Math.max(0, Math.min(100, (t - 30) / (100 - 30) * 100)) : null; } // 30–100℃ → 0–100%
 function setText(id, text, na) { const e = $(id); e.textContent = text; e.classList.toggle("na", !!na); }
-
-function renderCpu(c) {
+function renderCpu(c, hist) {
   setText("cpuUse", c && isNum(c.usage) ? c.usage.toFixed(0) + "%" : "N/A", !c);
-  $("cpuSub").textContent = c ? [c.name, isNum(c.freq_mhz) ? (c.freq_mhz / 1000).toFixed(2) + " GHz" : null].filter(Boolean).join(" · ") : "";
-  bar("cpuUseBar", c?.usage); setText("cpuUseV", fmt(c?.usage, "%"));
-  bar("cpuTempBar", tempPct(c?.temp), 57, 79); setText("cpuTempV", isNum(c?.temp) ? c.temp.toFixed(0) + "℃" : "N/A", !isNum(c?.temp));
+  $("cpuSub").textContent = c ? [isNum(c.freq_mhz) ? (c.freq_mhz / 1000).toFixed(2) + " GHz" : null, c.threads ? c.threads + "스레드" : null].filter(Boolean).join(" · ") : "";
+  const t = $("cpuTemp"); t.textContent = isNum(c?.temp) ? c.temp.toFixed(0) + "℃" : "온도 N/A"; t.classList.toggle("hot", isNum(c?.temp) && c.temp >= 85);
+  spark($("cpuSpark"), [{ data: hist.cpu, color: "var(--s-cpu)" }]);
+  const box = $("cores"), pc = c?.per_core || [];
+  if (box.children.length !== pc.length) box.replaceChildren(...pc.map(() => { const i = el("i"); i.appendChild(el("b")); return i; }));
+  pc.forEach((v, i) => { const b = box.children[i]; b.firstChild.style.height = (isNum(v) ? Math.max(2, v) : 0) + "%"; b.title = `코어 ${i}: ${fmt(v, "%")}`; });
 }
-function renderGpu(gs) {
-  const g = gs && gs[0];
-  setText("gpuUse", g && isNum(g.usage) ? g.usage.toFixed(0) + "%" : "N/A", !g);
-  const others = (gs || []).slice(1).map(x => `${shortGpu(x.name)} ${fmt(x.usage, "%")}`);
-  $("gpuSub").textContent = g ? [shortGpu(g.name), ...others].join(" · ") : "GPU 정보 없음";
-  bar("gpuUseBar", g?.usage); setText("gpuUseV", fmt(g?.usage, "%"));
-  bar("gpuTempBar", tempPct(g?.temp), 57, 79); setText("gpuTempV", isNum(g?.temp) ? g.temp.toFixed(0) + "℃" : "N/A", !isNum(g?.temp));
+let gpuSig = "";
+function renderGpu(gs, hist) {
+  const box = $("gpuSecs"); gs = (gs || []).slice(0, 2);
+  const sig = gs.map(g => g.luid).join("|");
+  if (sig !== gpuSig) {
+    gpuSig = sig;
+    if (!gs.length) { box.replaceChildren(el("div", "note warn", "GPU 정보를 가져오지 못했습니다.")); return; }
+    box.replaceChildren(...gs.map((g, i) => {
+      const s = el("div", "gsec"); s.dataset.luid = g.luid;
+      s.innerHTML = `<div class="label"><span class="key" style="background:${gpuColor(i)}"></span><span class="gname"></span><span class="achip">⚠</span><span class="sp"></span><span class="chip gtemp"></span><span class="chev">›</span></div>
+        <div class="bigrow"><span class="big num guse"></span><span class="gmeta gm1"></span></div><div class="gmeta gm2"></div>
+        <svg class="spark" viewBox="0 0 100 40" preserveAspectRatio="none"></svg>`;
+      s.onclick = () => openBreakdown("gpu", g.luid);
+      return s;
+    }));
+  }
+  gs.forEach((g, i) => {
+    const s = box.children[i]; if (!s) return;
+    s.querySelector(".gname").textContent = shortGpu(g.name);
+    setText2(s.querySelector(".guse"), fmt(g.usage, "%"), !isNum(g.usage));
+    const t = s.querySelector(".gtemp"); t.textContent = isNum(g.temp) ? g.temp.toFixed(0) + "℃" : "온도 N/A"; t.classList.toggle("hot", isNum(g.temp) && g.temp >= 85);
+    const vram = isNum(g.mem_used_mb) ? `VRAM ${(g.mem_used_mb / 1024).toFixed(1)}${isNum(g.mem_total_mb) && g.mem_total_mb >= 1024 ? "/" + (g.mem_total_mb / 1024).toFixed(0) : ""} GB` : null;
+    s.querySelector(".gm1").textContent = isNum(g.power_w) ? g.power_w.toFixed(0) + " W" : "";
+    s.querySelector(".gm2").textContent = [vram, isNum(g.shared_used_mb) ? `공유 ${(g.shared_used_mb / 1024).toFixed(1)} GB` : null, isNum(g.clock_mhz) ? g.clock_mhz.toFixed(0) + " MHz" : null].filter(Boolean).join(" · ") || "세부 정보 없음";
+    spark(s.querySelector(".spark"), [{ data: hist["gpu:" + g.luid] || [], color: gpuColor(i) }]);
+  });
 }
-const shortGpu = (n) => (n || "GPU").replace(/^(NVIDIA|AMD|Intel\(R\))\s+/i, "").replace(/GeForce\s+/i, "").replace(/ Laptop GPU/i, "").replace(/.*w\/\s*/i, "");
-function renderRam(r) {
+function setText2(e, text, na) { e.textContent = text; e.classList.toggle("na", !!na); }
+function renderRam(r, hist) {
   setText("ramUse", r && isNum(r.used_gb) ? r.used_gb.toFixed(1) : "N/A", !r);
   if (r && isNum(r.total_gb)) $("ramUse").insertAdjacentHTML("beforeend", ` <small>/ ${r.total_gb.toFixed(0)} GB</small>`);
-  $("ramSub").textContent = r && isNum(r.available_gb) ? `사용 가능 ${r.available_gb.toFixed(1)} GB` : "";
-  bar("ramBar", r?.usage, 75, 90); setText("ramV", fmt(r?.usage, "%"));
-  bar("swapBar", r?.swap_usage, 50, 80); setText("swapV", fmt(r?.swap_usage, "%"));
+  const pct = $("ramPct"); pct.textContent = fmt(r?.usage, "%"); pct.classList.toggle("hot", isNum(r?.usage) && r.usage >= 90);
+  spark($("ramSpark"), [{ data: hist.ram, color: "var(--s-ram)" }]);
+  $("ramBar").style.width = (r?.usage || 0) + "%";
+  $("ramAvail").textContent = r && isNum(r.available_gb) ? `여유 ${r.available_gb.toFixed(1)} GB` : "N/A";
+  $("swapBar").style.width = (r?.swap_usage || 0) + "%";
+  $("swapV").textContent = r && isNum(r.swap_used_gb) ? `${r.swap_used_gb.toFixed(1)}/${fmt(r.swap_total_gb, " GB", 0)}` : "N/A";
 }
-function renderBattery(b) {
-  $("battery").textContent = b && isNum(b.percent) ? `${b.plugged ? "⚡" : "🔋"} ${b.percent.toFixed(0)}%` : "";
+function renderIo(io, disk, hist) {
+  $("netDown").textContent = fmtRate(io?.net_down_bps); $("netUp").textContent = fmtRate(io?.net_up_bps);
+  const down = hist.net_down_bps || [], up = hist.net_up_bps || [];
+  const mx = niceMax(Math.max(0, ...down.filter(isNum), ...up.filter(isNum)), 100 * 1024);
+  spark($("netSpark"), [{ data: down, color: "var(--s-down)" }, { data: up, color: "var(--s-up)" }], mx);
+  $("netMax").textContent = "눈금 최대 " + fmtRate(mx);
+  $("diskRW").textContent = `${fmtRate(io?.disk_read_bps)} · ${fmtRate(io?.disk_write_bps)}`;
+  $("diskPath").textContent = disk?.path || "C:";
+  $("diskBar").style.width = (disk?.used_pct || 0) + "%";
+  $("diskBar").style.background = isNum(disk?.free_pct) && disk.free_pct < 10 ? "var(--crit)" : "#6b7590";
+  $("diskFree").textContent = disk ? `${fmt(disk.free_gb, " GB", 0)} 남음` : "N/A";
+}
+function renderBattery(b) { $("battery").textContent = b && isNum(b.percent) ? `${b.plugged ? "⚡" : "🔋"} ${b.percent.toFixed(0)}%` : ""; }
+
+// ---------- 경고 ----------
+let alerts = [];
+function renderAlerts(list) {
+  alerts = list || [];
+  const cards = new Set(alerts.map(a => a.card));
+  for (const id of ["cpu", "ram", "io", "proc"]) $(id).classList.toggle("alert", cards.has(id));
+  const gpuAlerts = new Set(alerts.filter(a => a.card === "gpu").map(a => a.target?.gpu));
+  $("gpu").classList.toggle("alert", gpuAlerts.size > 0);
+  document.querySelectorAll(".gsec").forEach(s => s.querySelector(".achip").style.display = gpuAlerts.has(s.dataset.luid) ? "inline" : "none");
+  const b = $("alertBadge");
+  b.hidden = !alerts.length;
+  if (alerts.length) b.textContent = `⚠ ${alerts[0].title}` + (alerts.length > 1 ? ` 외 ${alerts.length - 1}` : "");
+  if (drawer?.type === "alerts") renderAlertSheet();
+}
+function goAlert(a) {
+  const t = a.target;
+  if (!t) { closeSheet(); toast(a.detail); return; }
+  if (t.type === "breakdown") openBreakdown(t.kind, t.gpu);
+  else if (t.type === "process") openProcess({ pid: t.pid, name: t.name });
+}
+$("alertBadge").onclick = () => { if (alerts.length === 1) goAlert(alerts[0]); else { openSheet("alerts"); renderAlertSheet(); } };
+function renderAlertSheet() {
+  const body = el("div", "sheetbody");
+  if (!alerts.length) body.appendChild(el("div", "note", "현재 경고가 없습니다."));
+  for (const a of alerts) { const b = el("button", "alertrow"); b.append(el("b", null, "⚠ " + a.title), el("span", null, a.detail + (a.target ? "  ›" : ""))); b.onclick = () => goAlert(a); body.appendChild(b); }
+  sheet.replaceChildren(head("경고"), body);
 }
 
-// ---------- 프로세스 ----------
+// ---------- 프로세스 패널 ----------
+let procSort = localStorage.getItem("dd_sort") || "load";
+let procGroup = localStorage.getItem("dd_group") !== "0";
+let procLimit = 12;
+const COLS = { load: ["CPU", "메모리", "GPU"], cpu: ["CPU", "메모리", "GPU"], memory: ["CPU", "메모리", "GPU"], gpu: ["CPU", "메모리", "GPU"], disk: ["CPU", "메모리", "디스크"] };
+const SELCOL = { load: -1, cpu: 0, memory: 1, gpu: 2, disk: 2 };
+function paintProcTools() {
+  document.querySelectorAll("#sortTabs button").forEach(b => b.classList.toggle("on", b.dataset.sort === procSort));
+  $("groupBtn").classList.toggle("on", procGroup); $("groupBtn").textContent = procGroup ? "✓ 앱별 묶기" : "앱별 묶기";
+}
+document.querySelectorAll("#sortTabs button").forEach(b => b.onclick = () => { procSort = b.dataset.sort; localStorage.setItem("dd_sort", procSort); paintProcTools(); poll(true); });
+$("groupBtn").onclick = () => { procGroup = !procGroup; localStorage.setItem("dd_group", procGroup ? "1" : "0"); paintProcTools(); poll(true); };
+function rowHeight() { return Math.round(Math.max(38, Math.min(54, innerHeight * 0.058))); }
+function computeLimit() {
+  const box = $("plist"); const rh = rowHeight();
+  box.style.setProperty("--rowh", rh + "px");
+  const h = box.clientHeight - 22; // 머리글
+  procLimit = Math.max(4, Math.min(40, Math.floor(h / rh)));
+}
+window.addEventListener("resize", () => { computeLimit(); poll(true); });
 let procTouchUntil = 0; // 손가락이 목록 위에 있는 동안은 행을 다시 그리지 않는다(탭 유실 방지)
 $("plist").addEventListener("pointerdown", () => procTouchUntil = Date.now() + 10000);
 ["pointerup", "pointercancel"].forEach(ev => window.addEventListener(ev, () => { if (procTouchUntil) procTouchUntil = Date.now() + 400; }));
-function renderProcs(list, count) {
+function badgeEls(bs) { return (bs || []).map(b => el("span", "rb " + b, b)); }
+function renderProcs(list, count, sortUsed) {
   $("procCount").textContent = isNum(count) ? count + "개" : "";
   if (Date.now() < procTouchUntil) return;
   const box = $("plist");
+  const cols = COLS[sortUsed] || COLS.load, sel = SELCOL[sortUsed] ?? -1;
+  const hd = el("div", "prow phead"); const hn = el("span", null, "이름"); hn.title = "막대 = 정렬 기준 값(최댓값 대비)"; hd.append(hn);
+  cols.forEach((c, i) => hd.appendChild(el("span", "c" + (i === sel ? " sel" : ""), c)));
+  const maxScore = Math.max(1, ...(list || []).map(p => p.score || 0));
   const rows = (list || []).map(p => {
     const b = el("button", "prow");
-    const n = el("span", "n", p.name || "?");
-    if (p.killable === false) n.appendChild(el("span", "lock", "🔒"));
-    const c = el("span", "c num" + (p.cpu >= 20 ? " hot" : ""), fmt(p.cpu, "%", 1));
-    const m = el("span", "m num", isNum(p.mem_mb) ? (p.mem_mb >= 1024 ? (p.mem_mb / 1024).toFixed(1) + " GB" : p.mem_mb.toFixed(0) + " MB") : "N/A");
-    b.append(n, c, m);
+    const metric = sortUsed === "cpu" ? p.cpu_avg : sortUsed === "memory" ? p.mem_pct : sortUsed === "gpu" ? p.gpu_avg : sortUsed === "disk" ? p.disk_avg : p.score;
+    const mx = sortUsed === "load" ? maxScore : Math.max(1e-9, ...(list.map(x => (sortUsed === "cpu" ? x.cpu_avg : sortUsed === "memory" ? x.mem_pct : sortUsed === "gpu" ? x.gpu_avg : sortUsed === "disk" ? x.disk_avg : x.score) || 0)));
+    b.style.setProperty("--w", (clamp01((metric || 0) / mx) * 100).toFixed(1) + "%");
+    const n = el("span", "n"), l1 = el("span", "l1"), l2 = el("span", "l2");
+    l1.appendChild(el("span", "t", p.name || "?"));
+    if (p.killable === false) l1.appendChild(el("span", "lock", "🔒"));
+    if (p.count > 1) l2.appendChild(el("span", "cnt", "×" + p.count));
+    l2.append(...badgeEls(p.badges));
+    n.append(l1, l2);
+    const third = sortUsed === "disk" ? fmtRate(p.disk_avg).replace("/s", "") : (isNum(p.gpu) && p.gpu > 0 ? p.gpu.toFixed(0) + "%" : "–");
+    const vals = [fmt(p.cpu_avg ?? p.cpu, "%", 1), fmtMB(p.mem_mb), third];
+    vals.forEach((v, i) => b.appendChild(el("span", "c num" + (i === sel ? " sel" : ""), v)));
+    b.prepend(n);
     b.onclick = () => openProcess(p);
     return b;
   });
-  box.replaceChildren(box.firstElementChild, ...rows);
+  box.replaceChildren(hd, ...rows);
   if (!rows.length) box.appendChild(el("div", "note", "프로세스 정보를 가져올 수 없습니다."));
 }
 
 // ---------- 오버레이 ----------
-let drawer = null; // {type, pid?}
+let drawer = null; // {type, ...}
 const sheet = $("sheet"), overlay = $("overlay");
-function openSheet(type, center = false) { drawer = { type }; sheet.className = "sheet" + (center ? " center" : ""); overlay.classList.add("open"); }
+function openSheet(type, wide = false) { drawer = { type }; sheet.className = "sheet" + (wide ? " wide" : ""); overlay.classList.add("open"); }
 function closeSheet() { drawer = null; overlay.classList.remove("open"); sheet.replaceChildren(); }
 overlay.addEventListener("click", (e) => { if (e.target === overlay) closeSheet(); });
-function head(title, badgeText) {
+function head(title, badgeText, extra) {
   const h = el("div", "sheethead"); h.appendChild(el("h2", null, title));
   if (badgeText) h.appendChild(el("span", "badge", badgeText));
+  if (extra) h.appendChild(extra);
   const x = el("button", "iconbtn"); x.setAttribute("aria-label", "닫기"); x.textContent = "✕"; x.style.fontSize = "20px"; x.onclick = closeSheet;
   h.appendChild(x); return h;
 }
@@ -451,61 +948,172 @@ function kv(pairs) {
   for (const [k, v] of pairs) { dl.appendChild(el("dt", null, k)); const dd = el("dd", null, v == null || v === "" ? "N/A" : String(v)); if (v == null || v === "") dd.className = "na"; dl.appendChild(dd); }
   return dl;
 }
-document.querySelectorAll("[data-drawer]").forEach(c => c.onclick = () => { openSheet(c.dataset.drawer); renderDrawer(); });
 
-function renderDrawer() {
-  if (!drawer || !last) return;
-  const s = last;
-  if (drawer.type === "cpu") {
-    const c = s.cpu || {};
-    const body = el("div", "sheetbody");
-    body.appendChild(kv([["모델", c.name], ["사용률", fmt(c.usage, "%", 1)], ["클럭", isNum(c.freq_mhz) ? (c.freq_mhz / 1000).toFixed(2) + " GHz" : null],
-      ["코어/스레드", c.cores && c.threads ? `${c.cores} / ${c.threads}` : null], ["온도", isNum(c.temp) ? c.temp.toFixed(1) + " ℃" : null], ["온도 소스", c.temp_source]]));
-    if (!isNum(c.temp)) body.appendChild(el("div", "note warn", "CPU 온도 센서를 읽지 못했습니다. PC에서 LibreHardwareMonitor를 관리자 권한으로 실행하고 Options → Remote Web Server → Run을 켜 두면 표시됩니다(README 5절). " + (s.errors?.temps ? "(" + s.errors.temps + ")" : "")));
-    const cores = el("div", "cores");
-    (c.per_core || []).forEach((v, i) => {
-      const d = el("div", "core"); d.append(`#${i}`, el("b", "num", fmt(v, "%")));
-      const b = el("div", "bar"); const f = el("i"); f.style.width = (v || 0) + "%"; f.style.background = level(v); b.appendChild(f); d.appendChild(b); cores.appendChild(d);
-    });
-    body.appendChild(cores);
-    sheet.replaceChildren(head("CPU 상세"), body);
-  } else if (drawer.type === "gpu") {
-    const body = el("div", "sheetbody");
-    if (!s.gpu?.length) body.appendChild(el("div", "note warn", "GPU 정보를 가져오지 못했습니다."));
-    for (const g of s.gpu || []) {
-      const blk = el("div", "gpublock"); blk.appendChild(el("h3", null, g.name));
-      blk.appendChild(kv([["사용률", fmt(g.usage, "%", 0)], ["온도", isNum(g.temp) ? g.temp.toFixed(0) + " ℃" : null],
-        ["VRAM", isNum(g.mem_used_mb) && isNum(g.mem_total_mb) ? `${(g.mem_used_mb / 1024).toFixed(1)} / ${(g.mem_total_mb / 1024).toFixed(1)} GB` : isNum(g.mem_total_mb) ? `전용 ${g.mem_total_mb.toFixed(0)} MB` : null],
-        ["전력", isNum(g.power_w) ? g.power_w.toFixed(1) + " W" : null], ["클럭", isNum(g.clock_mhz) ? g.clock_mhz.toFixed(0) + " MHz" : null],
-        ["팬", isNum(g.fan_pct) ? g.fan_pct.toFixed(0) + "%" : null], ["소스", g.source + (g.temp_source ? ` / 온도 ${g.temp_source}` : "")]]));
-      body.appendChild(blk);
-    }
-    const ge = Object.entries(s.errors || {}).filter(([k]) => k.startsWith("gpu"));
-    if (ge.length) body.appendChild(el("div", "note", ge.map(([k, v]) => `${k}: ${v}`).join("\n")));
-    sheet.replaceChildren(head("GPU 상세"), body);
-  } else if (drawer.type === "ram") {
-    const r = s.ram || {};
-    const body = el("div", "sheetbody");
-    body.appendChild(kv([["전체", fmt(r.total_gb, " GB", 1)], ["사용 중", fmt(r.used_gb, " GB", 1)], ["사용 가능", fmt(r.available_gb, " GB", 1)],
-      ["사용률", fmt(r.usage, "%", 1)], ["스왑(페이지 파일)", isNum(r.swap_total_gb) ? `${fmt(r.swap_used_gb, "", 1)} / ${fmt(r.swap_total_gb, " GB", 1)}` : null], ["스왑 사용률", fmt(r.swap_usage, "%", 1)]]));
-    sheet.replaceChildren(head("메모리 상세"), body);
+// ---------- 리소스별 상세 ----------
+document.querySelectorAll("[data-bd]").forEach(c => c.onclick = () => openBreakdown(c.dataset.bd));
+let bd = null; // {kind, gpu, chart, list, ...}
+let bdGroup = localStorage.getItem("dd_bdgroup") !== "0";
+let bdTouchUntil = 0;
+function openBreakdown(kind, gpu) {
+  openSheet("breakdown", true);
+  drawer.kind = kind;
+  bd = { kind, gpu: gpu || null, data: null };
+  const tabs = el("div", "tabs");
+  for (const [k, label] of [["cpu", "CPU"], ["gpu", "GPU"], ["ram", "메모리"]]) {
+    const b = el("button", k === kind ? "on" : "", label); b.onclick = () => openBreakdown(k); tabs.appendChild(b);
   }
+  const grp = el("button", "toggle"); const paintGrp = () => { grp.classList.toggle("on", bdGroup); grp.textContent = bdGroup ? "✓ 앱별 묶기" : "PID별 보기"; };
+  paintGrp(); grp.onclick = () => { bdGroup = !bdGroup; localStorage.setItem("dd_bdgroup", bdGroup ? "1" : "0"); paintGrp(); pollBreakdown(); };
+  const tools = el("div", "bdtools"); tools.append(tabs);
+  bd.adapterTabs = el("div", "tabs"); bd.adapterTabs.hidden = kind !== "gpu"; tools.append(bd.adapterTabs, el("span", "sp"), grp);
+  tools.lastChild.style.marginLeft = "auto";
+  bd.chips = el("div", "chips");
+  const chartHost = el("div"); bd.chart = makeChart(chartHost);
+  bd.legend = el("div"); bd.note = el("div"); bd.list = el("div", "bdlist");
+  const body = el("div", "sheetbody");
+  body.addEventListener("pointerdown", () => bdTouchUntil = Date.now() + 10000);
+  body.addEventListener("pointerup", () => bdTouchUntil = Date.now() + 500);
+  body.addEventListener("pointercancel", () => bdTouchUntil = Date.now() + 500);
+  body.append(bd.list, bd.note);
+  const title = { cpu: "CPU 사용 상세", gpu: "GPU 사용 상세", ram: "메모리 사용 상세" }[kind];
+  sheet.replaceChildren(head(title), tools, bd.chips, chartHost, bd.legend, body);
+  if (last) renderBdChips();
+  pollBreakdown();
+}
+let bdPolling = false, bdTimer = null;
+async function pollBreakdown() {
+  clearTimeout(bdTimer);
+  if (!bd || drawer?.type !== "breakdown") return;
+  if (bdPolling) { bdTimer = setTimeout(pollBreakdown, 300); return; }
+  bdPolling = true;
+  const my = bd;
+  const q = new URLSearchParams({ group: bdGroup ? "true" : "false" }); if (bd.gpu) q.set("gpu", bd.gpu);
+  const r = await api(`/api/breakdown/${bd.kind}?` + q);
+  bdPolling = false;
+  if (my !== bd || drawer?.type !== "breakdown") return;
+  if (r.ok) { bd.data = r.data; if (!bd.gpu && r.data.gpu) bd.gpu = r.data.gpu; renderBreakdown(); }
+  else { bd.note.replaceChildren(el("div", "note warn", r.data.error || "상세 정보를 가져오지 못했습니다.")); }
+  bdTimer = setTimeout(pollBreakdown, document.hidden ? 5000 : 1500);
+}
+function renderBdChips() {
+  if (!bd || !last) return;
+  const s = last, chips = [];
+  if (bd.kind === "cpu") {
+    const c = s.cpu || {};
+    chips.push(c.name, isNum(c.freq_mhz) ? (c.freq_mhz / 1000).toFixed(2) + " GHz" : null, c.cores ? `${c.cores}코어 ${c.threads}스레드` : null,
+      isNum(c.temp) ? `온도 ${c.temp.toFixed(0)}℃ (${c.temp_source})` : "온도 N/A");
+  } else if (bd.kind === "ram") {
+    const r = s.ram || {};
+    chips.push(`사용 ${fmt(r.used_gb, "", 1)} / ${fmt(r.total_gb, " GB", 1)}`, `여유 ${fmt(r.available_gb, " GB", 1)}`, `스왑 ${fmt(r.swap_used_gb, "", 1)} / ${fmt(r.swap_total_gb, " GB", 1)}`,
+      s.memory_source === "private_working_set" ? "프로세스 값: 개인 작업 집합(작업 관리자 '메모리' 열)" : s.memory_source === "rss" ? "프로세스 값: 작업 집합(RSS)" : null);
+  } else {
+    const g = (s.gpu || []).find(x => x.luid === bd.gpu) || (s.gpu || [])[0] || {};
+    chips.push(g.name, isNum(g.temp) ? `온도 ${g.temp.toFixed(0)}℃` : "온도 N/A", isNum(g.power_w) ? `전력 ${g.power_w.toFixed(1)} W` : null,
+      isNum(g.mem_used_mb) ? `VRAM ${(g.mem_used_mb / 1024).toFixed(1)}${isNum(g.mem_total_mb) ? " / " + (g.mem_total_mb / 1024).toFixed(1) : ""} GB` : null,
+      isNum(g.clock_mhz) ? `${g.clock_mhz.toFixed(0)} MHz` : null, isNum(g.usage_smi) ? `nvidia-smi ${g.usage_smi.toFixed(0)}%` : null);
+  }
+  bd.chips.replaceChildren(...chips.filter(Boolean).map(t => el("span", "chip", t)));
+  if (bd.kind === "cpu" && !isNum(s.cpu?.temp)) bd.chips.appendChild(el("span", "chip hot", "온도 센서 없음: README 5절(LibreHardwareMonitor 웹 서버)"));
+}
+function renderBreakdown() {
+  const d = bd.data; if (!d) return;
+  renderBdChips();
+  // GPU 어댑터 탭
+  if (d.kind === "gpu") {
+    bd.adapterTabs.hidden = !(d.adapters || []).length;
+    bd.adapterTabs.replaceChildren(...(d.adapters || []).map((a, i) => {
+      const b = el("button", a.luid === d.gpu ? "on" : "", `${shortGpu(a.name)} ${fmt(a.usage, "%")}`);
+      const k = el("i", "key"); k.style.background = gpuColor(i); b.prepend(k);
+      b.onclick = () => { bd.gpu = a.luid; pollBreakdown(); }; return b;
+    }));
+  }
+  const gi = Math.max(0, (d.adapters || []).findIndex(a => a.luid === d.gpu));
+  const color = d.kind === "gpu" ? gpuColor(gi) : RES_COLOR[d.kind];
+  // 60초 차트
+  if (d.kind === "ram") {
+    bd.chart.update([{ data: d.history, color, label: "사용률" }], 100, (v) => v.toFixed(0) + "%");
+    bd.legend.replaceChildren(legend([["전체 메모리 사용률(60초)", color]]));
+  } else {
+    bd.chart.update([{ data: d.history, color, label: "사용률" }], 100, (v) => v.toFixed(0) + "%");
+    bd.legend.replaceChildren(legend([[d.kind === "cpu" ? "전체 CPU 사용률(60초)" : "GPU 사용률(60초, 작업 관리자와 같은 카운터)", color]]));
+  }
+  if (Date.now() < bdTouchUntil) return;
+  // 목록
+  const rows = d.rows || [], mx = Math.max(1e-9, ...rows.map(r => r.value || 0));
+  const hd = el("div", "brow bdhead");
+  const secLabel = d.kind === "gpu" ? "VRAM" : d.kind === "ram" ? "전체 대비" : "메모리";
+  hd.append(el("span", null, d.group ? "앱(프로세스 수)" : "프로세스"), el("span", null, "막대: 가장 큰 항목 기준"), el("span", "v", d.kind === "ram" ? "메모리" : "사용률"), el("span", "s", secLabel));
+  const out = [hd];
+  for (const r of rows) {
+    const b = el("button", "brow");
+    const n = el("span", "n"); n.appendChild(el("span", "t", r.name));
+    if (r.count > 1) n.appendChild(el("span", "cnt", "×" + r.count));
+    if (r.killable === false) n.appendChild(el("span", "cnt", "🔒"));
+    const bar = el("div", "bar"); const i = el("i"); i.style.width = (clamp01(r.value / mx) * 100).toFixed(1) + "%"; i.style.background = color; bar.appendChild(i);
+    const v = d.kind === "ram" ? fmtMB(r.value) : r.value.toFixed(1) + "%";
+    const sec = d.kind === "gpu" ? fmtMB(r.vram) : d.kind === "ram" ? fmt(r.pct, "%", 1) : fmtMB(r.mem_mb);
+    b.append(n, bar, el("span", "v num", v), el("span", "s num", sec));
+    b.onclick = () => openProcess({ pid: r.pid, name: r.name, count: r.count, pids: r.pids });
+    out.push(b);
+  }
+  if (d.rest && d.rest.count) {
+    const b = el("div", "brow rest"); b.append(el("span", null, `나머지 ${d.rest.count}개 합계`), el("span"), el("span", "v num", d.kind === "ram" ? fmtMB(d.rest.value) : d.rest.value.toFixed(1) + "%"), el("span"));
+    out.push(b);
+  }
+  if (d.kind === "ram" && isNum(d.non_process_mb)) {
+    const b = el("div", "brow rest"); b.append(el("span", null, "프로세스 밖(커널·드라이버·캐시 등)"), el("span"), el("span", "v num", fmtMB(d.non_process_mb)), el("span"));
+    out.push(b);
+  }
+  if (!rows.length) out.push(el("div", "note", d.kind === "gpu" ? "이 GPU를 쓰는 프로세스가 없습니다." : "표시할 프로세스가 없습니다."));
+  bd.list.replaceChildren(...out);
+  const tot = d.kind === "ram" ? `프로세스 합계 ${fmtMB(d.sum)} · 사용 중 ${fmtMB(d.total)}` : `프로세스 합계 ${fmt(d.sum, "%", 1)} · 전체 ${fmt(d.total, "%", 1)}`;
+  bd.note.replaceChildren(el("div", "note", `${tot} · 프로세스 ${d.process_count}개` +
+    (d.kind === "cpu" ? "\n값은 전체 논리 코어 대비 %(작업 관리자와 같은 기준)입니다." : d.kind === "gpu" ? "\n프로세스별 값은 엔진 종류(3D·복사·비디오 등) 중 가장 높은 사용률입니다(작업 관리자와 같은 방식)." : "")));
 }
 
 // ---------- 프로세스 상세 + 종료 ----------
+let procTimer = null;
 async function openProcess(p) {
-  openSheet("proc", true); drawer.pid = p.pid;
+  openSheet("proc"); drawer.pid = p.pid; drawer.group = p.count > 1 ? p : null; drawer.confirming = false;
   sheet.replaceChildren(head(p.name, "PID " + p.pid), el("div", "note", "불러오는 중…"));
-  const r = await api("/api/process/" + p.pid);
-  if (!drawer || drawer.pid !== p.pid) return;
-  if (!r.ok) { sheet.replaceChildren(head(p.name, "PID " + p.pid), el("div", "note warn", r.data.error || "프로세스 정보를 가져올 수 없습니다 (이미 종료되었을 수 있음).")); return; }
-  renderProcess(r.data, false);
+  await refreshProcess(true);
+}
+async function refreshProcess(first = false) {
+  clearTimeout(procTimer);
+  if (drawer?.type !== "proc") return;
+  const pid = drawer.pid;
+  const r = await api("/api/process/" + pid);
+  if (drawer?.type !== "proc" || drawer.pid !== pid) return;
+  if (!r.ok) {
+    if (first) sheet.replaceChildren(head(drawer.name || "프로세스", "PID " + pid), el("div", "note warn", r.data.error || "프로세스 정보를 가져올 수 없습니다 (이미 종료되었을 수 있음)."));
+    return;
+  }
+  drawer.data = r.data;
+  if (first) renderProcess(r.data, false); else if (!drawer.confirming) updateProcess(r.data);
+  procTimer = setTimeout(refreshProcess, 2000);
+}
+function updateProcess(d) {
+  if (!drawer.chart) return;
+  drawer.chart.update([{ data: d.history?.cpu || [], color: "var(--s-cpu)", label: "CPU" }, { data: d.history?.gpu || [], color: "var(--s-gpu1)", label: "GPU", area: false }], 100, (v) => v.toFixed(1) + "%", (v) => v.toFixed(0) + "%");
+  const mem = d.history?.mem_mb || [];
+  drawer.memLine.textContent = `메모리 ${fmtMB(d.mem_mb)}` + (mem.length > 1 ? ` (60초 최소 ${fmtMB(Math.min(...mem))} · 최대 ${fmtMB(Math.max(...mem))})` : "");
+  drawer.kvBox.replaceChildren(procKv(d));
+}
+function procKv(d) {
+  return kv([["CPU", fmt(d.cpu, "%", 1)], ["메모리(개인)", isNum(d.mem_mb) ? fmtMB(d.mem_mb) : null], ["GPU", isNum(d.gpu) ? d.gpu.toFixed(1) + "%" : null],
+    ["VRAM", isNum(d.vram_mb) && d.vram_mb > 0 ? fmtMB(d.vram_mb) : null], ["디스크 I/O", isNum(d.disk_bps) ? fmtRate(d.disk_bps) : null],
+    ["종합 부하", isNum(d.score) ? d.score.toFixed(1) + (d.badges?.length ? " · " + d.badges.join(", ") : "") : null],
+    ["상태", d.status], ["경로", d.exe], ["사용자", d.username], ["스레드", d.threads], ["시작", d.started_at ? d.started_at.replace("T", " ") : null]]);
 }
 function renderProcess(d, confirming) {
+  drawer.confirming = confirming;
+  const top = el("div");
+  const chartHost = el("div"); drawer.chart = makeChart(chartHost);
+  drawer.memLine = el("div", "sub");
+  top.append(chartHost, legend([["CPU %", "var(--s-cpu)"], ["GPU %", "var(--s-gpu1)"]]), drawer.memLine);
   const body = el("div", "sheetbody");
-  body.appendChild(kv([["PID", d.pid], ["CPU", fmt(d.cpu, "%", 1)], ["메모리(개인)", isNum(d.mem_mb) ? d.mem_mb.toFixed(1) + " MB" : null],
-    ["작업 집합", isNum(d.working_set_mb) ? d.working_set_mb.toFixed(1) + " MB" : null], ["상태", d.status], ["경로", d.exe],
-    ["사용자", d.username], ["스레드", d.threads], ["시작", d.started_at ? d.started_at.replace("T", " ") : null]]));
+  drawer.kvBox = el("div"); body.appendChild(drawer.kvBox);
+  if (drawer.group) body.appendChild(el("div", "note", `'${drawer.group.name}' 이름의 프로세스 ${drawer.group.count}개가 묶여 있습니다. 여기 정보와 종료는 가장 무거운 PID ${d.pid} 하나에만 해당합니다.`));
   if (!d.killable) body.appendChild(el("div", "note warn", "🔒 종료할 수 없습니다: " + (d.block_reason || "보호된 프로세스")));
   const actions = el("div", "actions");
   if (!confirming) {
@@ -517,7 +1125,7 @@ function renderProcess(d, confirming) {
     box.appendChild(el("p", null, `정말 '${d.name}' (PID ${d.pid})을(를) 종료할까요?`));
     box.appendChild(el("div", "sub", "저장하지 않은 작업은 사라집니다. 이 작업은 되돌릴 수 없습니다."));
     body.appendChild(box);
-    const cancel = el("button", "btn", "취소"); cancel.onclick = () => renderProcess(d, false);
+    const cancel = el("button", "btn", "취소"); cancel.onclick = () => renderProcess(drawer.data || d, false);
     const ok = el("button", "btn danger solid", "종료 확인");
     ok.onclick = async () => {
       ok.disabled = true; ok.textContent = "종료 중…";
@@ -529,13 +1137,14 @@ function renderProcess(d, confirming) {
     actions.append(cancel, ok);
   }
   body.appendChild(actions);
-  sheet.replaceChildren(head(d.name || "프로세스", "PID " + d.pid), body);
+  sheet.replaceChildren(head(d.name || "프로세스", "PID " + d.pid), top, body);
+  updateProcess(d);
 }
 
 // ---------- 토큰 입력 ----------
 function openToken() {
   if (drawer?.type === "token") return;
-  openSheet("token", true);
+  openSheet("token");
   const body = el("div", "sheetbody");
   const msg = el("p", "sub", "LAN 모드에서는 볼륨·종료 같은 제어 요청에 API 토큰이 필요합니다. PC 콘솔에 출력된 접속 주소(…/?token=…)로 한 번 접속하거나, config.json의 api_token 값을 입력하세요.");
   msg.style.whiteSpace = "normal"; body.appendChild(msg);
@@ -552,7 +1161,7 @@ const hhmmss = (t) => { const d = new Date(t); return [d.getHours(), d.getMinute
 function setConn(ok, status) {
   $("connDot").className = "dot " + (ok ? "on" : "off");
   $("connText").textContent = ok ? "실시간" : failCount >= 2 ? "연결 끊김 — 자동 재연결 중" : "재연결 중…";
-  const offline = !ok && failCount >= 2;  // 한 번 실패는 무시(일시적인 Wi-Fi 끊김)
+  const offline = !ok && failCount >= 2;
   document.body.classList.toggle("offline", offline);
   $("connBanner").hidden = !offline;
   if (offline) {
@@ -562,32 +1171,38 @@ function setConn(ok, status) {
   } else if (ok && wasOffline) { wasOffline = false; toast("다시 연결되었습니다"); }
 }
 $("retryBtn").onclick = () => { $("connBannerText").textContent = "재연결 시도 중…"; poll(); };
-window.addEventListener("online", () => poll());   // 태블릿 Wi-Fi가 다시 잡히면 즉시 재시도
+window.addEventListener("online", () => poll());
 $("lanBadge").onclick = openToken;
 $("tokenBadge").onclick = openToken;
+function safe(fn, ...a) { try { fn(...a); } catch (e) { console.error(e); } }  // 카드 하나의 오류가 전체 갱신을 막지 않게
 async function poll(once = false) {
-  if (polling) {                 // 요청이 겹치면 건너뛰되, 주기 폴링 체인은 끊기지 않게 잠시 뒤 다시 시도(체인은 항상 1개)
+  if (polling) {
     if (!once) { clearTimeout(pollTimer); pollTimer = setTimeout(poll, 300); }
     return;
   }
   polling = true;
   if (!once) clearTimeout(pollTimer);
   let r;
-  try { r = await api("/api/state"); } finally { polling = false; }
+  const q = new URLSearchParams({ proc_sort: procSort, proc_group: procGroup ? "true" : "false", proc_limit: String(procLimit) });
+  try { r = await api("/api/state?" + q); } finally { polling = false; }
   if (r.ok) {
-    failCount = 0; last = r.data; lastOkAt = Date.now(); setConn(true);
-    pollMs = Math.max(1000, Math.min(5000, r.data.poll_interval_ms || 1500));
-    $("mockBadge").hidden = !r.data.mock; $("lanBadge").hidden = !r.data.lan_mode;
-    $("tokenBadge").hidden = !(r.data.lan_mode && !token());
-    renderCpu(r.data.cpu); renderGpu(r.data.gpu); renderRam(r.data.ram); renderBattery(r.data.battery);
-    renderVolume(r.data.volume); renderAi(r.data.ai_usage); renderProcs(r.data.processes, r.data.process_count);
-    if (drawer && ["cpu", "gpu", "ram"].includes(drawer.type)) renderDrawer();
+    const d = r.data, h = d.history || {};
+    failCount = 0; last = d; lastOkAt = Date.now(); setConn(true);
+    pollMs = Math.max(1000, Math.min(5000, d.poll_interval_ms || 1500));
+    $("mockBadge").hidden = !d.mock; $("lanBadge").hidden = !d.lan_mode;
+    $("tokenBadge").hidden = !(d.lan_mode && !token());
+    safe(renderCpu, d.cpu, h); safe(renderGpu, d.gpu, h); safe(renderRam, d.ram, h); safe(renderIo, d.io, d.disk, h);
+    safe(renderBattery, d.battery); safe(renderVolume, d.volume); safe(renderMic, d.mic); safe(renderOutputs, d.outputs);
+    safe(renderMedia, d.media); safe(renderPower, d.power); safe(renderQuick, d.quick_actions);
+    safe(renderAi, d.ai_usage, d.ai_providers); safe(renderWidgets, d.widgets);
+    safe(renderProcs, d.processes, d.process_count, d.process_sort); safe(renderAlerts, d.alerts);
+    if (drawer?.type === "breakdown") safe(renderBdChips);
   } else { failCount++; setConn(false, r.status); }
   if (!once) pollTimer = setTimeout(poll, document.hidden ? 5000 : (r.ok ? pollMs : Math.min(5000, 1000 * failCount)));
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
-paintVol(null, false);
-poll();
+paintVol(null, false); paintMic(null); paintProcTools();
+requestAnimationFrame(() => { computeLimit(); poll(); });
 </script>
 </body>
 </html>
