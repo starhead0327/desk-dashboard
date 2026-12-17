@@ -317,6 +317,7 @@
   .dots button:focus-visible { outline: 2px solid var(--s-cpu); outline-offset: -2px; border-radius: 6px; }
   @media (orientation: portrait) { .page { overflow-y: auto; } }
 </style>
+<link rel="stylesheet" href="/static/pages/schedule.css">
 </head>
 <body>
 <div class="pager" id="pager">
@@ -1359,6 +1360,7 @@ DD.register({ id: "system", title: "시스템", start() { sysActive = true; poll
 </script>
 <!-- 페이지 모듈(config.json pages로 순서·표시 여부 조정). pager.js가 마지막 -->
 <!--PAGE_MODULES-->
+<script src="/static/pages/schedule.js"></script>
 <script src="/static/pages/pager.js"></script>
 </body>
 </html>

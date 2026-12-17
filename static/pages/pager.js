@@ -11,6 +11,7 @@
     let sec = document.querySelector(`.page[data-page="${id}"]`);
     if (sec) return sec;
     sec = el("section", "page"); sec.dataset.page = id; sec.setAttribute("aria-label", DD.pages[id].title || id);
+    pager.appendChild(sec);  // 문서에 먼저 붙여야 mount 안에서 $(id)로 요소를 찾을 수 있다
     try { DD.pages[id].mount?.(sec); } catch (e) { console.error(e); sec.textContent = "페이지를 불러오지 못했습니다"; }
     return sec;
   }

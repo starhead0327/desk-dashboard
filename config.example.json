@@ -121,5 +121,36 @@
       "limit": 4,
       "refresh_minutes": 10
     }
+  },
+  "pages": [
+    {
+      "id": "system",
+      "enabled": true
+    },
+    {
+      "id": "schedule",
+      "enabled": true
+    },
+    {
+      "id": "claude",
+      "enabled": true
+    },
+    {
+      "id": "reentry",
+      "enabled": true
+    }
+  ],
+  "google": {
+    "enabled": true,
+    "secrets_dir": "secrets",
+    "calendars": [],
+    "calendar_cache_s": 300,
+    "tasks_cache_s": 60
+  },
+  "schedule": {
+    "hours": [
+      8,
+      24
+    ]
   }
 }

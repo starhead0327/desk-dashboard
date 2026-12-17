@@ -27,6 +27,7 @@ from pydantic import BaseModel, Field
 
 from collectors.ai_usage import AiProviders, AiUsageService
 from collectors.ai_widget import WidgetUsage
+from collectors.google_workspace import GoogleWorkspace
 from collectors.process_rank import SORT_KEYS
 from collectors.system_stats import MockProcessStore, SystemSampler
 from collectors.widgets import WidgetService
@@ -70,6 +71,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # v3 가로 페이지: 순서와 표시 여부. 목록에 없는 id는 무시된다.
     "pages": [{"id": "system", "enabled": True}, {"id": "schedule", "enabled": True},
               {"id": "claude", "enabled": True}, {"id": "reentry", "enabled": True}],
+    # v3 2번 페이지: 구글 캘린더(읽기 전용)·Tasks. 비밀값은 secrets/credentials.json, secrets/token.json(git 제외)
+    "google": {"enabled": True, "secrets_dir": "secrets", "calendars": [], "calendar_cache_s": 300, "tasks_cache_s": 60},
+    "schedule": {"hours": [8, 24]},
 }
 
 TRUTHY = {"1", "true", "yes", "on"}
@@ -145,6 +149,18 @@ class PowerIn(BaseModel):
     guid: str = Field(min_length=36, max_length=36)
 
 
+class TaskIn(BaseModel):
+    list_id: Optional[str] = Field(None, max_length=300)
+    title: str = Field(..., min_length=1, max_length=500)
+    due: Optional[str] = Field(None, max_length=10)
+
+
+class TaskDoneIn(BaseModel):
+    list_id: Optional[str] = Field(None, max_length=300)
+    task_id: str = Field(..., min_length=1, max_length=300)
+    done: bool = True
+
+
 class KillIn(BaseModel):
     pid: int = Field(ge=0, le=2**32)
     name: str = ""
@@ -180,6 +196,7 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
     media = MediaController(mock=mock)
     power = PowerController(mock=mock)
     quick = QuickActions(cfg.get("quick_actions"), mock=mock)
+    google = GoogleWorkspace(cfg.get("google"), BASE_DIR, mock=mock)
     for e in quick.errors:
         log.warning("quick_actions 설정: %s", e)
 
@@ -202,6 +219,7 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
     app.state.mock_store = store
     app.state.media, app.state.power, app.state.quick = media, power, quick
     app.state.providers, app.state.widgets, app.state.ai_widget = providers, widgets, ai_widget
+    app.state.google = google
     app.state.badge_hooks = []  # v3 페이지 모듈이 배지 요약에 값을 더한다(claude_waiting, reentry_card)
 
     # ---- LAN 모드: 모든 변경 요청에 토큰 요구 ----
@@ -263,6 +281,51 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
             _safe(lambda h=hook: h(out), errors, "badges")
         out["errors"] = errors
         return out
+
+    # ---- v3 2번 페이지: 일정·할 일(구글) ----
+    def _hours() -> list[int]:
+        h = (cfg.get("schedule") or {}).get("hours") or [8, 24]
+        try:
+            h0, h1 = int(h[0]), int(h[1])
+        except (TypeError, ValueError, IndexError):
+            return [8, 24]
+        h0, h1 = max(0, min(23, h0)), max(1, min(24, h1))
+        return [h0, h1] if h1 > h0 else [8, 24]
+
+    @app.get("/api/schedule")
+    def schedule(week: int = Query(0, ge=-52, le=52)):
+        errors: dict[str, str] = {}
+        wk = _safe(lambda: google.calendar_week(week), errors, "calendar")
+        nxt = _safe(google.next_event, errors, "next_event")
+        st = _safe(google.status, errors, "google") or {"connected": False, "reason": "error", "message": "상태를 읽지 못했습니다"}
+        if wk is None:
+            return JSONResponse({"ok": False, "error": errors.get("calendar", "일정을 읽지 못했습니다"), "status": st}, status_code=503)
+        return {"ok": True, "week": wk, "next": nxt, "status": st, "hours": _hours(), "errors": errors}
+
+    @app.get("/api/tasks")
+    def tasks(list_id: Optional[str] = Query(None, max_length=300)):
+        errors: dict[str, str] = {}
+        lists = _safe(google.task_lists, errors, "task_lists") or {}
+        t = _safe(lambda: google.tasks(list_id or None), errors, "tasks")
+        if t is None:
+            return JSONResponse({"ok": False, "error": errors.get("tasks", "할 일을 읽지 못했습니다")}, status_code=503)
+        return {"ok": True, **t, "lists": lists.get("lists") or [], "errors": errors}
+
+    def _google_write(fn):
+        try:
+            return fn()
+        except ValueError as e:
+            return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
+        except RuntimeError as e:
+            return JSONResponse({"ok": False, "error": str(e)}, status_code=503)
+
+    @app.post("/api/tasks")
+    def add_task(body: TaskIn):
+        return _google_write(lambda: {"ok": True, "task": google.add_task(body.list_id, body.title, body.due or None)})
+
+    @app.post("/api/tasks/done")
+    def task_done(body: TaskDoneIn):
+        return _google_write(lambda: {**google.set_task_done(body.list_id, body.task_id, body.done), "ok": True})
 
     @app.get("/api/health")
     def health():
@@ -399,6 +462,8 @@ def main():
     ap.add_argument("--host")
     ap.add_argument("--port", type=int)
     ap.add_argument("--config")
+    ap.add_argument("--google-login", action="store_true",
+                    help="구글 로그인 1회(브라우저) → secrets/token.json 저장 후 종료. secrets/credentials.json 필요")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     # Windows Proactor 루프가 클라이언트가 먼저 끊은 연결을 정리할 때 내는 무해한 WinError 10022 로그를 숨긴다.
@@ -411,6 +476,15 @@ def main():
     if config_path == CONFIG_PATH:
         lan.ensure_config_file(CONFIG_PATH, EXAMPLE_CONFIG_PATH)
     cfg = load_config(config_path)
+    if args.google_login:
+        from collectors.google_workspace import login
+        try:
+            path = login(BASE_DIR, cfg.get("google"))
+        except (FileNotFoundError, RuntimeError) as e:
+            print(f"구글 로그인 실패: {e}", flush=True)
+            raise SystemExit(1)
+        print(f"구글 로그인 완료: {path} 에 저장했습니다(이 파일은 git에 올라가지 않습니다). 이제 서버를 실행하세요.", flush=True)
+        return
     if args.mock:
         cfg["mock"] = True
     if args.lan:
