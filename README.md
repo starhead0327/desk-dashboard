@@ -61,7 +61,7 @@ USB(`adb reverse`) 접속도 지원합니다.
 |---|---|
 | 시계 | 시계·날짜, 연결 상태, 배터리, 경고 배지, 날씨·일정 위젯(설정했을 때만) |
 | 미디어 | 재생 중인 곡·앱, 이전/재생·일시정지/다음 (Windows 미디어 세션, 없으면 미디어 키) |
-| AI 한도 | 세션/주간 링 게이지 + 서비스별(Claude·ChatGPT·Gemini·Antigravity) 막대 슬롯 |
+| AI 사용량 | 작업 표시줄 위젯(ai-usage-widget)이 있으면 Claude·ChatGPT·Antigravity 한도별 사용률 막대와 리셋까지 남은 시간. 없으면 세션/주간 링 게이지 |
 | 오디오 | 볼륨 슬라이더·±5·음소거, 마이크 음소거(상태 크게 표시), 출력 장치 전환 |
 | 제어 | 전원 계획 전환(기존 계획만), 빠른 실행(화면 잠금·모니터 끄기, 두 번 눌러 실행) |
 | CPU | 사용률, 60초 추세선, 코어별 막대, 온도 |
@@ -230,6 +230,21 @@ GPU는 `nvidia-smi`(NVIDIA)와 Windows GPU 성능 카운터(AMD/Intel 내장 GPU
 내장 GPU 온도는 LibreHardwareMonitor가 동작할 때만 표시됩니다.
 
 ## 6. AI 사용량 연결
+
+### 6-0. 작업 표시줄 위젯과 연결 (권장)
+
+[ai-usage-widget](https://github.com/starhead0327/ai-usage-widget)을 설치해 두면, 대시보드가 위젯이 10분마다 갱신하는
+`%LOCALAPPDATA%\ai-usage-widget\usage.json`을 **읽기만** 해서 AI 카드에 보여 줍니다. 따로 설정할 것은 없습니다.
+
+- 로그인·CLI 실행은 위젯이 하고, 대시보드는 파일만 읽습니다.
+- 위젯 설정 창에서 고른 서비스와 요금제 이름을 그대로 따릅니다.
+- 표시 규칙은 위젯과 같습니다: 사용률 70% 이상 노란색, 90% 이상 빨간색, 리셋 시각이 지난 값은 숨김, 모델별 추가 한도(예: Fable)는 쓰기 시작했을 때만 표시.
+- 파일 갱신이 15분 넘게 없으면 카드에 *갱신 지연* 배지가 붙습니다.
+- 위치를 바꿨다면 `config.json`의 `ai_usage.widget.path`에 `usage.json` 경로를 적습니다. 끄려면 `ai_usage.widget.enabled = false`.
+
+위젯 파일이 없으면 아래의 기존 방식으로 동작합니다.
+
+### 6-0-1. 직접 JSON 파일로 연결
 
 기본은 프로젝트 폴더의 `ai_usage.json`을 읽고, 없으면 **샘플 데이터**(카드에 *샘플 데이터* 배지)를 보여 줍니다.
 `ai_usage.example.json`을 복사해 `ai_usage.json`으로 만들고, 다른 스크립트가 이 파일을 주기적으로 갱신하면 됩니다.
