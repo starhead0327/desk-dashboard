@@ -561,8 +561,11 @@ class SystemSampler:
         self.protect_fn = protect_fn
         self._snap: dict = {}
         self._errors: dict[str, str] = {}
-        self._lock = threading.Lock()
+        self._lock = threading.Lock()          # _snap 보호
+        self._sample_lock = threading.Lock()   # sample_once 직렬화
         self._stop = threading.Event()
+        self._wake = threading.Event()         # 즉시 재수집 요청
+        self._first = threading.Event()        # 첫 스냅샷 완료
         self._thread: Optional[threading.Thread] = None
         self._temps = {"cpu": None, "gpu": {}, "source": None}
         self._gpus: list[dict] = []
@@ -581,6 +584,7 @@ class SystemSampler:
 
     def stop(self):
         self._stop.set()
+        self._wake.set()
         if self._thread:
             self._thread.join(timeout=5)
 
@@ -591,8 +595,23 @@ class SystemSampler:
         except Exception:
             pass
         while not self._stop.is_set():
+            try:
+                self.sample_once()
+            except Exception:  # 어떤 예외도 샘플러 스레드를 죽이지 않게
+                log.exception("sampler loop error")
+            self._wake.wait(self.fast_s)
+            self._wake.clear()
+
+    def request_refresh(self, drop_pid: Optional[int] = None):
+        """요청 스레드에서는 직접 수집하지 않고(COM 객체는 샘플러 스레드 소유) 샘플러를 깨운다."""
+        if drop_pid is not None:
+            with self._lock:
+                if self._snap.get("processes"):
+                    self._snap["processes"] = [p for p in self._snap["processes"] if p["pid"] != drop_pid]
+        if self._thread and self._thread.is_alive():
+            self._wake.set()
+        else:
             self.sample_once()
-            self._stop.wait(self.fast_s)
 
     # ---- 샘플 ----
     def _guard(self, key: str, fn: Callable, default=None):
@@ -606,6 +625,11 @@ class SystemSampler:
             return default
 
     def sample_once(self):
+        with self._sample_lock:
+            self._sample_once()
+        self._first.set()
+
+    def _sample_once(self):
         if self.mock:
             snap = mock_snapshot(self.mock_store)
         else:
@@ -644,9 +668,10 @@ class SystemSampler:
             self._snap["errors"] = dict(self._errors)
 
     def snapshot(self) -> dict:
-        with self._lock:
-            empty = not self._snap
-        if empty:  # 스레드가 아직 안 돌았으면 즉시 1회 수집
-            self.sample_once()
+        if not self._first.is_set():
+            if self._thread and self._thread.is_alive():
+                self._first.wait(timeout=8)  # 첫 수집은 샘플러 스레드가 끝내기를 기다린다
+            else:  # 스레드 없이 쓰는 경우(테스트 등)만 직접 수집
+                self.sample_once()
         with self._lock:
             return copy.deepcopy(self._snap)

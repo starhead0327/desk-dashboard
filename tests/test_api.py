@@ -149,3 +149,9 @@ def test_config_env_overrides(monkeypatch, tmp_path):
     bad = tmp_path / "bad.json"
     bad.write_text("{not json", encoding="utf-8")
     assert server.load_config(bad)["port"] == 8000  # 깨진 설정 → 기본값
+
+
+def test_invalid_pid_values(client):
+    assert client.post("/api/process/kill", json={"pid": -5, "name": "x", "confirm": True}).status_code == 422
+    assert client.post("/api/process/kill", json={"pid": 2**40, "name": "x", "confirm": True}).status_code == 422
+    assert client.get("/api/process/-1").status_code == 404

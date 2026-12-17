@@ -13,7 +13,7 @@
 | `controllers/windows_audio.py` | 볼륨/음소거: pycaw → nircmd → 오류 반환, 전용 COM 워커 스레드 |
 | `controllers/process_control.py` | 프로세스 상세, 차단 리스트·보호 PID, 확인 절차가 있는 종료 |
 | `static/index.html` | 태블릿용 다크모드 터치 UI(단일 파일, 외부 의존성 없음) |
-| `tests/conftest.py`, `test_api.py`, `test_ai_usage.py`, `test_collectors.py` | mock 모드 테스트 34건 |
+| `tests/conftest.py`, `test_api.py`, `test_ai_usage.py`, `test_collectors.py` | mock 모드 테스트 39건 |
 | `tests/test_real_hardware.py` | 실기 테스트 2건(`DASHBOARD_REAL_TESTS=1`일 때만) |
 | `requirements.txt` / `requirements-windows.txt` | 공통 / Windows 전용 의존성 |
 | `ai_usage.example.json` | AI 사용량 JSON 형식 예시 (`ai_usage.json`으로 복사해 사용, git 제외) |
@@ -49,7 +49,7 @@
 | 프로세스 종료 | ✅ | **직접 띄운 Notepad.exe만** 종료(스크립트, pytest, 브라우저 UI 2단계 확인 각각 1회). 확인 누락(400)·이름 불일치(409)·보호 PID(System, 버튼 비활성) 거부 확인 |
 | 실제 모드 서버 기동 | ✅ | `python server.py` → `/` 200, `/api/state` 200 |
 | UI 렌더링 | ✅ | PC Chrome에서 확인. P11 실제 뷰포트에 가까운 1067×640에서 한 화면에 모든 카드 표시 |
-| 테스트 | ✅ | mock 34 passed, 실기 2 passed |
+| 테스트 | ✅ | mock 39 passed, 실기 2 passed (검토 반영 후 재실행) |
 
 ## 4. 폴백(null)으로 남은 항목
 
@@ -83,7 +83,18 @@
   모듈 수준 코드가 한 번 실행됨(자기가 띄운 notepad만 종료하는 코드라 다른 프로그램에는 영향 없음). `pytest.ini`로 수집 범위를 `tests/`로 제한해 재발 방지.
 - **Windows asyncio 로그 소음**: 클라이언트가 먼저 연결을 끊으면 Proactor 루프가 `WinError 10022`를 ERROR로 찍음. 기능 영향이 없어 로깅 필터로 숨김.
 - **500 금지**: 상태 응답은 섹션별 try/except, 그 외 예상 못 한 예외는 503 JSON으로 응답. 볼륨 장치가 없으면 503 + 오류 메시지.
-- LAN 모드에서도 GET(상태 조회)은 토큰 없이 허용(요구사항: POST만). 프로세스 이름 등이 노출되므로 신뢰하는 네트워크에서만 사용.
+- LAN 모드에서도 GET(상태 조회)은 토큰 없이 허용(요구사항: POST만). 프로세스 이름·경로가 노출되므로 신뢰하는 네트워크에서만 사용.
+  비밀값이 들어 있을 수 있는 명령줄(cmdline)은 응답에서 제외.
+
+### 별도 코드 검토에서 나온 문제와 수정
+치명적 결함(차단 프로세스 종료, 토큰 우회, XSS, ctypes 크래시)은 없었고, 아래 문제를 고침.
+- 요청 스레드가 `sample_once()`를 직접 호출해 샘플러 스레드와 동시에 수집할 수 있었음(COM 미초기화로 온도가 30초간 N/A, dict 동시 수정 예외로 샘플러 스레드가 멈출 수 있음)
+  → 수집은 샘플러 스레드만 하고, 요청 쪽은 첫 스냅샷을 기다리거나 `request_refresh()`로 깨우기만 함. 샘플 루프는 예외가 나도 계속 돎. 수집 자체도 락으로 직렬화.
+- 오디오 COM 호출이 멈추면 요청마다 10초씩 줄줄이 대기 → 대기 3초, 밀린 작업이 있으면 즉시 오류 반환.
+- 화면을 껐다 켤 때 폴링 타이머 체인이 겹칠 수 있었음 → 진행 중 플래그로 체인을 항상 1개로 유지.
+- 3초 안에 안 죽은 프로세스도 UI가 '종료됨'으로 표시 → `terminated:false`면 경고 토스트.
+- 그 밖에: 음수·초대형 PID는 422/404, `pointercancel` 처리, AI JSON을 쓰는 중에 읽으면 직전 값 유지, 보호 PID를 `py.exe` 등 상위 런처 체인까지 확장.
+- 남은 한계: 이름 확인과 종료 사이에 PID가 재사용되는 경쟁은 이론상 마이크로초 단위로 남음(psutil 한계).
 
 ## 6. 실행 방법
 

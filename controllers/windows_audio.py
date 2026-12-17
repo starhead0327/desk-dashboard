@@ -123,6 +123,7 @@ class AudioController:
         self._errors: list[str] = []
         self._lock = threading.Lock()
         self._pool: Optional[ThreadPoolExecutor] = None
+        self._pending = None
 
     def _executor(self) -> ThreadPoolExecutor:
         if self._pool is None:
@@ -146,9 +147,17 @@ class AudioController:
         self._errors = errors
         raise AudioError("사용 가능한 볼륨 백엔드 없음 (" + "; ".join(errors) + ")")
 
-    def _call(self, fn):
-        with self._lock:
-            return self._executor().submit(fn).result(timeout=10)
+    def _call(self, fn, timeout: float = 3.0):
+        # COM 호출이 멈춰도 요청 스레드가 줄줄이 묶이지 않도록, 대기는 짧게 하고 밀린 작업이 있으면 즉시 실패한다.
+        if not self._lock.acquire(timeout=timeout):
+            raise AudioError("오디오 장치 응답 대기 중")
+        try:
+            if self._pending is not None and not self._pending.done():
+                raise AudioError("오디오 장치가 응답하지 않습니다")
+            self._pending = self._executor().submit(fn)
+            return self._pending.result(timeout=timeout)
+        finally:
+            self._lock.release()
 
     def _state(self, extra_error: Optional[str] = None) -> dict:
         b = self._select_backend()
