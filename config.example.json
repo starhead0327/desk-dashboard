@@ -42,7 +42,25 @@
     "adapter": "file",
     "path": "ai_usage.json",
     "fallback_to_sample": true,
-    "stale_after_minutes": 120
+    "stale_after_minutes": 120,
+    "providers": {
+      "claude": {
+        "enabled": false,
+        "path": "ai_usage_claude.json"
+      },
+      "chatgpt": {
+        "enabled": false,
+        "path": "ai_usage_chatgpt.json"
+      },
+      "gemini": {
+        "enabled": false,
+        "path": "ai_usage_gemini.json"
+      },
+      "antigravity": {
+        "enabled": false,
+        "path": "ai_usage_antigravity.json"
+      }
+    }
   },
   "disk_path": "C:\\",
   "load_score": {
@@ -81,5 +99,22 @@
       "label": "모니터 끄기",
       "action": "monitor_off"
     }
-  ]
+  ],
+  "widgets": {
+    "weather": {
+      "enabled": true,
+      "api_key": "",
+      "city": "",
+      "lat": null,
+      "lon": null,
+      "refresh_minutes": 15
+    },
+    "calendar": {
+      "enabled": true,
+      "ics_url": "",
+      "days": 2,
+      "limit": 4,
+      "refresh_minutes": 10
+    }
+  }
 }

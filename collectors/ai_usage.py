@@ -178,3 +178,62 @@ class AiUsageService:
             source = "sample"
         data.update({"available": True, "source": source, "error": error})
         return data
+
+
+# ============================================================
+# 서비스별 확장 슬롯 (기본 비활성)
+# ============================================================
+# 모든 서비스가 같은 인터페이스(UsageAdapter.fetch → 원본 형식 dict)를 쓰고, 값은 로컬 JSON 파일에서만 읽는다.
+# 외부 서비스 로그인·스크래핑은 하지 않는다. 파일은 사용자가 직접 쓰거나 다른 도구가 갱신한다.
+PROVIDERS: dict[str, dict[str, str]] = {
+    "claude": {"label": "Claude", "path": "ai_usage_claude.json"},
+    "chatgpt": {"label": "ChatGPT", "path": "ai_usage_chatgpt.json"},
+    "gemini": {"label": "Gemini", "path": "ai_usage_gemini.json"},
+    "antigravity": {"label": "Antigravity", "path": "ai_usage_antigravity.json"},
+}
+
+
+class ProviderFileAdapter(JsonFileAdapter):
+    """서비스 하나의 사용량 파일. 파일에 provider가 없으면 서비스 이름을 채운다."""
+
+    def __init__(self, key: str, cfg: dict, base_dir: Path):
+        meta = PROVIDERS.get(key, {"label": key, "path": f"ai_usage_{key}.json"})
+        super().__init__({"path": cfg.get("path") or meta["path"]}, base_dir)
+        self.name = key
+        self.label = cfg.get("label") or meta["label"]
+
+    def fetch(self) -> dict:
+        data = dict(super().fetch())
+        data.setdefault("provider", self.label)
+        return data
+
+
+class AiProviders:
+    """config.ai_usage.providers 중 enabled인 서비스만 읽는다. mock 모드는 네 서비스 모두 샘플로 보여준다."""
+
+    def __init__(self, cfg: Optional[dict], base_dir: Path, mock: bool = False, stale_after_minutes: Optional[float] = None):
+        self.mock = mock
+        self.stale = stale_after_minutes
+        cfg = cfg or {}
+        keys = list(PROVIDERS) if mock else [k for k, v in cfg.items() if isinstance(v, dict) and v.get("enabled")]
+        self.adapters = [ProviderFileAdapter(k, cfg.get(k) or {}, base_dir) for k in keys]
+
+    def _sample(self, i: int, label: str) -> dict:
+        raw = SampleAdapter({}, Path(".")).fetch()
+        for k, off in (("session", 17 * i), ("weekly", 11 * i)):
+            raw[k]["percent"] = (raw[k]["percent"] + off) % 100
+        raw.update(provider=label, plan="샘플")
+        return raw
+
+    def get(self) -> list[dict]:
+        out = []
+        for i, a in enumerate(self.adapters):
+            try:
+                raw = self._sample(i, a.label) if self.mock else a.fetch()
+                d = normalize(raw, self.stale)
+                d.update(id=a.name, available=True, source="mock" if self.mock else "file", error=None)
+            except Exception as e:
+                d = {"id": a.name, "provider": a.label, "available": False, "source": "file",
+                     "error": f"{type(e).__name__}: {e}"}
+            out.append(d)
+        return out
