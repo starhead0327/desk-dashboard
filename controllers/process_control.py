@@ -75,7 +75,7 @@ class ProcessController:
                     d["ppid"] = _safe(proc.ppid)
                     d["threads"] = _safe(proc.num_threads)
                     mem = _safe(proc.memory_info)
-                    d["mem_mb"] = round(mem.rss / 2**20, 1) if mem else None
+                    d["working_set_mb"] = round(mem.rss / 2**20, 1) if mem else None
                     ct = _safe(proc.create_time)
                     d["started_at"] = datetime.fromtimestamp(ct).isoformat(timespec="seconds") if ct else None
                     cmd = _safe(proc.cmdline)
