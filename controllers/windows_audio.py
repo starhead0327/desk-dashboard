@@ -92,10 +92,10 @@ class PycawBackend:
             raise AudioError("기본 출력 장치 없음")
         ev = getattr(dev, "EndpointVolume", None)
         if ev is None:  # 구버전 pycaw: IMMDevice를 직접 Activate
-            from ctypes import POINTER, cast
             from comtypes import CLSCTX_ALL
             iface = dev.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
-            ev = cast(iface, POINTER(IAudioEndpointVolume))
+            # ctypes.cast는 참조 카운트를 올리지 않아 같은 포인터를 두 번 Release → 크래시. QueryInterface를 쓴다.
+            ev = iface.QueryInterface(IAudioEndpointVolume)
         return ev
 
     def get(self):
@@ -111,14 +111,14 @@ class PycawBackend:
     # ---- 마이크(기본 녹음 장치) ----
     @staticmethod
     def _mic():
-        from ctypes import POINTER, cast
         from comtypes import CLSCTX_ALL
         from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
         dev = AudioUtilities.GetMicrophone()  # IMMDevice (기본 녹음 장치)
         if dev is None:
             raise AudioError("기본 녹음 장치 없음")
         iface = dev.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
-        return cast(iface, POINTER(IAudioEndpointVolume)), dev.GetId()
+        # ctypes.cast 금지: AddRef 없이 포인터를 복제해 이중 Release(1초마다) → 접근 위반으로 서버가 죽었음
+        return iface.QueryInterface(IAudioEndpointVolume), dev.GetId()
 
     def get_mic(self) -> dict:
         ev, dev_id = self._mic()
