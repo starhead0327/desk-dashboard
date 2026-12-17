@@ -47,6 +47,7 @@ def test_task_writes_need_token_in_lan_mode():
     with TestClient(server.create_app(cfg)) as c:
         assert c.post("/api/tasks", json={"title": "x"}).status_code == 401
         assert c.post("/api/tasks/done", json={"task_id": "x"}).status_code == 401
-        assert c.get("/api/tasks").status_code == 200  # 읽기는 토큰 없이
+        assert c.get("/api/tasks").status_code == 401  # 할 일은 개인 정보라 LAN 모드에서는 조회도 토큰 필요(v3)
+        assert c.get("/api/tasks", headers={"X-API-Token": "t0k3n"}).status_code == 200
         ok = c.post("/api/tasks", json={"title": "x"}, headers={"X-API-Token": "t0k3n"})
         assert ok.status_code == 200

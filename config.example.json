@@ -155,5 +155,24 @@
   },
   "ai": {
     "model": "claude-haiku-5-5"
+  },
+  "reentry": {
+    "enabled": true,
+    "interval_s": 5,
+    "idle_s": 60,
+    "retention_days": 7,
+    "away_minutes": 5,
+    "lookback_minutes": 30,
+    "card_window_minutes": 60,
+    "card": true,
+    "ai_summary": false,
+    "exclude_apps": [
+      "KakaoTalk.exe",
+      "1Password.exe",
+      "Bitwarden.exe",
+      "KeePass.exe",
+      "KeePassXC.exe",
+      "LastPass.exe"
+    ]
   }
 }
