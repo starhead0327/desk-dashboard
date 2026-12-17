@@ -28,7 +28,10 @@ from pydantic import BaseModel, Field
 from collectors.ai_usage import AiUsageService
 from collectors.process_rank import SORT_KEYS
 from collectors.system_stats import MockProcessStore, SystemSampler
+from controllers.media import MediaController
+from controllers.power import PowerController
 from controllers.process_control import KillResult, ProcessController
+from controllers.quick_actions import DEFAULT_QUICK_ACTIONS, QuickActions
 from controllers.windows_audio import AudioController
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -56,6 +59,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "alerts": {"enabled": True, "cpu_temp_c": 85, "gpu_temp_c": 85, "ram_pct": 90, "disk_free_pct": 10,
                "proc_cpu_pct": 50, "proc_cpu_seconds": 30},
     "ai_usage": {"adapter": "file", "path": "ai_usage.json", "fallback_to_sample": True, "stale_after_minutes": 120},
+    "quick_actions": copy.deepcopy(DEFAULT_QUICK_ACTIONS),
 }
 
 TRUTHY = {"1", "true", "yes", "on"}
@@ -102,6 +106,18 @@ class MuteIn(BaseModel):
     muted: Optional[bool] = None  # 생략하면 토글
 
 
+class MediaIn(BaseModel):
+    action: str = Field(pattern="^(play_pause|next|prev)$")
+
+
+class OutputIn(BaseModel):
+    id: str = Field(min_length=1, max_length=200)
+
+
+class PowerIn(BaseModel):
+    guid: str = Field(min_length=36, max_length=36)
+
+
 class KillIn(BaseModel):
     pid: int = Field(ge=0, le=2**32)
     name: str = ""
@@ -130,6 +146,11 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
     sampler = SystemSampler(cfg, mock=mock, mock_store=store, protect_fn=procs.block_reason)
     audio = AudioController(mock=mock, nircmd_path=cfg["audio"].get("nircmd_path"))
     ai = AiUsageService(cfg.get("ai_usage", {}), BASE_DIR, mock=mock)
+    media = MediaController(mock=mock)
+    power = PowerController(mock=mock)
+    quick = QuickActions(cfg.get("quick_actions"), mock=mock)
+    for e in quick.errors:
+        log.warning("quick_actions 설정: %s", e)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -138,10 +159,12 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
         yield
         sampler.stop()
         audio.close()
+        media.close()
 
     app = FastAPI(title="desk-dashboard", lifespan=lifespan)
     app.state.cfg, app.state.sampler, app.state.audio, app.state.ai, app.state.procs = cfg, sampler, audio, ai, procs
     app.state.mock_store = store
+    app.state.media, app.state.power, app.state.quick = media, power, quick
 
     # ---- LAN 모드: 모든 변경 요청에 토큰 요구 ----
     @app.middleware("http")
@@ -156,6 +179,18 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
     async def unhandled(request: Request, exc: Exception):
         log.exception("unhandled error on %s", request.url.path)
         return JSONResponse({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, status_code=503)
+
+    def _audio_parts(errors: dict) -> dict:
+        a = _safe(audio.snapshot, errors, "volume") or {}
+        for k in ("volume", "mic", "outputs"):
+            v = a.get(k) or {}
+            if v.get("error") and k != "volume":
+                errors.setdefault(k, v["error"])
+        return {"volume": a.get("volume"), "mic": a.get("mic"), "outputs": a.get("outputs")}
+
+    def _reply(st: dict, ok_key: str = "available") -> JSONResponse:
+        ok = bool(st.get(ok_key))
+        return JSONResponse({**st, "ok": ok}, status_code=200 if ok else 503)
 
     # ---- API ----
     @app.get("/api/health")
@@ -189,7 +224,10 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
             "alerts": snap.get("alerts") or [],
             "history": snap.get("history") or {},
             "sampled_at": snap.get("sampled_at"),
-            "volume": _safe(audio.get_state, errors, "volume"),
+            **_audio_parts(errors),
+            "media": _safe(media.state, errors, "media"),
+            "power": _safe(power.state, errors, "power"),
+            "quick_actions": quick.list(),
             "ai_usage": _safe(ai.get, errors, "ai_usage"),
             "errors": errors,
         }
@@ -203,6 +241,30 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
     def set_mute(body: Optional[MuteIn] = None):
         st = audio.set_mute(body.muted if body else None)
         return JSONResponse({"ok": st["available"], **st}, status_code=200 if st["available"] else 503)
+
+    @app.post("/api/mic/mute")
+    def mic_mute(body: Optional[MuteIn] = None):
+        return _reply(audio.set_mic_mute(body.muted if body else None))
+
+    @app.post("/api/audio/output")
+    def audio_output(body: OutputIn):
+        return _reply(audio.set_output(body.id))
+
+    @app.post("/api/media")
+    def media_cmd(body: MediaIn):
+        r = media.command(body.action)
+        return JSONResponse(r, status_code=200 if r.get("ok") else 503)
+
+    @app.post("/api/power/plan")
+    def power_plan(body: PowerIn):
+        r = power.set_plan(body.guid)
+        return JSONResponse({k: v for k, v in r.items() if k != "status"}, status_code=r.get("status", 200))
+
+    @app.post("/api/quick/{item_id}")
+    def quick_action(item_id: str):
+        """config.json quick_actions에 등록된 항목 id만 받는다(명령어·경로는 받지 않음)."""
+        r = quick.run(item_id)
+        return JSONResponse({k: v for k, v in r.items() if k != "status"}, status_code=r.get("status", 200))
 
     @app.get("/api/breakdown/{kind}")
     def resource_breakdown(kind: str, group: bool = True, gpu: Optional[str] = None,

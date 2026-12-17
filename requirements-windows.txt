@@ -3,3 +3,9 @@ pycaw>=20240210
 comtypes>=1.4
 wmi>=1.5
 pywin32>=306
+# 미디어 재생 정보·제어(없으면 미디어 키로 폴백)
+winrt-runtime>=2.0
+winrt-Windows.Foundation>=2.0
+winrt-Windows.Foundation.Collections>=2.0
+winrt-Windows.Media.Control>=2.0
+winrt-Windows.Storage.Streams>=2.0

@@ -72,3 +72,100 @@ def test_real_kill_own_notepad():
     assert res["ok"] and res["terminated"]
     assert not psutil.pid_exists(target.pid)
     assert before <= _notepads()  # 기존 notepad는 그대로
+
+
+# ---------------- v2 제어 (모두 원래 상태로 되돌린다) ----------------
+def _com_defaults():
+    """콘솔·멀티미디어 역할의 현재 기본 출력 장치 id."""
+    import comtypes
+    from pycaw.api.mmdeviceapi import IMMDeviceEnumerator
+    from pycaw.constants import CLSID_MMDeviceEnumerator
+    comtypes.CoInitialize()
+    en = comtypes.CoCreateInstance(CLSID_MMDeviceEnumerator, IMMDeviceEnumerator, comtypes.CLSCTX_INPROC_SERVER)
+    return {role: en.GetDefaultAudioEndpoint(0, role).GetId() for role in (0, 1)}  # eRender, eConsole/eMultimedia
+
+
+def test_real_mic_mute_roundtrip():
+    from controllers.windows_audio import AudioController
+    a = AudioController(mock=False)
+    try:
+        st = a.snapshot()["mic"]
+        if not st["available"]:
+            pytest.skip(f"마이크 없음: {st['error']}")
+        orig = st["muted"]
+        try:
+            assert a.set_mic_mute(not orig)["muted"] == (not orig)
+            assert a.set_mic_mute(None)["muted"] == orig  # 토글로 원래대로
+        finally:
+            a.set_mic_mute(orig)
+        assert a.get_state()["available"] and a.snapshot()["mic"]["muted"] == orig
+    finally:
+        a.close()
+
+
+def test_real_output_switch_roundtrip():
+    from concurrent.futures import ThreadPoolExecutor
+
+    from controllers.windows_audio import AudioController
+    from pycaw.constants import ERole
+    from pycaw.pycaw import AudioUtilities
+    with ThreadPoolExecutor(1) as ex:
+        orig = ex.submit(_com_defaults).result()
+    a = AudioController(mock=False)
+    try:
+        out = a.snapshot()["outputs"]
+        others = [d for d in out["devices"] if d["id"] != orig[1]]
+        if not others:
+            pytest.skip("전환할 다른 출력 장치 없음")
+        try:
+            r = a.set_output(others[0]["id"])
+            assert r["available"] and r["default_id"] == others[0]["id"], r
+        finally:
+            def restore():
+                import comtypes
+                comtypes.CoInitialize()
+                AudioUtilities.SetDefaultDevice(orig[0], roles=[ERole.eConsole])
+                AudioUtilities.SetDefaultDevice(orig[1], roles=[ERole.eMultimedia])
+            with ThreadPoolExecutor(1) as ex:
+                ex.submit(restore).result()
+        with ThreadPoolExecutor(1) as ex:
+            assert ex.submit(_com_defaults).result() == orig
+    finally:
+        a.close()
+
+
+def test_real_power_plans_read_and_reapply_active():
+    """계획이 하나뿐인 PC도 있으므로, 현재 활성 계획을 다시 적용(변화 없음)해 경로만 검증한다."""
+    from controllers.power import PowerController
+    p = PowerController(mock=False)
+    st = p.state()
+    assert st["available"], st
+    orig = st["active"]
+    others = [x for x in st["plans"] if x["guid"] != orig]
+    try:
+        r = p.set_plan(orig)
+        assert r["ok"] and r["active"] == orig
+        if others:  # 다른 계획이 있으면 잠깐 전환했다가 되돌린다
+            assert p.set_plan(others[0]["guid"])["active"] == others[0]["guid"]
+    finally:
+        p.set_plan(orig)
+    assert p.state()["active"] == orig
+
+
+def test_real_media_read_and_restore():
+    """재생 중일 때만 일시정지→재개로 왕복한다. 멈춰 있으면 건드리지 않는다(갑자기 소리가 나지 않게)."""
+    from controllers.media import MediaController
+    m = MediaController(mock=False)
+    try:
+        st = m.state()
+        assert st["source"] in ("winrt", "media-key")
+        if st.get("status") != "playing":
+            return
+        try:
+            assert m.command("play_pause")["ok"]
+            time.sleep(0.5)
+        finally:
+            r = m.command("play_pause")
+        assert r.get("status") == "playing"
+    finally:
+        m.close()
