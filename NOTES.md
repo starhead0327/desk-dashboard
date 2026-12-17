@@ -250,3 +250,15 @@ USB(선택):
 | powercfg 조회 실패를 404(목록에 없음)로 응답 | 503 + 원인 |
 
 수정 후: mock 86 passed, 실기 6 passed(모두 원래 상태로 복원 확인), `/api/state` 중앙값 8.8 ms.
+
+### 9-7. 보고 후 발견한 문제: 서버 비정상 종료와 연결 리셋
+
+**서버 비정상 종료(exit 139)**: 실기 서버가 몇 분 돌다가 "COM method call without VTable" 로그를 남기고 죽었다.
+- 원인: `PycawBackend._mic()`(그리고 구버전 pycaw용 `_endpoint` 폴백)가 comtypes 포인터를 `ctypes.cast`로 바꿨다. cast된 포인터와 원래 포인터가 같은 COM 객체를 각각 Release해서, 1초마다 도는 마이크 조회가 참조 수를 깎다 객체를 해제했다.
+- 수정: 두 곳 모두 `iface.QueryInterface(IAudioEndpointVolume)`로 바꿔 참조 수를 정상적으로 늘리고 줄이게 했다.
+- 확인: 재시작 후 180초 + 60초 읽기 부하에서 VTable 오류 0건, 프로세스 유지.
+
+**새 연결 리셋(WinError 10054)**: 부하 테스트에서 요청의 15–20%가 연결 리셋으로 실패했다.
+- 대시보드 문제가 아니다. 같은 비율이 mock 서버, `--local`(127.0.0.1 전용), 그리고 Python 기본 `http.server`에서도 똑같이 나왔다. 이 PC의 OS·보안 소프트웨어 수준에서 새 루프백 TCP 연결 일부가 끊기는 현상이다.
+- 같은 연결을 재사용(keep-alive)하면 150회 중 0회 실패.
+- 대응: UI의 GET 요청은 네트워크 오류 시 150 ms 뒤 한 번 재시도한다. POST(재생/일시정지 토글 등)는 중복 실행 위험 때문에 재시도하지 않고, 실패 시 토스트만 띄운다.
