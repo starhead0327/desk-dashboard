@@ -1,0 +1,5 @@
+-r requirements.txt
+pycaw>=20240210
+comtypes>=1.4
+wmi>=1.5
+pywin32>=306

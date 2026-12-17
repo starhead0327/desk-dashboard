@@ -1,0 +1,45 @@
+{
+  "host": "127.0.0.1",
+  "port": 8000,
+  "lan_mode": false,
+  "lan_host": "0.0.0.0",
+  "api_token": "",
+  "mock": false,
+  "poll_interval_ms": 1500,
+  "sampler": {
+    "fast_interval_s": 1.0,
+    "slow_interval_s": 3.0,
+    "temp_retry_s": 30
+  },
+  "gpu": {
+    "nvidia_smi": true,
+    "nvidia_smi_path": "",
+    "windows_counters": true
+  },
+  "audio": {
+    "nircmd_path": ""
+  },
+  "process": {
+    "top_n": 8,
+    "kill_blocklist": [
+      "System",
+      "Idle",
+      "System Idle Process",
+      "csrss.exe",
+      "wininit.exe",
+      "winlogon.exe",
+      "services.exe",
+      "lsass.exe",
+      "smss.exe",
+      "svchost.exe",
+      "dwm.exe",
+      "explorer.exe"
+    ]
+  },
+  "ai_usage": {
+    "adapter": "file",
+    "path": "ai_usage.json",
+    "fallback_to_sample": true,
+    "stale_after_minutes": 120
+  }
+}
