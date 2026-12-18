@@ -287,6 +287,25 @@ class PenInput:
         self.check_network()   # 집 전용이면 꺼진다
         return {"ok": True, "home_networks": []}
 
+    def probe(self) -> dict:
+        """고장 점검: 합성 펜 장치를 만들었다 바로 지워 본다(입력은 넣지 않음). 쓰는 중인 장치가 있으면 그대로 둔다."""
+        if not self.supported:
+            return {"ok": False, "detail": self.error or "지원하지 않습니다"}
+        if self.mock:
+            return {"ok": True, "detail": "mock 장치"}
+        with self._lock:
+            if self._dev:
+                return {"ok": True, "detail": "펜 입력 장치 사용 중(정상)"}
+            try:
+                h = self._win.create()
+            except OSError as e:
+                return {"ok": False, "detail": f"펜 장치를 만들지 못했습니다({e})"}
+            try:
+                self._win.destroy(h)
+            except Exception:
+                pass
+        return {"ok": True, "detail": "펜 장치 만들기·지우기 정상"}
+
     def tick(self, now: Optional[float] = None) -> None:
         now = time.monotonic() if now is None else now
         with self._lock:

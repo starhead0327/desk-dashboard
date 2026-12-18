@@ -447,6 +447,7 @@
 <link rel="stylesheet" href="/static/pages/reentry.css">
 <link rel="stylesheet" href="/static/pages/kakao.css">
 <link rel="stylesheet" href="/static/pages/pen.css">
+<link rel="stylesheet" href="/static/pages/selfcheck.css">
 </head>
 <body>
 <div class="pager" id="pager">
@@ -471,6 +472,7 @@
         <span class="tconn"><span class="dot" id="connDot"></span><span id="connText">연결 중…</span></span>
         <span class="badge warn" id="mockBadge" hidden>MOCK</span>
         <button class="badge" id="lanBadge" hidden title="API 토큰 설정">LAN</button>
+        <button class="badge" id="checkBtn" type="button" title="기능이 제대로 동작하는지 한 번씩 돌려 봅니다">점검</button>
         <button class="badge" id="pairBtn" hidden title="태블릿 카메라로 QR을 찍으면 토큰까지 한 번에 연결됩니다">태블릿 연결</button>
         <button class="badge warn" id="tokenBadge" hidden>토큰 필요 · 입력</button>
         <button class="badge bad" id="alertBadge" hidden></button>
@@ -1798,6 +1800,7 @@ DD.register({ id: "system", title: "시스템", start() { sysActive = true; poll
 <script src="/static/pages/reentry.js"></script>
 <script src="/static/pages/kakao.js"></script>
 <script src="/static/pages/pen.js"></script>
+<script src="/static/pages/selfcheck.js"></script>
 <script src="/static/pages/pager.js"></script>
 </body>
 </html>

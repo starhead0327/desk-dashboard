@@ -33,7 +33,7 @@ from collectors.ai_widget import WidgetUsage
 from collectors.activity import DEFAULT_EXCLUDE_APPS, ActivityRecorder
 from collectors.app_icons import IS_WINDOWS as ICONS_SUPPORTED, IconCache
 from collectors.claude_sessions import ClaudeSessions
-from collectors import llm
+from collectors import llm, selfcheck
 from collectors.google_workspace import GoogleWorkspace
 from collectors.kakao import KakaoService
 from collectors.screen import ScreenGrabber
@@ -710,6 +710,21 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
         except Exception as e:
             log.warning("설정 저장 실패(%s): %s", path, e)
             return False
+
+    # ---- 고장 점검 ----
+    svc = {"sampler": sampler, "audio": audio, "media": media, "pen": pen, "screen": screen, "kakao": kakao,
+           "google": google, "recorder": recorder, "quick": quick, "widgets": widgets}
+    if mock:
+        svc["claude_settings"] = Path("__mock__/settings.json")   # mock은 실제 사용자 설정을 읽지 않는다
+
+    @app.post("/api/selfcheck")
+    def run_selfcheck():
+        """대시보드가 기대는 기능을 한 번씩 실제로 돌려 보고 결과만 돌려준다(collectors/selfcheck.py)."""
+        t0 = time.perf_counter()
+        results = selfcheck.run(selfcheck.build(svc))
+        counts = {k: sum(1 for r in results if r["status"] == k) for k in ("ok", "warn", "fail", "skip")}
+        return {"ok": True, "results": results, "counts": counts,
+                "ms": round((time.perf_counter() - t0) * 1000), "at": datetime.now().astimezone().isoformat(timespec="seconds")}
 
     @app.get("/api/health")
     def health():
