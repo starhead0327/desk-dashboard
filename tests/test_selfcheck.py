@@ -76,8 +76,8 @@ def test_stuck_check_is_not_started_twice_and_paths_hidden():
     try:
         out1 = selfcheck.run([("stuck_t", "멈춤", stuck)], timeout=0.1)
         out2 = selfcheck.run([("stuck_t", "멈춤", stuck)], timeout=0.1)
-        assert out1[0]["status"] == "fail" and out2[0]["status"] == "fail" and "지난 점검" in out2[0]["detail"]
-        assert len(started) == 1                          # 멈춘 항목은 다시 띄우지 않는다
+        assert out1[0]["status"] == "fail" and out2[0]["status"] == "fail"
+        assert len(started) == 1                          # 아직 도는 항목은 다시 띄우지 않는다
     finally:
         gate.set()
 
@@ -85,3 +85,35 @@ def test_stuck_check_is_not_started_twice_and_paths_hidden():
         raise FileNotFoundError(r"없음: C:\Users\someone\secret\a.json")
     d = selfcheck.run([("p", "경로", leak)])[0]["detail"]
     assert "someone" not in d and "(경로)" in d
+
+
+
+def test_second_run_waits_for_running_check():
+    import threading
+    gate = threading.Event()
+    calls = []
+
+    def slow():
+        calls.append(1)
+        gate.wait(2)
+        return selfcheck.OK, "끝"
+
+    res = {}
+    t = threading.Thread(target=lambda: res.setdefault("a", selfcheck.run([("slow_t", "느림", slow)], timeout=3)))
+    t.start()
+    time.sleep(0.1)
+    threading.Timer(0.2, gate.set).start()
+    out = selfcheck.run([("slow_t", "느림", slow)], timeout=3)   # 다른 탭에서 동시에 누름
+    t.join()
+    assert out[0]["status"] == "ok" and res["a"][0]["status"] == "ok" and len(calls) == 1
+
+
+def test_hide_paths():
+    h = selfcheck.hide_paths
+    assert h("No such file: 'C:\\Users\\kim\\OneDrive\\문서\\Claude Code\\desk\\config.json'") == "No such file: '(경로)'"
+    assert h("'C:/Users/a b/c.txt' x") == "'(경로)' x"
+    assert h("url: http://localhost:8000/api/x") == "url: http://localhost:8000/api/x"
+    assert h("connect to https://api.example.com/var/x failed") == "connect to https://api.example.com/var/x failed"
+    assert h("open /root/a b") == "open (경로)" and h("see ~/x/y") == "see (경로)"
+    assert h("share \\\\srv\\pub\\f g") == "share (경로)"
+    assert h("plain error 42") == "plain error 42"

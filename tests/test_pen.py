@@ -271,3 +271,29 @@ def test_reregister_moves_home_to_end():
     assert p.home_networks[-1] == HOME and len(p.home_networks) == 8
     p._net_fn = _Net("gw-new"); p.add_home()
     assert HOME in p.home_networks and "gw-0" not in p.home_networks
+
+
+
+def test_grace_not_used_after_clear_and_off_after_close_is_ok():
+    net = _Net(HOME)
+    p = PenInput(ON, mock=True, net_fn=net)
+    assert p.on is True
+    p.clear_home()
+    assert p.on is False                                 # 등록을 지우면 유예 없이 바로 끈다
+    p = PenInput(ON, mock=True, net_fn=net)
+    net.sig = None
+    p.clear_home()
+    assert p.on is False
+    p.close()
+    assert p.set_on(False) is None                       # 끝난 뒤 '끄기'는 오류가 아니다
+
+
+def test_set_on_and_add_home_use_their_own_reading():
+    net = _Net("gw-cafe")
+    p = PenInput(ON, mock=True, net_fn=net)
+    assert p.on is False
+    net.sig = HOME
+    assert p.set_on(True) is None and p.on is True and p.at_home is True   # 옛 '카페' 상태가 아닌 지금 읽은 값으로
+    q = PenInput({"enabled": True}, mock=True, net_fn=_Net("gw-office"))
+    q.add_home()
+    assert q.home_networks == ["gw-office"] and q.on is True

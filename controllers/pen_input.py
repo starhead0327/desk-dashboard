@@ -254,17 +254,13 @@ class PenInput:
         with self._lock:
             self._net_seq += 1
             seq = self._net_seq
-        try:
-            sig = self._net_fn()
-        except Exception as e:
-            log.debug("네트워크 확인 실패: %s", e)
-            sig = None
+        sig = self._read_sig()
         with self._lock:
             if self._closed:
                 return None
             if seq != self._net_seq:        # 그사이 더 새 확인이 시작됐다 → 이 결과는 버린다
                 return self.at_home
-            if sig is None and self.at_home:
+            if sig is None and self.at_home and self.network in self.home_networks:   # 등록을 지웠으면 유예 없음
                 self._misses += 1
                 if self._misses < self.UNKNOWN_GRACE:
                     return True             # 잠깐 못 읽은 것은 집에 그대로 있는 것으로 본다
@@ -283,15 +279,23 @@ class PenInput:
                 self.on = True
             return home
 
+    def _read_sig(self) -> Optional[str]:
+        try:
+            return self._net_fn()
+        except Exception as e:
+            log.debug("네트워크 확인 실패: %s", e)
+            return None
+
     def add_home(self) -> dict:
-        """지금 네트워크를 집으로 등록한다. 반환: {ok, home_networks 또는 error}."""
-        self.check_network()
+        """지금 네트워크를 집으로 등록한다. 반환: {ok, home_networks 또는 error}.
+        이 호출이 직접 읽은 서명을 쓴다(같은 때 도는 다른 확인의 옛 값을 등록하지 않게)."""
+        sig = self._read_sig()
         with self._lock:
-            if not self.network:
+            if not sig:
                 return {"ok": False, "error": "지금 네트워크를 알아내지 못했습니다(공유기에 연결되어 있는지 확인하세요)"}
-            if self.network in self.home_networks:
-                self.home_networks.remove(self.network)   # 다시 등록하면 맨 뒤로(8개를 넘길 때 지금 집이 빠지지 않게)
-            self.home_networks.append(self.network)
+            if sig in self.home_networks:
+                self.home_networks.remove(sig)   # 다시 등록하면 맨 뒤로(8개를 넘길 때 지금 집이 빠지지 않게)
+            self.home_networks.append(sig)
             self.home_networks = self.home_networks[-8:]
             nets = list(self.home_networks)
         self.check_network()   # 등록했으니 집 → 설정대로 켠다
@@ -369,14 +373,16 @@ class PenInput:
 
     def set_on(self, on: bool) -> Optional[str]:
         """PC에서 직접 켜고 끈다. 집 전용인데 집 네트워크가 아니면 켜지 않고 이유를 돌려준다."""
-        if on and self.home_only:
-            self.check_network()
+        sig = self._read_sig() if on and self.home_only else None   # 이 호출이 직접 읽은 값으로 판단
         with self._lock:
             if self._closed:
-                return "서버가 끝나는 중입니다"
-            if on and self.home_only and not self.at_home:
+                return "서버가 끝나는 중입니다" if on else None
+            if on and self.home_only and not (sig and sig in self.home_networks):
                 return ("집 네트워크로 등록되지 않은 네트워크라 켤 수 없습니다. 지금 네트워크가 집이면 '이 네트워크를 집으로 등록'을 누르세요."
-                        if self.network else "지금 네트워크를 알아내지 못해 켤 수 없습니다(공유기에 연결되어 있는지 확인하세요).")
+                        if sig else "지금 네트워크를 알아내지 못해 켤 수 없습니다(공유기에 연결되어 있는지 확인하세요).")
+            if on and self.home_only:
+                self._net_seq += 1                        # 이보다 먼저 시작한 확인 결과는 버린다
+                self.network, self.at_home, self._misses = sig, True, 0
             if not on:
                 self._release_aware()
             self.on = bool(on)
