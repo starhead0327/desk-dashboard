@@ -58,6 +58,92 @@ def test_localhost_still_blocks_cross_origin_post(lan_cfg):
         assert r.status_code == 403
 
 
+# ---------------- 태블릿 연결 QR (/api/pair): 이 PC 화면에서만 ----------------
+@pytest.fixture
+def fake_ips(monkeypatch):
+    import lan
+    monkeypatch.setattr(lan, "lan_ipv4s", lambda: [
+        {"ip": "192.168.35.85", "iface": "이더넷 2", "primary": True, "virtual": False, "private": True},
+        {"ip": "25.1.2.3", "iface": "Hamachi", "primary": False, "virtual": True, "private": False},
+        {"ip": "192.168.0.7", "iface": "Wi-Fi", "primary": False, "virtual": False, "private": True},
+    ])
+
+
+def test_pair_on_localhost_gives_token_url_and_qr(lan_cfg, fake_ips):
+    app = server.create_app(lan_cfg)
+    with TestClient(app, base_url="http://localhost:8000", client=("127.0.0.1", 50000)) as c:
+        r = c.get("/api/pair")
+        assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
+        d = r.json()
+        assert d["address"] == "http://192.168.35.85:8000"
+        assert d["url"] == "http://192.168.35.85:8000/?token=tok123"
+        assert d["others"] == ["http://192.168.0.7:8000"]  # 가상 어댑터(Hamachi)는 뺀다
+        assert d["svg"].startswith("<svg") and "<script" not in d["svg"]
+
+
+def test_pair_refused_from_lan_even_with_token(lan_cfg, fake_ips):
+    """토큰이 든 URL이므로 다른 기기에는 토큰이 맞아도 주지 않는다."""
+    app = server.create_app(lan_cfg)
+    with TestClient(app, base_url="http://192.168.35.85:8000", client=("192.168.35.40", 50000)) as c:
+        assert c.get("/api/pair").status_code == 403
+        assert c.get("/api/pair", headers={"X-API-Token": "tok123"}).status_code == 403
+    with TestClient(app, base_url="http://evil.example:8000", client=("127.0.0.1", 50000)) as c:
+        assert c.get("/api/pair").status_code == 403  # DNS 재바인딩
+
+
+def test_pair_url_escapes_token(lan_cfg, fake_ips):
+    lan_cfg["api_token"] = "a+b&c#d"
+    app = server.create_app(lan_cfg)
+    with TestClient(app, base_url="http://localhost:8000", client=("127.0.0.1", 50000)) as c:
+        assert c.get("/api/pair").json()["url"] == "http://192.168.35.85:8000/?token=a%2Bb%26c%23d"
+
+
+def test_frame_headers_block_clickjacking(client):
+    r = client.get("/")
+    assert r.headers["x-frame-options"] == "SAMEORIGIN"
+    assert r.headers["content-security-policy"] == "frame-ancestors 'self'"
+
+
+def test_pair_not_in_lan_mode(cfg, fake_ips):
+    cfg.update(lan_mode=False)
+    app = server.create_app(cfg)
+    with TestClient(app, base_url="http://localhost:8000", client=("127.0.0.1", 50000)) as c:
+        assert c.get("/api/pair").status_code == 404
+
+
+def test_qr_matrix_structure():
+    import qr
+    for text, ver in (("hi", 1), ("http://192.168.35.85:8000/?token=" + "x" * 43, 5), ("y" * 213, 10)):
+        m = qr.matrix(text)
+        n = len(m)
+        assert n == 17 + 4 * ver and all(len(row) == n for row in m)
+        for cx, cy in ((0, 0), (n - 7, 0), (0, n - 7)):  # 위치 찾기 패턴 7x7: 테두리·가운데 3x3 어둡게
+            for dy in range(7):
+                for dx in range(7):
+                    ring = max(abs(dx - 3), abs(dy - 3))
+                    assert m[cy + dy][cx + dx] == (ring != 2)
+        assert m[n - 8][8] is True  # 항상 어두운 모듈
+    with pytest.raises(ValueError):
+        qr.matrix("z" * 214)
+
+
+def test_qr_decodes_with_opencv():
+    cv2 = pytest.importorskip("cv2")
+    np = pytest.importorskip("numpy")
+    import qr
+    text = "http://192.168.35.85:8000/?token=AbC-dEf_0123456789abcdefghijklmnopqrstuvwx"
+    m = qr.matrix(text)
+    q, sc = 4, 8
+    n = len(m) + 2 * q
+    img = np.full((n, n), 255, np.uint8)
+    for y, row in enumerate(m):
+        for x, dark in enumerate(row):
+            if dark:
+                img[y + q, x + q] = 0
+    img = cv2.resize(img, (n * sc, n * sc), interpolation=cv2.INTER_NEAREST)
+    assert cv2.QRCodeDetector().detectAndDecode(img)[0] == text
+
+
 # ---------------- 아이콘 ----------------
 def _png_ok(data: bytes) -> tuple[int, int]:
     assert data[:8] == b"\x89PNG\r\n\x1a\n"

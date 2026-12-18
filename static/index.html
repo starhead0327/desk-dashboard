@@ -267,6 +267,9 @@
   .btn:disabled { opacity: .4; }
   .note { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: #1c2130; color: var(--muted); font-size: var(--fs-s); white-space: pre-line; }
   .note.warn { background: #33291a; color: #f3d28b; }
+  .pairqr { display: block; width: min(52vh, 360px); aspect-ratio: 1; margin: 6px auto 10px; border-radius: 12px; overflow: hidden; }
+  .pairqr svg { display: block; width: 100%; height: 100%; }
+  .pairaddr { text-align: center; font-size: var(--fs-l, 20px); font-weight: 600; letter-spacing: .02em; user-select: all; }
   .confirmbox { margin-top: 14px; padding: 14px; border-radius: 14px; background: #2a1518; border: 1px solid #5a2a2e; }
   .confirmbox p { margin: 0 0 4px; font-size: var(--fs-m); }
 
@@ -360,6 +363,7 @@
     <span class="dot" id="connDot"></span><span id="connText">연결 중…</span>
     <span class="badge warn" id="mockBadge" hidden>MOCK</span>
     <button class="badge" id="lanBadge" hidden title="API 토큰 설정">LAN</button>
+    <button class="badge" id="pairBtn" hidden title="태블릿 카메라로 QR을 찍으면 토큰까지 한 번에 연결됩니다">태블릿 연결</button>
     <button class="badge warn" id="tokenBadge" hidden>토큰 필요 · 입력</button>
     <button class="badge bad" id="alertBadge" hidden></button>
     <span class="sp"></span>
@@ -1362,7 +1366,8 @@ function openToken() {
   openSheet("token");
   const body = el("div", "sheetbody");
   const msg = el("p", "sub", "다른 기기(태블릿 등)에서 LAN으로 볼 때는 제어와 일정·Claude·창 기록 조회에 API 토큰이 필요합니다. "
-    + "PC 콘솔에 출력된 접속 주소(…/?token=…)로 한 번 접속하거나, config.json의 api_token 값을 붙여 넣으세요. 한 번 저장하면 이 브라우저에 기억됩니다.");
+    + "가장 쉬운 방법은 PC에서 http://localhost:" + (location.port || 80) + " 을 열고 상단의 '태블릿 연결' QR을 태블릿 카메라로 찍는 것입니다. "
+    + "또는 config.json의 api_token 값을 아래에 붙여 넣으세요. 한 번 저장하면 이 브라우저에 기억됩니다.");
   msg.style.whiteSpace = "normal"; body.appendChild(msg);
   const inp = el("input", "tok"); inp.type = "password"; inp.placeholder = "API 토큰"; inp.value = token();
   inp.autocomplete = "off";
@@ -1381,6 +1386,29 @@ function openToken() {
   body.appendChild(el("div", "note", `이 PC(노트북)에서는 http://localhost:${location.port || 80} 으로 열면 토큰 없이 쓸 수 있습니다.`));
   sheet.replaceChildren(head("API 토큰"), body);
 }
+
+// ---------- 태블릿 연결 (이 PC 화면에서만: 주소+토큰 QR) ----------
+async function openPair() {
+  if (drawer?.type === "pair") return;
+  openSheet("pair");
+  const me = drawer; // 닫았다 다시 연 뒤 늦게 온 응답은 버린다
+  const body = el("div", "sheetbody");
+  body.appendChild(el("div", "note", "QR을 불러오는 중…"));
+  sheet.replaceChildren(head("태블릿 연결"), body);
+  const r = await api("/api/pair");
+  if (drawer !== me) return;
+  if (!r.ok) { body.replaceChildren(el("div", "note warn", r.data?.error || "QR을 만들지 못했습니다.")); return; }
+  const d = r.data;
+  const box = el("div", "pairqr"); box.innerHTML = d.svg; // 서버가 만든 SVG(경로 좌표만 들어 있음)
+  const steps = el("div", "note",
+    "1. 태블릿 카메라(또는 QR 스캐너)로 이 QR을 찍습니다.\n"
+    + "2. 뜨는 링크를 열면 토큰까지 저장되어 바로 연결됩니다.\n"
+    + "3. 열린 화면을 홈 화면에 추가하거나 북마크해 두세요(주소에 토큰은 남지 않습니다).");
+  body.replaceChildren(box, el("div", "pairaddr num", d.address), steps);
+  if (d.others?.length) body.appendChild(el("div", "note", "다른 연결로 접속할 때: " + d.others.join(", ")));
+  body.appendChild(el("div", "note", "PC 주소가 바뀌어 태블릿이 연결되지 않으면 여기서 QR을 다시 찍으면 됩니다."));
+}
+$("pairBtn").onclick = openPair;
 
 // ---------- 폴링 ----------
 let last = null, pollMs = 1500, pollTimer = null, failCount = 0, polling = false, lastOkAt = 0, wasOffline = false;
@@ -1421,6 +1449,7 @@ async function poll(once = false) {
     $("mockBadge").hidden = !d.mock; $("lanBadge").hidden = !d.lan_mode;
     $("lanBadge").textContent = d.lan_mode && d.token_required === false ? "LAN · 이 PC" : "LAN";
     $("lanBadge").title = d.token_required === false ? "이 PC에서 연 화면이라 토큰 없이 제어할 수 있습니다" : "API 토큰 설정";
+    $("pairBtn").hidden = !(d.lan_mode && d.token_required === false);
     const tokBad = (d.token_required ?? (d.lan_mode && !token())) && d.token_ok !== true;
     $("tokenBadge").hidden = !tokBad;
     $("tokenBadge").textContent = token() ? "토큰 틀림 · 다시 입력" : "토큰 필요 · 입력";
