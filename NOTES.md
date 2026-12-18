@@ -370,3 +370,9 @@ Claude Code hook → 대시보드는 127.0.0.1 안에서만 오간다. 활동 �
 - `--google-login`으로 `secrets/token.json` 생성(refresh token 있음, 권한 `calendar.readonly`·`tasks`). 실행 중이던 서버가 재시작 없이 다음 조회부터 연결됨.
 - 확인: `/api/schedule` source=google, 캘린더 10개, 이번 주 일정 5건, 다음 일정 표시. `/api/tasks` source=google, 목록 1개.
 - **테스트 항목 정리**: 할 일 쓰기 확인을 위해 기본 목록에 "desk-dashboard 연결 테스트(자동 완료 처리됨)" 1건을 추가하고 곧바로 완료 처리했다(삭제 기능은 없으므로 완료 목록에 남음). 미완료 목록에서 사라진 것 확인.
+
+### 10-8. Claude Code hooks 연결 (2026-12-18, 사용자 요청)
+
+- 사용자가 직접 요청해 `~/.claude/settings.json`에 `hooks.install --print` 조각을 병합했다(그 전까지는 사양대로 건드리지 않음).
+- 백업: `~/.claude/settings.json.bak-desk-dashboard`. 변경은 추가뿐: SessionStart·UserPromptSubmit·Notification(matcher `permission_prompt|idle_prompt|elicitation_dialog`)·Stop·SessionEnd에 desk-dashboard 훅 1개씩. 기존 pixel-agents 훅 12개와 `model`·`modelSettings`·`tui`는 그대로.
+- 되돌리기: 백업 파일로 덮어쓰거나, 각 이벤트 배열에서 `hooks/claude_hook.py`를 가리키는 항목만 지우면 된다.
