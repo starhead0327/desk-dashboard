@@ -14,7 +14,9 @@
 | `collectors/ai_usage.py` | AI 사용량 어댑터 구조(`file`, `sample`, `register_adapter`)와 정규화 |
 | `controllers/windows_audio.py` | 볼륨/음소거: pycaw → nircmd → 오류 반환, 전용 COM 워커 스레드 |
 | `controllers/process_control.py` | 프로세스 상세, 차단 리스트·보호 PID, 확인 절차가 있는 종료 |
-| `static/index.html` | 태블릿용 다크모드 터치 UI(단일 파일, 외부 의존성 없음) |
+| `static/index.html` | 태블릿용 다크모드 터치 UI의 마크업(18절에서 CSS·JS를 아래 파일로 나눔, 외부 의존성 없음) |
+| `static/core.css`, `static/core.js` | 모든 페이지 공통: 색·글자 변수, 카드·배지·시트, `$`·`el`·`api()`·`toast`·`openSheet`, 토큰 입력, 태블릿 연결 QR, 페이지 등록(`DD`) |
+| `static/pages/system.css`, `static/pages/system.js` | 1번(시스템) 페이지: 상단 띠, 오디오·미디어·빠른 실행·AI, 리소스 카드, 프로세스, 리소스 상세, `/api/state` 폴링 |
 | `tests/conftest.py`, `test_api.py`, `test_ai_usage.py`, `test_collectors.py`, `test_lan.py` | mock 모드 테스트 47건 |
 | `tests/test_real_hardware.py` | 실기 테스트 2건(`DASHBOARD_REAL_TESTS=1`일 때만) |
 | `requirements.txt` / `requirements-windows.txt` | 공통 / Windows 전용 의존성 |
@@ -601,4 +603,10 @@ Claude Code hook → 대시보드는 127.0.0.1 안에서만 오간다. 활동 �
   (화면 api()의 7초 제한 안). 결과 detail에는 창 제목·경로·네트워크 서명을 넣지 않는다(테스트로 확인). 펜 점검은 장치를 만들었다 지우기만,
   화면은 160px 한 장 따고 버림. mock은 실제 `~/.claude/settings.json`을 읽지 않게 가짜 경로. 이 PC 실측: 13개 모두 정상, 0.65초(구글 0.63초가 가장 김).
   멈춘 점검 스레드는 기다리지 않고 버린다(shutdown(wait=False)) → 계속 멈추는 점검이면 누를 때마다 스레드 하나씩 남을 수 있음.
+- **시스템 페이지 코드 분리**: `index.html` 1,803줄(CSS 435줄 + JS 1,200줄 인라인) → 마크업 171줄. 공통은 `static/core.css`·`core.js`,
+  1번 페이지는 `static/pages/system.css`·`system.js`(다른 페이지와 같은 자리). 내용은 옮기기만 했고 고치지 않음(구획 머리 주석으로 잘라
+  합치면 원본과 같은지 assert). 스크립트는 일반 `<script>`라 최상위 `const`·`function`이 파일 사이에서 그대로 보인다(순서: core.js → system.js
+  → 다른 페이지 → pager.js). 세로 화면 규칙 중 모든 페이지에 걸리는 셋(`html, body` 스크롤, `.card` 최소 높이 190px, 시트 폭)은 core로.
+  CSS 순서가 바뀌므로 검증: 같은 DOM에서 새 CSS와 옛 인라인 CSS로 모든 요소(::before/::after 포함)의 계산된 스타일 전체를 비교 →
+  1480×860, 1333×800, 1280×650, 924×1300 × (페이지 6개 + 시트 5개) = 44번 모두 차이 0(요소 1,018–1,391개). 스크립트 오류 없음.
 
