@@ -32,8 +32,8 @@
   /* ---------- 배치: 2000×1200 가로에서 스크롤 없이 ---------- */
   .grid { height: 100vh; height: 100dvh; padding: var(--gap); display: grid; gap: var(--gap);
     grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(0, 1.42fr);
-    grid-template-rows: minmax(0, .9fr) minmax(0, .78fr) minmax(0, 1.55fr);
-    grid-template-areas: "clock clock media ai proc" "audio audio ctrl ai proc" "cpu gpu ram io proc"; }
+    grid-template-rows: auto minmax(0, 1fr) auto minmax(0, 1.5fr);
+    grid-template-areas: "top top top top top" "media media quick ai proc" "audio audio audio ai proc" "cpu gpu ram io proc"; }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--r); padding: var(--pad);
     min-width: 0; min-height: 0; position: relative; display: flex; flex-direction: column; overflow: hidden; }
   .card.tap { transition: transform .08s, background .15s; cursor: pointer; }
@@ -52,37 +52,48 @@
   .chev { color: var(--dim); font-size: 18px; line-height: 1; }
   .sub { color: var(--muted); font-size: var(--fs-s); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-  /* ---------- 시계 + 위젯 ---------- */
-  #clock { grid-area: clock; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto 1fr; gap: 4px 14px; }
-  .statusrow { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: var(--fs-s); min-width: 0; }
-  .statusrow .sp { flex: 1; }
+  /* ---------- 상단 바(시계·상태·배터리·전체화면) ---------- */
+  .topbar { grid-area: top; display: flex; align-items: center; gap: 10px; min-width: 0; height: clamp(40px, 5.2vh, 60px);
+    padding: 0 6px 0 16px; background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+    color: var(--muted); font-size: var(--fs-s); white-space: nowrap; overflow: hidden; }
+  .topbar .time { font-size: clamp(20px, 3.1vh, 34px); font-weight: 500; color: var(--text); line-height: 1; letter-spacing: -.01em; }
+  .topbar .time small { font-size: .58em; color: var(--muted); margin-left: .12em; font-weight: 400; }
+  .topbar .date { font-size: var(--fs-m); color: #c9d1e0; }
+  .topbar .vsep { width: 1px; align-self: stretch; margin: 9px 4px; background: var(--line); flex: none; }
+  .topbar .sp { flex: 1; }
+  .topbar .iconbtn { width: clamp(32px, 4.2vh, 44px); height: clamp(32px, 4.2vh, 44px); border-radius: 10px; }
+  .tchip { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 24vw; overflow: hidden; text-overflow: ellipsis; color: #c9d1e0; }
+  .tchip .na { color: var(--dim); }
+  .batt { display: inline-flex; align-items: center; gap: 5px; color: #c9d1e0; }
+  .batt svg { width: 24px; height: 24px; }
   .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--dim); flex: none; }
   .dot.on { background: var(--good); box-shadow: 0 0 8px var(--good); }
   .dot.off { background: var(--crit); }
-  .clockmain { align-self: end; min-width: 0; }
-  .time { font-size: var(--fs-xl); font-weight: 300; line-height: 1; letter-spacing: -.02em; white-space: nowrap; }
-  .time small { font-size: .4em; color: var(--muted); margin-left: .15em; font-weight: 400; }
-  .date { font-size: clamp(14px, 2.4vh, 24px); color: #c9d1e0; margin-top: .4vh; white-space: nowrap; }
-  .widgets { align-self: stretch; display: flex; flex-direction: column; gap: 6px; min-width: 0; width: clamp(150px, 15vw, 260px); overflow: hidden; }
-  .wbox { background: var(--card2); border-radius: 12px; padding: 6px 10px; min-width: 0; }
-  .weather { display: flex; align-items: center; gap: 8px; }
-  .weather .ico { font-size: clamp(20px, 3.4vh, 32px); }
-  .weather b { font-size: var(--fs-l); font-weight: 500; }
-  .events { display: flex; flex-direction: column; gap: 2px; font-size: var(--fs-xs); min-height: 0; overflow: hidden; }
-  .events div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #c9d1e0; }
-  .events span { color: var(--muted); margin-right: 6px; }
   .iconbtn { width: 40px; height: 40px; border-radius: 12px; background: var(--card2); display: grid; place-items: center; flex: none; }
   .iconbtn:active { background: #262d3e; }
   .iconbtn svg { width: 21px; height: 21px; }
 
-  /* ---------- 미디어 ---------- */
-  #media { grid-area: media; gap: 4px; }
-  .mtitle { font-size: var(--fs-m); font-weight: 600; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 2px; }
+  /* ---------- 미디어(앨범 커버 + 흐린 배경) ---------- */
+  #media { grid-area: media; display: grid; grid-template-columns: minmax(0, auto) minmax(44%, 1fr); grid-template-rows: minmax(0, 1fr);
+    gap: clamp(10px, 1.3vw, 18px); isolation: isolate; }
+  .mbg { position: absolute; inset: -40px; background-size: cover; background-position: center; z-index: -1;
+    filter: blur(30px) saturate(1.25) brightness(.42); opacity: 0; transition: opacity .4s; pointer-events: none; }
+  .mbg.on { opacity: 1; }
+  .mcover { height: 100%; aspect-ratio: 1 / 1; min-width: 0; border-radius: 14px; overflow: hidden; background: rgba(27,32,48,.8);
+    display: grid; place-items: center; box-shadow: 0 8px 26px rgba(0,0,0,.45); }
+  .mcover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .mcover img.wide { object-fit: contain; }
+  .mcover img.appico { width: 42%; height: 42%; object-fit: contain; }
+  .mcover .aico.ini { --s: 38%; width: 38%; height: 38%; font-size: clamp(22px, 5vh, 54px); }
+  .mcover > svg { width: 38%; height: 38%; color: var(--dim); }
+  .minfo { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+  .mtitle { font-size: var(--fs-m); font-weight: 600; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; margin-top: 2px; }
+  #media .sub { color: #b4bdd0; }
   .mbtns { margin-top: auto; display: grid; grid-template-columns: 1fr 1.3fr 1fr; gap: 6px; }
-  .mbtn { height: clamp(40px, 7vh, 60px); border-radius: 14px; background: var(--card2); border: 1px solid var(--line); display: grid; place-items: center; }
+  .mbtn { height: clamp(40px, 6.6vh, 60px); border-radius: 14px; background: rgba(27,32,48,.78); border: 1px solid rgba(255,255,255,.08); display: grid; place-items: center; }
   .mbtn:active { background: #262d3e; }
   .mbtn svg { width: 46%; max-width: 30px; height: 46%; }
-  .mbtn.main { background: #22304a; border-color: #2e4266; }
+  .mbtn.main { background: rgba(34,48,74,.9); border-color: #2e4266; }
 
   /* ---------- AI ---------- */
   #ai { grid-area: ai; gap: 6px; }
@@ -119,19 +130,26 @@
   .prov .v { text-align: right; color: var(--text); font-weight: 600; }
   .prov .bars { display: flex; flex-direction: column; gap: 2px; }
 
-  /* ---------- 오디오 ---------- */
-  #audio { grid-area: audio; display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; grid-template-rows: 1fr auto; gap: 6px 10px; align-items: center; }
+  /* ---------- 오디오(한 줄) ---------- */
+  #audio { grid-area: audio; flex-direction: row; align-items: center; gap: clamp(6px, .8vw, 12px); padding-top: clamp(6px, 1vh, 10px); padding-bottom: clamp(6px, 1vh, 10px); }
   #audio.muted input[type=range] { --accent: #59607a; }
-  #muteBtn { grid-row: 1; width: clamp(50px, 8.6vh, 78px); height: clamp(50px, 8.6vh, 78px); border-radius: 18px; background: var(--card2);
-    display: grid; place-items: center; border: 1px solid var(--line); }
-  #muteBtn svg { width: 46%; height: 46%; }
+  #muteBtn, .volstep, .abtn { height: clamp(42px, 6vh, 62px); border-radius: 14px; background: var(--card2); border: 1px solid var(--line); flex: none; }
+  #muteBtn { width: clamp(46px, 6.4vh, 66px); display: grid; place-items: center; }
+  #muteBtn svg { width: 50%; height: 50%; }
   #muteBtn.muted { background: #3d1c1f; color: #ff9d9d; border-color: #5a2a2e; }
-  .volmain { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-  .volhead { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-  .volval { font-size: var(--fs-l); font-weight: 600; }
-  .volstep { width: clamp(44px, 7.4vh, 64px); height: clamp(44px, 7.4vh, 64px); border-radius: 16px; background: var(--card2);
-    font-size: 28px; font-weight: 300; border: 1px solid var(--line); }
-  .volstep:active { background: #262d3e; }
+  #audio input[type=range] { flex: 1 1 0; width: auto; min-width: 120px; }
+  .volval { font-size: clamp(18px, 2.9vh, 30px); font-weight: 600; min-width: 2.9em; text-align: right; flex: none; }
+  .volstep { width: clamp(42px, 6vh, 62px); font-size: 26px; font-weight: 300; }
+  .volstep:active, .abtn:active, #muteBtn:active { filter: brightness(1.25); }
+  .vdiv { width: 1px; align-self: stretch; background: var(--line); margin: 4px 2px; flex: none; }
+  .abtn { display: flex; align-items: center; gap: 8px; padding: 0 14px; font-size: var(--fs-s); min-width: 0; }
+  .abtn svg { width: 22px; height: 22px; flex: none; }
+  .abtn.micoff { background: #3d1c1f; border-color: #6b2a30; color: #ffc2c2; }
+  .abtn.dis { opacity: .5; }
+  .outchip { flex: 0 1 auto; max-width: 27%; }
+  #audio { container-type: inline-size; }
+  @container (max-width: 900px) { #micBtn span { display: none; } #micBtn { padding: 0 12px; } .outchip { max-width: 24%; } .volval { min-width: 2.4em; } }
+  .outchip .t { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; font-size: var(--fs-m); }
   input[type=range] { --accent: var(--s-cpu); -webkit-appearance: none; appearance: none; width: 100%; height: clamp(36px, 6vh, 52px); background: transparent; margin: 0; touch-action: none; }
   input[type=range]::-webkit-slider-runnable-track { height: 14px; border-radius: 99px;
     background: linear-gradient(90deg, var(--accent) var(--p, 50%), #2a3040 var(--p, 50%)); }
@@ -139,41 +157,44 @@
   input[type=range]::-moz-range-track { height: 14px; border-radius: 99px; background: #2a3040; }
   input[type=range]::-moz-range-progress { height: 14px; border-radius: 99px; background: var(--accent); }
   input[type=range]::-moz-range-thumb { width: 34px; height: 34px; border: 0; border-radius: 50%; background: #fff; }
-  .arow { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: 8px; }
-  .pill { min-height: clamp(40px, 6.6vh, 56px); border-radius: 14px; background: var(--card2); border: 1px solid var(--line);
-    display: flex; align-items: center; gap: 8px; padding: 0 12px; text-align: left; min-width: 0; font-size: var(--fs-s); }
-  .pill:active { filter: brightness(1.25); }
-  .pill svg { width: 22px; height: 22px; flex: none; }
-  .pill .t { min-width: 0; display: flex; flex-direction: column; line-height: 1.2; }
-  .pill .t b { font-size: var(--fs-m); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .pill .t span { color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .pill.micoff { background: #3d1c1f; border-color: #6b2a30; color: #ffc2c2; }
-  .pill.dis { opacity: .5; }
 
-  /* ---------- 제어(전원·빠른 실행) ---------- */
-  #ctrl { grid-area: ctrl; gap: 6px; }
-  .seg { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; flex: none; }
-  .seg button { flex: 1 0 auto; max-width: 60%; overflow: hidden; text-overflow: ellipsis; min-height: clamp(32px, 5vh, 44px); padding: 0 10px; border-radius: 10px; background: var(--card2);
-    border: 1px solid var(--line); font-size: var(--fs-s); white-space: nowrap; }
-  .seg button.on { background: #22304a; border-color: var(--s-cpu); color: #fff; font-weight: 700; }
-  .qa { margin-top: auto; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-  .qa button { min-height: clamp(36px, 5.8vh, 52px); border-radius: 12px; background: var(--card2); border: 1px solid var(--line);
-    font-size: var(--fs-s); display: flex; align-items: center; justify-content: center; gap: 6px; }
-  .qa button svg { width: 18px; height: 18px; }
+  /* ---------- 빠른 실행 ---------- */
+  #quick { grid-area: quick; gap: 6px; }
+  .qa { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: minmax(0, 1fr); gap: 6px; }
+  .qa button { position: relative; min-height: 0; border-radius: 12px; background: var(--card2); border: 1px solid var(--line); padding: 4px 6px;
+    font-size: var(--fs-s); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; text-align: center; line-height: 1.15; }
+  .qa button:active { filter: brightness(1.25); }
+  .qa button svg { width: clamp(18px, 2.8vh, 28px); height: clamp(18px, 2.8vh, 28px); flex: none; }
+  .qa button .x2 { position: absolute; top: 4px; right: 6px; font-size: 10px; font-weight: 700; color: var(--dim); }
   .qa button.arm { background: #3d3218; border-color: var(--warn); color: var(--warn); font-weight: 700; }
 
   /* ---------- 시스템 카드 ---------- */
   #cpu { grid-area: cpu; } #gpu { grid-area: gpu; padding: 0; } #ram { grid-area: ram; } #io { grid-area: io; }
+  /* 리소스 선 아이콘(인라인 SVG, 모두 같은 굵기·크기) */
+  .ricon { width: 1.3em; height: 1.3em; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; color: #c9d1e0; }
+  .ricon.sm { width: 1.15em; height: 1.15em; vertical-align: -.2em; margin-right: 5px; color: var(--muted); }
+  /* 상위 사용 앱 미니 목록 */
+  .tops { margin-top: auto; padding-top: 6px; display: flex; flex-direction: column; gap: 1px; min-height: 0; flex: none; }
+  .tops::before { content: "상위 앱"; color: var(--dim); font-size: var(--fs-xs); margin-bottom: 1px; }
+  .trow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: center; min-height: clamp(22px, 3.1vh, 32px); font-size: var(--fs-s); color: #c9d1e0; }
+  .trow .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .trow .v { font-weight: 600; color: var(--text); }
+  .trow.empty { color: var(--dim); grid-template-columns: 1fr; font-size: var(--fs-xs); }
+  /* 앱 아이콘(실행 파일에서 추출) 또는 이름 첫 글자 원형 배지 */
+  .aico { --s: clamp(18px, 2.6vh, 26px); width: var(--s); height: var(--s); flex: none; border-radius: 6px; object-fit: contain; display: block; }
+  .aico.ini { border-radius: 50%; display: grid; place-items: center; font-size: calc(var(--s) * .52); font-weight: 700; color: #fff; line-height: 1; }
   .bigrow { display: flex; align-items: baseline; gap: 8px; margin: .5vh 0 .2vh; min-width: 0; }
   .big { font-size: var(--fs-l); font-weight: 600; line-height: 1.05; white-space: nowrap; }
   .big small { font-size: .5em; color: var(--muted); font-weight: 500; }
   .chip { font-size: var(--fs-xs); padding: 2px 7px; border-radius: 8px; background: var(--card2); color: #c9d1e0; white-space: nowrap; }
   .chip.hot { background: #3d1c1f; color: #ff9d9d; }
   .spark { width: 100%; flex: 1 1 0; min-height: 28px; margin-top: 4px; display: block; }
+  .spark.third { flex: 0 0 auto; height: 30%; min-height: 24px; }  /* CPU·GPU: 카드의 약 1/3 */
+  .spark.short { flex: 0 0 auto; height: 20%; min-height: 22px; }  /* 메모리: 추세는 작게, 상위 앱에 자리 */
   .spark path { vector-effect: non-scaling-stroke; }
   .spark .ln { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
   .spark .gl { stroke: var(--grid); stroke-width: 1; stroke-dasharray: 2 4; }
-  .cores { display: flex; align-items: flex-end; gap: 2px; height: clamp(22px, 5vh, 46px); margin-top: 6px; }
+  .cores { display: flex; align-items: flex-end; gap: 2px; flex: 1 1 0; min-height: 14px; max-height: clamp(24px, 6vh, 64px); margin-top: 6px; }
   .cores i { flex: 1; min-width: 2px; background: #1e2433; border-radius: 3px 3px 0 0; position: relative; height: 100%; overflow: hidden; }
   .cores i b { position: absolute; left: 0; right: 0; bottom: 0; background: var(--s-cpu); border-radius: 3px 3px 0 0; transition: height .4s; }
   .legendline { display: flex; justify-content: space-between; color: var(--dim); font-size: var(--fs-xs); margin-top: 2px; }
@@ -181,7 +202,10 @@
   .meter i { display: block; height: 100%; border-radius: 99px; transition: width .5s ease; }
   .mline { display: grid; grid-template-columns: 3.4em 1fr auto; gap: 8px; align-items: center; font-size: var(--fs-xs); color: var(--muted); margin-top: 5px; }
   .mline .v { color: var(--text); font-weight: 600; text-align: right; }
-  .gsec { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; padding: var(--pad); padding-bottom: 6px; cursor: pointer; }
+  .gsec { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; padding: var(--pad); padding-bottom: 6px; cursor: pointer; overflow: hidden; }
+  .gsec .tops { padding-top: 4px; }
+  .gsec .gname { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  @media (max-height: 860px) { .gsec .tops::before { display: none; } .gsec .spark.third { height: 24%; } .gsec { padding-top: 8px; } }
   .gsec + .gsec { border-top: 1px solid var(--line); padding-top: 8px; }
   .gsec:active { background: var(--card2); }
   .gsec .bigrow { margin: 2px 0 0; }
@@ -200,7 +224,7 @@
   .toggle { min-height: clamp(30px, 4.8vh, 42px); padding: 0 10px; border-radius: 10px; background: #10141c; color: var(--muted); font-size: var(--fs-s); white-space: nowrap; border: 1px solid transparent; }
   .toggle.on { color: #fff; border-color: var(--s-cpu); background: #1d2840; }
   .plist { flex: 1; overflow: hidden; margin: 6px -6px 0; min-height: 0; display: flex; flex-direction: column; }
-  .prow { --w: 0%; display: grid; grid-template-columns: minmax(0, 1fr) 3.4em 4.3em 3.4em; align-items: center; gap: 6px; width: 100%;
+  .prow { --w: 0%; display: grid; grid-template-columns: auto minmax(0, 1fr) 3.4em 4.3em 3.4em; align-items: center; gap: 6px; width: 100%;
     height: var(--rowh, 46px); flex: none; padding: 0 8px; border-radius: 10px; text-align: left; font-size: var(--fs-m);
     background: linear-gradient(90deg, rgba(51,140,237,.16) var(--w), transparent var(--w)); }
   .prow:active { background-color: var(--card2); }
@@ -212,6 +236,8 @@
   .prow .n .cnt { color: var(--muted); font-size: var(--fs-xs); flex: none; }
   .prow .n .lock { color: var(--dim); font-size: .75em; flex: none; }
   .prow .c { text-align: right; color: var(--muted); font-size: var(--fs-s); }
+  .prow .aico { --s: clamp(20px, calc(var(--rowh, 46px) * .56), 30px); }
+  .phead .ic { width: clamp(20px, calc(var(--rowh, 46px) * .56), 30px); }
   .prow .c.sel { color: var(--text); font-weight: 600; }
   .phead { height: auto; padding-bottom: 3px; color: var(--dim); font-size: var(--fs-xs); background: none; }
   .phead .c { font-size: var(--fs-xs); color: var(--dim); }
@@ -287,19 +313,21 @@
     background: #3d1c1f; border: 1px solid #6b2a30; color: #ffd0d0; padding: 8px 10px 8px 18px; border-radius: 14px;
     font-size: var(--fs-m); box-shadow: 0 10px 40px rgba(0,0,0,.5); max-width: 92vw; }
   .connbanner button { min-height: 44px; padding: 0 16px; border-radius: 10px; background: #d64545; color: #fff; font-weight: 600; flex: none; }
-  body.offline .card:not(#clock) { opacity: .45; filter: grayscale(.5); transition: opacity .3s; }
+  body.offline .card { opacity: .45; filter: grayscale(.5); transition: opacity .3s; }
   #toast { position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 30px); background: #222939; border: 1px solid var(--line);
     padding: 12px 20px; border-radius: 14px; font-size: var(--fs-m); opacity: 0; transition: .2s; z-index: 20; pointer-events: none; max-width: 80vw; }
   #toast.show { opacity: 1; transform: translate(-50%, 0); }
   #toast.bad { border-color: #6b2a30; color: #ffb3b3; }
+  .tokfab { position: fixed; left: 12px; bottom: 8px; z-index: 12; min-height: 44px; padding: 0 16px; border-radius: 12px;
+    background: #3d3218; border: 1px solid var(--warn); color: var(--warn); font-weight: 700; font-size: var(--fs-s); box-shadow: 0 6px 24px rgba(0,0,0,.5); }
   input.tok { width: 100%; font: inherit; font-size: var(--fs-m); padding: 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--text); user-select: text; -webkit-user-select: text; }
 
-  @media (max-height: 680px) { .qhint, .aifoot, .ail.unused { display: none; } .aiw { gap: 4px; } .aisvc { gap: 2px; } #ctrl { gap: 4px; } .qa button { min-height: 32px; } }
+  @media (max-height: 680px) { .qhint, .aifoot, .ail.unused, .cores, #cpu .legendline, #ram .legendline { display: none; } .aiw { gap: 4px; } .aisvc { gap: 2px; } #quick { gap: 4px; } }
   @media (orientation: portrait) {
     html, body { overflow: auto; }
     .grid { height: auto; grid-template-columns: 1fr 1fr; grid-template-rows: auto;
-      grid-template-areas: "clock clock" "media ai" "audio audio" "ctrl ai" "cpu gpu" "ram io" "proc proc"; }
-    .card { min-height: 190px; } #proc { min-height: 70vh; }
+      grid-template-areas: "top top" "media media" "audio audio" "quick ai" "cpu gpu" "ram io" "proc proc"; }
+    .card { min-height: 190px; } #proc { min-height: 70vh; } #audio { min-height: 0; flex-wrap: wrap; } #media { min-height: 240px; }
     .sheet, .sheet.wide { width: 94vw; }
   }
   @media (forced-colors: active) { .spark .ln, .chart .ln { stroke: CanvasText; } }
@@ -325,38 +353,42 @@
 <div class="pager" id="pager">
 <section class="page" id="pg-system" data-page="system" aria-label="시스템">
 <main class="grid">
-  <section class="card" id="clock">
-    <div class="statusrow">
-      <span class="dot" id="connDot"></span><span id="connText">연결 중…</span>
-      <span class="badge warn" id="mockBadge" hidden>MOCK</span>
-      <button class="badge" id="lanBadge" hidden title="API 토큰 설정">LAN</button>
-      <button class="badge warn" id="tokenBadge" hidden>토큰 없음 · 입력</button>
-      <button class="badge bad" id="alertBadge" hidden></button>
-      <span class="sp"></span>
-      <span id="battery" class="num"></span>
-      <button class="iconbtn" id="fsBtn" aria-label="전체화면">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
-      </button>
-    </div>
-    <div class="clockmain">
-      <div class="time num" id="time">--:--</div>
-      <div class="date" id="date"></div>
-    </div>
-    <div class="widgets" id="widgets" hidden>
-      <div class="wbox weather" id="weather" hidden></div>
-      <div class="wbox events" id="calendar" hidden></div>
+  <header class="topbar" id="topbar">
+    <span class="time num" id="time">--:--</span>
+    <span class="date" id="date"></span>
+    <span class="vsep"></span>
+    <span class="dot" id="connDot"></span><span id="connText">연결 중…</span>
+    <span class="badge warn" id="mockBadge" hidden>MOCK</span>
+    <button class="badge" id="lanBadge" hidden title="API 토큰 설정">LAN</button>
+    <button class="badge warn" id="tokenBadge" hidden>토큰 필요 · 입력</button>
+    <button class="badge bad" id="alertBadge" hidden></button>
+    <span class="sp"></span>
+    <span class="tchip" id="weather" hidden></span>
+    <span class="tchip" id="calendar" hidden></span>
+    <span class="batt num" id="battery" hidden></span>
+    <button class="iconbtn" id="fsBtn" aria-label="전체화면">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+    </button>
+  </header>
+
+  <section class="card" id="media">
+    <div class="mbg" id="mediaBg"></div>
+    <div class="mcover" id="mediaCover"></div>
+    <div class="minfo">
+      <div class="label"><span>미디어</span><span class="sp"></span><span class="badge" id="mediaApp" hidden></span></div>
+      <div class="mtitle" id="mediaTitle">--</div>
+      <div class="sub" id="mediaSub"></div>
+      <div class="mbtns">
+        <button class="mbtn" data-media="prev" aria-label="이전"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg></button>
+        <button class="mbtn main" data-media="play_pause" aria-label="재생/일시정지" id="playBtn"></button>
+        <button class="mbtn" data-media="next" aria-label="다음"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg></button>
+      </div>
     </div>
   </section>
 
-  <section class="card" id="media">
-    <div class="label"><span>미디어</span><span class="sp"></span><span class="badge" id="mediaApp" hidden></span></div>
-    <div class="mtitle" id="mediaTitle">--</div>
-    <div class="sub" id="mediaSub"></div>
-    <div class="mbtns">
-      <button class="mbtn" data-media="prev" aria-label="이전"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg></button>
-      <button class="mbtn main" data-media="play_pause" aria-label="재생/일시정지" id="playBtn"></button>
-      <button class="mbtn" data-media="next" aria-label="다음"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg></button>
-    </div>
+  <section class="card" id="quick">
+    <div class="label"><span>빠른 실행</span><span class="sp"></span><span class="sub qhint" style="font-weight:400" title="잠금·모니터 끄기처럼 표시된 버튼은 3초 안에 한 번 더 눌러야 실행됩니다">×2 = 두 번 눌러 실행</span></div>
+    <div class="qa" id="quickGrid"></div>
   </section>
 
   <section class="card" id="ai">
@@ -368,34 +400,25 @@
 
   <section class="card" id="audio">
     <button id="muteBtn" aria-label="음소거 토글"></button>
-    <div class="volmain">
-      <div class="volhead"><span class="label">볼륨</span><span class="volval num" id="volVal">--</span><span class="sub" id="volInfo"></span></div>
-      <input type="range" id="volSlider" min="0" max="100" step="1" value="0" aria-label="볼륨">
-    </div>
+    <input type="range" id="volSlider" min="0" max="100" step="1" value="0" aria-label="볼륨">
+    <span class="volval num" id="volVal">--</span>
     <button class="volstep" data-step="-5" aria-label="볼륨 내리기">−</button>
     <button class="volstep" data-step="5" aria-label="볼륨 올리기">+</button>
-    <div class="arow">
-      <button class="pill" id="micBtn" aria-label="마이크 음소거 토글"></button>
-      <button class="pill" id="outBtn" aria-label="출력 장치 선택">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1v-6h3zM3 19a2 2 0 0 0 2 2h1v-6H3z"/></svg>
-        <span class="t"><span>출력 장치</span><b id="outName">--</b></span>
-      </button>
-    </div>
-  </section>
-
-  <section class="card" id="ctrl">
-    <div class="label"><span>전원 계획</span></div>
-    <div class="seg" id="plans"></div>
-    <div class="label" style="margin-top:4px"><span>빠른 실행</span><span class="sp"></span><span class="sub qhint" style="font-weight:400">두 번 눌러 실행</span></div>
-    <div class="qa" id="quick"></div>
+    <span class="vdiv"></span>
+    <button class="abtn" id="micBtn" aria-label="마이크 음소거 토글"></button>
+    <button class="abtn outchip" id="outBtn" aria-label="출력 장치 선택">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1v-6h3zM3 19a2 2 0 0 0 2 2h1v-6H3z"/></svg>
+      <span class="t" id="outName">--</span><span class="chev">›</span>
+    </button>
   </section>
 
   <section class="card tap" id="cpu" data-bd="cpu">
-    <div class="label"><span>CPU</span><span class="achip">⚠ 경고</span><span class="sp"></span><span class="chip" id="cpuTemp">--</span><span class="chev">›</span></div>
+    <div class="label"><svg class="ricon" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx=".5"/><path d="M9 2.5V6M15 2.5V6M9 18v3.5M15 18v3.5M2.5 9H6M2.5 15H6M18 9h3.5M18 15h3.5"/></svg><span>CPU</span><span class="achip">⚠ 경고</span><span class="sp"></span><span class="chip" id="cpuTemp">--</span><span class="chev">›</span></div>
     <div class="bigrow"><span class="big num" id="cpuUse">--</span><span class="sub" id="cpuSub"></span></div>
-    <svg class="spark" id="cpuSpark" viewBox="0 0 100 40" preserveAspectRatio="none" aria-label="CPU 사용률 60초 추세"></svg>
+    <svg class="spark third" id="cpuSpark" viewBox="0 0 100 40" preserveAspectRatio="none" aria-label="CPU 사용률 60초 추세"></svg>
     <div class="legendline"><span>60초</span><span>지금</span></div>
     <div class="cores" id="cores" aria-label="코어별 사용률"></div>
+    <div class="tops" id="cpuTops" aria-label="CPU 상위 앱"></div>
   </section>
 
   <section class="card" id="gpu">
@@ -403,21 +426,22 @@
   </section>
 
   <section class="card tap" id="ram" data-bd="ram">
-    <div class="label"><span>메모리</span><span class="achip">⚠ 경고</span><span class="sp"></span><span class="chip num" id="ramPct">--</span><span class="chev">›</span></div>
+    <div class="label"><svg class="ricon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h18v9H3z"/><path d="M7 10v3M11 10v3M15 10v3M19 10v3" opacity=".9"/><path d="M5 16v3M9 16v3M15 16v3M19 16v3"/></svg><span>메모리</span><span class="achip">⚠ 경고</span><span class="sp"></span><span class="chip num" id="ramPct">--</span><span class="chev">›</span></div>
     <div class="bigrow"><span class="big num" id="ramUse">--</span></div>
-    <svg class="spark" id="ramSpark" viewBox="0 0 100 40" preserveAspectRatio="none" aria-label="메모리 사용률 60초 추세"></svg>
+    <svg class="spark short" id="ramSpark" viewBox="0 0 100 40" preserveAspectRatio="none" aria-label="메모리 사용률 60초 추세"></svg>
     <div class="legendline"><span>60초</span><span>지금</span></div>
     <div class="mline"><span>사용</span><div class="meter"><i id="ramBar" style="background:var(--s-ram)"></i></div><span class="v num" id="ramAvail">--</span></div>
     <div class="mline"><span>스왑</span><div class="meter"><i id="swapBar" style="background:#6b7590"></i></div><span class="v num" id="swapV">--</span></div>
+    <div class="tops" id="ramTops" aria-label="메모리 상위 앱"></div>
   </section>
 
   <section class="card" id="io">
-    <div class="label"><span>네트워크 · 디스크</span><span class="achip">⚠ 경고</span></div>
+    <div class="label"><svg class="ricon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 20V5M4 9l4-4 4 4"/><path d="M16 4v15M12 15l4 4 4-4"/></svg><span>네트워크 · 디스크</span><span class="achip">⚠ 경고</span></div>
     <div class="iorow" style="margin-top:4px"><span><i class="key" style="background:var(--s-down)"></i>받기</span><b class="num" id="netDown">--</b></div>
     <div class="iorow"><span><i class="key" style="background:var(--s-up)"></i>보내기</span><b class="num" id="netUp">--</b></div>
     <svg class="spark" id="netSpark" viewBox="0 0 100 40" preserveAspectRatio="none" aria-label="네트워크 60초 추세"></svg>
     <div class="legendline"><span>60초</span><span id="netMax"></span></div>
-    <div class="iorow" style="margin-top:6px"><span>디스크 R/W</span><b class="num" id="diskRW" style="font-size:var(--fs-s)">--</b></div>
+    <div class="iorow" style="margin-top:6px"><span><svg class="ricon sm" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M5 13l2.5-8h9L19 13"/><path d="M16.5 16.5h.01"/></svg>디스크 R/W</span><b class="num" id="diskRW" style="font-size:var(--fs-s)">--</b></div>
     <div class="mline"><span id="diskPath">C:</span><div class="meter"><i id="diskBar" style="background:#6b7590"></i></div><span class="v num" id="diskFree">--</span></div>
   </section>
 
@@ -437,6 +461,7 @@
 <div class="connbanner" id="connBanner" hidden role="alert"><span id="connBannerText">PC와 연결이 끊겼습니다</span><button id="retryBtn">지금 재시도</button></div>
 <div class="overlay" id="overlay"><div class="sheet" id="sheet"></div></div>
 <div id="toast"></div>
+<button class="tokfab" id="tokenFab" hidden>토큰 입력 필요</button>
 
 <script>
 "use strict";
@@ -453,9 +478,37 @@ function fmtRate(bps) {
   if (kb < 1000) return kb.toFixed(kb < 10 ? 1 : 0) + " KB/s";
   const mb = kb / 1024; return mb.toFixed(mb < 10 ? 1 : 0) + " MB/s";
 }
-const shortGpu = (n) => (n || "GPU").replace(/^(NVIDIA|AMD|Intel\(R\))\s+/i, "").replace(/GeForce\s+/i, "").replace(/ Laptop GPU/i, "").replace(/.*w\/\s*/i, "").replace(/ Graphics$/i, "");
+// GPU 표시 이름은 서버가 어댑터 실제 이름에서 제조사 접두어만 뗀 short_name(예: RTX 5060 Laptop GPU)
+const gpuName = (g) => g?.short_name || g?.name || "GPU";
 const gpuColor = (i) => i === 0 ? "var(--s-gpu1)" : "var(--s-gpu2)";
 const RES_COLOR = { cpu: "var(--s-cpu)", ram: "var(--s-ram)" };
+
+// ---------- 앱 아이콘: /api/icon/{key}(실행 파일에서 추출) 또는 이름 첫 글자 원형 배지 ----------
+const INI_COLORS = ["#35598f", "#80502c", "#1f6b5a", "#634f8f", "#8a3f62", "#55682c", "#2c6878", "#76622a"];
+const appBase = (name) => String(name || "?").replace(/\.exe$/i, "");
+function iniBadge(name) {
+  const base = appBase(name).trim() || "?";
+  const s = el("span", "aico ini", [...base][0].toUpperCase());
+  let h = 0; for (const c of base.toLowerCase()) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  s.style.background = INI_COLORS[h % INI_COLORS.length]; s.setAttribute("aria-hidden", "true");
+  return s;
+}
+function appIcon(name, key) {
+  if (!key) return iniBadge(name);
+  const img = el("img", "aico"); img.alt = ""; img.src = "/api/icon/" + encodeURIComponent(key);
+  img.onerror = () => img.replaceWith(iniBadge(name));
+  return img;
+}
+function renderTops(box, items, fmtV, emptyText) {
+  const sig = JSON.stringify(items || []);
+  if (box._sig === sig) return; box._sig = sig;
+  if (!items?.length) { box.replaceChildren(el("div", "trow empty", emptyText)); return; }
+  box.replaceChildren(...items.map(a => {
+    const r = el("div", "trow"), nm = appBase(a.name) + (a.count > 1 ? ` ×${a.count}` : "");
+    r.title = nm; r.append(appIcon(a.name, a.icon), el("span", "t", nm), el("span", "v num", fmtV(a.value)));
+    return r;
+  }));
+}
 
 // ---------- 토큰(LAN 모드) ----------
 const qs = new URLSearchParams(location.search);
@@ -477,7 +530,10 @@ async function api(path, body) {
     let data = {}; try { data = await r.json(); } catch (_) {}
     // 토큰 창은 사용자가 무언가를 바꾸려 할 때(POST)만 연다. GET(2–4번 페이지 폴링)의 401은 페이지 안 안내로만 보여 준다.
     // 그러지 않으면 보기 전용 태블릿에서 몇 초마다 토큰 창이 다시 열려 다른 상세 창을 덮는다.
-    if (r.status === 401) { if (body !== undefined) openToken(); else data.error = "토큰이 필요합니다 · 서버 콘솔에 나온 ?token= 주소로 한 번 접속하세요"; }
+    if (r.status === 401) {
+      if (body !== undefined) openToken();
+      else { data.error = "토큰이 필요합니다 · 왼쪽 아래 '토큰 입력 필요'를 눌러 입력하세요"; $("tokenFab").hidden = false; }
+    } else if (r.ok && body === undefined && /^\/api\/(reentry|schedule|tasks|claude)/.test(path)) $("tokenFab").hidden = true;
     return { ok: r.ok && data.ok !== false, status: r.status, data };
   } catch (e) {
     return { ok: false, status: 0, data: { error: "서버에 연결할 수 없습니다" } };
@@ -580,7 +636,7 @@ const dateFmt = new Intl.DateTimeFormat("ko-KR", { month: "long", day: "numeric"
 function tick() {
   const n = new Date();
   const p = (x) => String(x).padStart(2, "0");
-  $("time").innerHTML = `${p(n.getHours())}:${p(n.getMinutes())}<small>${p(n.getSeconds())}</small>`;
+  $("time").innerHTML = `${p(n.getHours())}:${p(n.getMinutes())}<small>:${p(n.getSeconds())}</small>`;
   $("date").textContent = dateFmt.format(n);
 }
 tick(); setInterval(tick, 1000);
@@ -594,29 +650,25 @@ document.addEventListener("pointerdown", keepAwake, { once: true });
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") keepAwake(); });
 
 const WX = { Clear: "☀️", Clouds: "☁️", Rain: "🌧️", Drizzle: "🌦️", Thunderstorm: "⛈️", Snow: "❄️", Mist: "🌫️", Fog: "🌫️", Haze: "🌫️" };
+// 날씨·다가오는 일정(config widgets)을 켜 두었으면 상단 바에 한 줄 칩으로
 function renderWidgets(w) {
   const wt = w?.weather, cal = w?.calendar;
-  $("widgets").hidden = !wt && !cal;
   const wb = $("weather"); wb.hidden = !wt;
   if (wt) {
-    if (!wt.available) wb.replaceChildren(el("span", "sub", "날씨: " + (wt.error || "불러오는 중")));
-    else {
-      const t = el("div"); t.style.minWidth = "0";
-      t.append(el("b", "num", fmt(wt.temp, "°", 0)), el("div", "sub", [wt.desc, wt.city].filter(Boolean).join(" · ")));
-      wb.replaceChildren(el("span", "ico", WX[wt.main] || "🌡️"), t);
-    }
+    if (!wt.available) { wb.replaceChildren(el("span", "na", "날씨 —")); wb.title = wt.error || "불러오는 중"; }
+    else { wb.replaceChildren(el("span", null, WX[wt.main] || "🌡️"), el("b", "num", fmt(wt.temp, "°", 0)), el("span", null, wt.desc || "")); wb.title = [wt.desc, wt.city].filter(Boolean).join(" · "); }
   }
   const cb = $("calendar"); cb.hidden = !cal;
   if (cal) {
-    const evs = cal.events || [];
-    if (!cal.available) cb.replaceChildren(el("div", "na", "일정: " + (cal.error || "불러오는 중")));
-    else if (!evs.length) cb.replaceChildren(el("div", "na", "다가오는 일정 없음"));
-    else cb.replaceChildren(...evs.slice(0, 3).map(e => {
+    const e = (cal.events || [])[0];
+    if (!cal.available) { cb.replaceChildren(el("span", "na", "일정 —")); cb.title = cal.error || "불러오는 중"; }
+    else if (!e) { cb.replaceChildren(el("span", "na", "다가오는 일정 없음")); cb.title = ""; }
+    else {
       const d = new Date(e.start), today = new Date().toDateString() === d.toDateString();
       const when = e.ongoing ? "진행 중" : e.all_day ? (today ? "오늘" : `${d.getMonth() + 1}/${d.getDate()}`) :
         (today ? "" : `${d.getMonth() + 1}/${d.getDate()} `) + `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-      const row = el("div"); row.append(el("span", "num", when), e.title); return row;
-    }));
+      cb.replaceChildren(el("span", "num", when), el("span", null, e.title)); cb.title = `${when} ${e.title}`;
+    }
   }
 }
 
@@ -662,9 +714,9 @@ $("muteBtn").onclick = async () => {
   else toast(r.data.error || "음소거 변경 실패", true);
 };
 function renderVolume(v) {
-  if (!v || !v.available) { $("audio").style.opacity = ".6"; $("volInfo").textContent = v?.error ? "사용 불가: " + v.error : "사용 불가"; $("volVal").textContent = "N/A"; return; }
+  if (!v || !v.available) { $("audio").style.opacity = ".6"; $("volVal").title = v?.error ? "사용 불가: " + v.error : "사용 불가"; $("volVal").textContent = "N/A"; return; }
   $("audio").style.opacity = "";
-  $("volInfo").textContent = v.backend === "nircmd" ? "nircmd (마지막 설정값)" : "";
+  $("volVal").title = v.backend === "nircmd" ? "nircmd (마지막 설정값)" : "볼륨";
   volState = v;
   if (dragging || sending || Date.now() < volLockUntil) return;
   paintVol(v.level, v.muted);
@@ -673,10 +725,10 @@ let micState = null;
 function paintMic(m) {
   const b = $("micBtn");
   const ok = m && m.available, muted = ok && m.muted;
-  b.className = "pill" + (muted ? " micoff" : "") + (ok ? "" : " dis");
+  b.className = "abtn" + (muted ? " micoff" : "") + (ok ? "" : " dis");
   b.innerHTML = (muted ? ICON_MICOFF : ICON_MIC);
-  const t = el("span", "t"); t.append(el("span", null, ok ? (m.name || "기본 마이크") : "마이크"), el("b", null, !ok ? "사용 불가" : muted ? "마이크 꺼짐" : "마이크 켜짐"));
-  b.appendChild(t); b.title = m?.error || "";
+  b.appendChild(el("span", null, !ok ? "마이크 N/A" : muted ? "마이크 꺼짐" : "마이크 켜짐"));
+  b.title = m?.error || (ok ? (m.name || "기본 마이크") : "");
 }
 $("micBtn").onclick = async () => {
   if (!micState?.available) { toast(micState?.error || "마이크를 사용할 수 없습니다", true); return; }
@@ -693,6 +745,7 @@ function renderOutputs(o) {
   const changed = sig !== outSig; outSig = sig;
   const cur = (o?.devices || []).find(d => d.id === o.default_id);
   $("outName").textContent = cur ? cur.name : (o?.available ? "알 수 없음" : "사용 불가");
+  $("outBtn").title = "출력 장치: " + $("outName").textContent;
   $("outBtn").classList.toggle("dis", !o?.available);
   if (drawer?.type === "outputs" && changed && !outSwitching) renderOutputsSheet();
 }
@@ -723,9 +776,32 @@ function renderOutputsSheet() {
 // ---------- 미디어 ----------
 const ICON_PLAY = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4v16l13-8z"/></svg>';
 const ICON_PAUSE = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>';
-let mediaLockUntil = 0;
+const ICON_NOTE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>';
+let mediaLockUntil = 0, coverSig = null;
+// 앨범 커버: 세션 썸네일(/api/media/thumbnail) → 없으면 재생 앱 아이콘 → 그것도 없으면 첫 글자/음표
+function renderCover(m) {
+  const box = $("mediaCover"), bg = $("mediaBg");
+  const live = m && m.available && m.has_session;
+  const sig = !live ? "none" : m.thumb ? "t:" + m.thumb : `a:${m.app_icon || ""}:${m.app || ""}`;
+  if (sig === coverSig) return; coverSig = sig;
+  const setBg = (url) => { bg.style.backgroundImage = url ? `url("${url}")` : ""; bg.classList.toggle("on", !!url); };
+  if (live && m.thumb) {
+    const url = "/api/media/thumbnail?v=" + encodeURIComponent(m.thumb);
+    const img = el("img"); img.alt = "앨범 커버";
+    img.onload = () => img.classList.toggle("wide", img.naturalWidth > img.naturalHeight * 1.15);
+    img.onerror = () => { box.innerHTML = ICON_NOTE; setBg(null); };
+    img.src = url; box.replaceChildren(img); setBg(url);
+  } else if (live && m.app_icon) {
+    const url = "/api/icon/" + encodeURIComponent(m.app_icon);
+    const img = el("img", "appico"); img.alt = ""; img.src = url;
+    img.onerror = () => { box.replaceChildren(iniBadge(m.app)); setBg(null); };
+    box.replaceChildren(img); setBg(url);
+  } else if (live && m.app) { box.replaceChildren(iniBadge(m.app)); setBg(null); }
+  else { box.innerHTML = ICON_NOTE; setBg(null); }
+}
 function renderMedia(m) {
   if (Date.now() < mediaLockUntil) return;
+  renderCover(m);
   const app = $("mediaApp");
   if (!m || !m.available) { $("mediaTitle").textContent = "미디어 제어 불가"; $("mediaSub").textContent = m?.error || ""; app.hidden = true; $("playBtn").innerHTML = ICON_PLAY; return; }
   if (!m.has_session) {
@@ -742,54 +818,43 @@ document.querySelectorAll("[data-media]").forEach(b => b.onclick = async () => {
   b.disabled = true;
   const r = await api("/api/media", { action: b.dataset.media });
   b.disabled = false;
-  if (r.ok) { if (r.data.has_session) { renderMedia(r.data); mediaLockUntil = Date.now() + 1200; } else toast("미디어 키 전송"); }
+  if (r.ok) { if (r.data.has_session) { renderMedia({ ...r.data, app_icon: last?.media?.app_icon }); mediaLockUntil = Date.now() + 1200; } else toast("미디어 키 전송"); }
   else toast(r.data.error || "미디어 제어 실패", true);
 });
 
-// ---------- 전원 계획·빠른 실행 ----------
-let powerBusy = false, powerSig = null;
-function renderPower(p) {
-  const box = $("plans");
-  if (powerBusy) return;
-  const sig = JSON.stringify(p);
-  if (sig === powerSig) return;  // 폴링마다 버튼을 새로 만들면 누르는 중 탭이 사라진다
-  powerSig = sig;
-  if (!p || !p.available) { box.replaceChildren(el("span", "sub", p?.error ? "사용 불가: " + p.error : "사용 불가")); return; }
-  box.replaceChildren(...p.plans.map(pl => {
-    const b = el("button", pl.active ? "on" : "", pl.name);
-    b.onclick = async () => {
-      if (pl.active) return;
-      powerBusy = true; box.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
-      const r = await api("/api/power/plan", { guid: pl.guid });
-      powerBusy = false; powerSig = null;
-      if (r.ok) toast(`전원 계획: ${pl.name}`); else toast(r.data.error || "전환 실패", true);
-      renderPower(r.data.plans ? r.data : last?.power);
-    };
-    return b;
-  }));
-  if (p.plans.length === 1) box.appendChild(el("span", "sub", "다른 계획 없음"));
-}
+// ---------- 빠른 실행 ----------
+const SVG = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 const QA_ICON = {
-  lock_workstation: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
-  monitor_off: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4M3 3l18 14"/></svg>',
+  lock_workstation: SVG('<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>'),
+  monitor_off: SVG('<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4M3 3l18 14"/>'),
+  task_manager: SVG('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M6 13h3l2-4 2 7 2-3h3"/>'),
+  file_explorer: SVG('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'),
+  show_desktop: SVG('<rect x="2" y="3" width="20" height="13" rx="2"/><path d="M8 21h8M12 16v5M9 8l3 3 3-3"/>'),
+  screen_snip: SVG('<path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/>'),
 };
 let quickSig = "";
 function renderQuick(list) {
   const sig = JSON.stringify(list || []);
   if (sig === quickSig) return; quickSig = sig;
-  const box = $("quick");
+  const box = $("quickGrid");
   if (!list?.length) { box.replaceChildren(el("span", "sub", "config.json quick_actions 없음")); return; }
   box.replaceChildren(...list.map(q => {
-    const b = el("button"); b.innerHTML = QA_ICON[q.icon] || ""; b.append(q.label);
+    const b = el("button"); b.innerHTML = QA_ICON[q.icon] || "";
+    const label = el("span", null, q.label); b.append(label);
+    if (q.confirm) { b.append(el("span", "x2", "×2")); b.title = "3초 안에 한 번 더 눌러야 실행"; }
     let armTimer = null;
-    b.onclick = async () => {
-      if (!b.classList.contains("arm")) {   // 실수 방지: 3초 안에 한 번 더 눌러야 실행
-        b.classList.add("arm"); b.lastChild.textContent = "한 번 더";
-        armTimer = setTimeout(() => { b.classList.remove("arm"); b.lastChild.textContent = q.label; }, 3000); return;
-      }
-      clearTimeout(armTimer); b.classList.remove("arm"); b.lastChild.textContent = q.label;
+    const run = async () => {
       const r = await api("/api/quick/" + encodeURIComponent(q.id), {});
       toast(r.ok ? `${q.label} 실행` + (r.data.mock ? " (MOCK)" : "") : (r.data.error || "실행 실패"), !r.ok);
+    };
+    b.onclick = () => {
+      if (!q.confirm) { run(); return; }
+      if (!b.classList.contains("arm")) {   // 실수 방지: 3초 안에 한 번 더 눌러야 실행
+        b.classList.add("arm"); label.textContent = "한 번 더";
+        armTimer = setTimeout(() => { b.classList.remove("arm"); label.textContent = q.label; }, 3000); return;
+      }
+      clearTimeout(armTimer); b.classList.remove("arm"); label.textContent = q.label;
+      run();
     };
     return b;
   }));
@@ -926,6 +991,7 @@ function renderCpu(c, hist) {
   const box = $("cores"), pc = c?.per_core || [];
   if (box.children.length !== pc.length) box.replaceChildren(...pc.map(() => { const i = el("i"); i.appendChild(el("b")); return i; }));
   pc.forEach((v, i) => { const b = box.children[i]; b.firstChild.style.height = (isNum(v) ? Math.max(2, v) : 0) + "%"; b.title = `코어 ${i}: ${fmt(v, "%")}`; });
+  renderTops($("cpuTops"), last?.top_apps?.cpu, (v) => v.toFixed(1) + "%", "CPU를 쓰는 앱 없음");
 }
 let gpuSig = null;
 function renderGpu(gs, hist) {
@@ -936,22 +1002,24 @@ function renderGpu(gs, hist) {
     if (!gs.length) { box.replaceChildren(el("div", "note warn", "GPU 정보를 가져오지 못했습니다.")); return; }
     box.replaceChildren(...gs.map((g, i) => {
       const s = el("div", "gsec"); s.dataset.luid = g.luid;
-      s.innerHTML = `<div class="label"><span class="key" style="background:${gpuColor(i)}"></span><span class="gname"></span><span class="achip">⚠</span><span class="sp"></span><span class="chip gtemp"></span><span class="chev">›</span></div>
+      // 아이콘 선 색 = 그 GPU의 추세선 색(이름 글자와 함께 표시되므로 색만으로 구분하지 않음)
+      s.innerHTML = `<div class="label"><svg class="ricon" style="color:${gpuColor(i)}" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="20" height="11" rx="2"/><circle cx="9" cy="11.5" r="3"/><path d="M15 9.5h4M15 13.5h4M6 17v3M10 17v3"/></svg><span class="gname"></span><span class="achip">⚠</span><span class="sp"></span><span class="chip gtemp"></span><span class="chev">›</span></div>
         <div class="bigrow"><span class="big num guse"></span><span class="gmeta gm1"></span></div><div class="gmeta gm2"></div>
-        <svg class="spark" viewBox="0 0 100 40" preserveAspectRatio="none"></svg>`;
+        <svg class="spark third" viewBox="0 0 100 40" preserveAspectRatio="none"></svg><div class="tops gtops"></div>`;
       s.onclick = () => openBreakdown("gpu", g.luid);
       return s;
     }));
   }
   gs.forEach((g, i) => {
     const s = box.children[i]; if (!s) return;
-    s.querySelector(".gname").textContent = shortGpu(g.name);
+    s.querySelector(".gname").textContent = gpuName(g); s.querySelector(".gname").title = g.name || "";
     setText2(s.querySelector(".guse"), fmt(g.usage, "%"), !isNum(g.usage));
     s.querySelector(".gtemp").textContent = isNum(g.temp) ? g.temp.toFixed(0) + "℃" : "온도 N/A";
     const vram = isNum(g.mem_used_mb) ? `VRAM ${(g.mem_used_mb / 1024).toFixed(1)}${isNum(g.mem_total_mb) && g.mem_total_mb >= 1024 ? "/" + (g.mem_total_mb / 1024).toFixed(0) : ""} GB` : null;
     s.querySelector(".gm1").textContent = isNum(g.power_w) ? g.power_w.toFixed(0) + " W" : "";
     s.querySelector(".gm2").textContent = [vram, isNum(g.shared_used_mb) ? `공유 ${(g.shared_used_mb / 1024).toFixed(1)} GB` : null, isNum(g.clock_mhz) ? g.clock_mhz.toFixed(0) + " MHz" : null].filter(Boolean).join(" · ") || "세부 정보 없음";
     spark(s.querySelector(".spark"), [{ data: hist["gpu:" + g.luid] || [], color: gpuColor(i) }]);
+    renderTops(s.querySelector(".gtops"), last?.top_apps?.gpu?.[g.luid], (v) => v.toFixed(v < 10 ? 1 : 0) + "%", "이 GPU를 쓰는 앱 없음");
   });
 }
 function setText2(e, text, na) { e.textContent = text; e.classList.toggle("na", !!na); }
@@ -964,6 +1032,7 @@ function renderRam(r, hist) {
   $("ramAvail").textContent = r && isNum(r.available_gb) ? `여유 ${r.available_gb.toFixed(1)} GB` : "N/A";
   $("swapBar").style.width = (r?.swap_usage || 0) + "%";
   $("swapV").textContent = r && isNum(r.swap_used_gb) ? `${r.swap_used_gb.toFixed(1)}/${fmt(r.swap_total_gb, " GB", 0)}` : "N/A";
+  renderTops($("ramTops"), last?.top_apps?.ram, fmtMB, "앱 정보 없음");
 }
 function renderIo(io, disk, hist) {
   $("netDown").textContent = fmtRate(io?.net_down_bps); $("netUp").textContent = fmtRate(io?.net_up_bps);
@@ -976,7 +1045,15 @@ function renderIo(io, disk, hist) {
   $("diskBar").style.width = (disk?.used_pct || 0) + "%";
   $("diskFree").textContent = disk ? `${fmt(disk.free_gb, " GB", 0)} 남음` : "N/A";
 }
-function renderBattery(b) { $("battery").textContent = b && isNum(b.percent) ? `${b.plugged ? "⚡" : "🔋"} ${b.percent.toFixed(0)}%` : ""; }
+function renderBattery(b) {
+  const e = $("battery");
+  if (!b || !isNum(b.percent)) { e.hidden = true; return; }
+  e.hidden = false;
+  const p = Math.round(b.percent), w = Math.max(1, 14 * p / 100), low = p <= 15 && !b.plugged;
+  e.innerHTML = SVG(`<rect x="2" y="7" width="18" height="10" rx="2"/><path d="M22 11v2"/><rect x="4" y="9" width="${w.toFixed(1)}" height="6" rx="1" fill="${low ? "var(--crit)" : "currentColor"}" stroke="none"/>`)
+    + (b.plugged ? SVG('<path d="M13 2 6 13h5l-1 9 7-11h-5z"/>') : "");
+  e.append(p + "%"); e.title = b.plugged ? "전원 연결됨" : "배터리 사용 중";
+}
 
 // ---------- 경고 ----------
 let alerts = [], alertSig = null;
@@ -1041,7 +1118,7 @@ function renderProcs(list, count, sortUsed) {
   if (Date.now() < procTouchUntil) return;
   const box = $("plist");
   const cols = COLS[sortUsed] || COLS.load, sel = SELCOL[sortUsed] ?? -1;
-  const hd = el("div", "prow phead"); const hn = el("span", null, "이름"); hn.title = "막대 = 정렬 기준 값(최댓값 대비)"; hd.append(hn);
+  const hd = el("div", "prow phead"); const hn = el("span", null, "이름"); hn.title = "막대 = 정렬 기준 값(최댓값 대비)"; hd.append(el("span", "ic"), hn);
   cols.forEach((c, i) => hd.appendChild(el("span", "c" + (i === sel ? " sel" : ""), c)));
   const maxScore = Math.max(1, ...(list || []).map(p => p.score || 0));
   const rows = (list || []).map(p => {
@@ -1050,7 +1127,7 @@ function renderProcs(list, count, sortUsed) {
     const mx = sortUsed === "load" ? maxScore : Math.max(1e-9, ...(list.map(x => (sortUsed === "cpu" ? x.cpu_avg : sortUsed === "memory" ? x.mem_pct : sortUsed === "gpu" ? x.gpu_avg : sortUsed === "disk" ? x.disk_avg : x.score) || 0)));
     b.style.setProperty("--w", (clamp01((metric || 0) / mx) * 100).toFixed(1) + "%");
     const n = el("span", "n"), l1 = el("span", "l1"), l2 = el("span", "l2");
-    l1.appendChild(el("span", "t", p.name || "?"));
+    const nm = el("span", "t", appBase(p.name)); nm.title = p.name || ""; l1.appendChild(nm);
     if (p.killable === false) l1.appendChild(el("span", "lock", "🔒"));
     if (p.count > 1) l2.appendChild(el("span", "cnt", "×" + p.count));
     l2.append(...badgeEls(p.badges));
@@ -1058,7 +1135,7 @@ function renderProcs(list, count, sortUsed) {
     const third = sortUsed === "disk" ? fmtRate(p.disk_avg).replace("/s", "") : (isNum(p.gpu) && p.gpu > 0 ? p.gpu.toFixed(0) + "%" : "–");
     const vals = [fmt(p.cpu_avg ?? p.cpu, "%", 1), fmtMB(p.mem_mb), third];
     vals.forEach((v, i) => b.appendChild(el("span", "c num" + (i === sel ? " sel" : ""), v)));
-    b.prepend(n);
+    b.prepend(appIcon(p.name, p.icon), n);
     b.onclick = () => openProcess(p);
     return b;
   });
@@ -1158,7 +1235,7 @@ function renderBreakdown() {
   if (d.kind === "gpu") {
     bd.adapterTabs.hidden = !(d.adapters || []).length;
     bd.adapterTabs.replaceChildren(...(d.adapters || []).map((a, i) => {
-      const b = el("button", a.luid === d.gpu ? "on" : "", `${shortGpu(a.name)} ${fmt(a.usage, "%")}`);
+      const b = el("button", a.luid === d.gpu ? "on" : "", `${gpuName(a)} ${fmt(a.usage, "%")}`);
       const k = el("i", "key"); k.style.background = gpuColor(i); b.prepend(k);
       b.onclick = () => { bd.gpu = a.luid; pollBreakdown(); }; return b;
     }));
@@ -1284,12 +1361,24 @@ function openToken() {
   if (drawer?.type === "token") return;
   openSheet("token");
   const body = el("div", "sheetbody");
-  const msg = el("p", "sub", "LAN 모드에서는 볼륨·종료 같은 제어 요청에 API 토큰이 필요합니다. PC 콘솔에 출력된 접속 주소(…/?token=…)로 한 번 접속하거나, config.json의 api_token 값을 입력하세요.");
+  const msg = el("p", "sub", "다른 기기(태블릿 등)에서 LAN으로 볼 때는 제어와 일정·Claude·창 기록 조회에 API 토큰이 필요합니다. "
+    + "PC 콘솔에 출력된 접속 주소(…/?token=…)로 한 번 접속하거나, config.json의 api_token 값을 붙여 넣으세요. 한 번 저장하면 이 브라우저에 기억됩니다.");
   msg.style.whiteSpace = "normal"; body.appendChild(msg);
   const inp = el("input", "tok"); inp.type = "password"; inp.placeholder = "API 토큰"; inp.value = token();
+  inp.autocomplete = "off";
   const actions = el("div", "actions");
-  const save = el("button", "btn", "저장"); save.onclick = () => { localStorage.setItem("dd_token", inp.value.trim()); closeSheet(); toast("토큰 저장됨"); $("tokenBadge").hidden = !!token() || !last?.lan_mode; };
+  const save = el("button", "btn", "저장하고 확인");
+  save.onclick = async () => {
+    localStorage.setItem("dd_token", inp.value.trim());
+    save.disabled = true;
+    const r = await api("/api/auth");
+    save.disabled = false;
+    if (r.ok && r.data.token_ok) { closeSheet(); toast("토큰이 확인되었습니다 · 새로 불러옵니다"); setTimeout(() => location.reload(), 700); }
+    else toast(r.status === 0 ? "서버에 연결할 수 없습니다" : "토큰이 맞지 않습니다", true);
+  };
+  inp.addEventListener("keydown", (e) => { if (e.key === "Enter") save.click(); });
   actions.appendChild(save); body.append(inp, actions);
+  body.appendChild(el("div", "note", "이 PC(노트북)에서는 http://localhost:8000 으로 열면 토큰 없이 쓸 수 있습니다."));
   sheet.replaceChildren(head("API 토큰"), body);
 }
 
@@ -1313,6 +1402,7 @@ $("retryBtn").onclick = () => { $("connBannerText").textContent = "재연결 시
 window.addEventListener("online", () => poll());
 $("lanBadge").onclick = openToken;
 $("tokenBadge").onclick = openToken;
+$("tokenFab").onclick = openToken;
 function safe(fn, ...a) { try { fn(...a); } catch (e) { console.error(e); } }  // 카드 하나의 오류가 전체 갱신을 막지 않게
 async function poll(once = false) {
   if (polling) {
@@ -1329,10 +1419,15 @@ async function poll(once = false) {
     failCount = 0; last = d; lastOkAt = Date.now(); setConn(true);
     pollMs = Math.max(1000, Math.min(5000, d.poll_interval_ms || 1500));
     $("mockBadge").hidden = !d.mock; $("lanBadge").hidden = !d.lan_mode;
-    $("tokenBadge").hidden = !(d.lan_mode && !token());
+    $("lanBadge").textContent = d.lan_mode && d.token_required === false ? "LAN · 이 PC" : "LAN";
+    $("lanBadge").title = d.token_required === false ? "이 PC에서 연 화면이라 토큰 없이 제어할 수 있습니다" : "API 토큰 설정";
+    const tokBad = (d.token_required ?? (d.lan_mode && !token())) && d.token_ok !== true;
+    $("tokenBadge").hidden = !tokBad;
+    $("tokenBadge").textContent = token() ? "토큰 틀림 · 다시 입력" : "토큰 필요 · 입력";
+    if (!tokBad) $("tokenFab").hidden = true;
     safe(renderCpu, d.cpu, h); safe(renderGpu, d.gpu, h); safe(renderRam, d.ram, h); safe(renderIo, d.io, d.disk, h);
     safe(renderBattery, d.battery); safe(renderVolume, d.volume); safe(renderMic, d.mic); safe(renderOutputs, d.outputs);
-    safe(renderMedia, d.media); safe(renderPower, d.power); safe(renderQuick, d.quick_actions);
+    safe(renderMedia, d.media); safe(renderQuick, d.quick_actions);
     safe(renderAi, d.ai_usage, d.ai_providers, d.ai_widget); safe(renderWidgets, d.widgets);
     safe(renderProcs, d.processes, d.process_count, d.process_sort); safe(renderAlerts, d.alerts);
     if (drawer?.type === "breakdown") safe(renderBdChips);
