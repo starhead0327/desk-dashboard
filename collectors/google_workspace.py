@@ -630,8 +630,10 @@ class GoogleWorkspace:
         today = _local(now).date()
         try:
             st = self._resolve()
-            if not st["connected"] or _is_mock_id(list_id):
+            if not st["connected"]:
                 return self._finish(self._mock_tasks_result(list_id, st, None), today)
+            if _is_mock_id(list_id):
+                list_id = None  # mock일 때 저장된 예시 목록 id → 연결 후에는 첫 구글 목록으로(화면이 list_id를 새로 저장)
             lists = self.task_lists()
             if lists["source"] != "google":
                 return self._finish(self._mock_tasks_result(list_id, lists["status"], lists["error"]), today)
@@ -678,7 +680,9 @@ class GoogleWorkspace:
         due = _clean_due(due)
         today = datetime.now().astimezone().date()
         st = self._resolve()
-        if not st["connected"] or _is_mock_id(list_id):
+        if st["connected"] and _is_mock_id(list_id):
+            raise ValueError("예시 목록입니다. 화면을 새로고침해 구글 목록을 다시 고르세요")
+        if not st["connected"]:
             item = self._mock_add(list_id, title, due)
         else:
             lid = self._write_list_id(list_id)
@@ -701,7 +705,9 @@ class GoogleWorkspace:
         task_id = _clean_task_id(task_id)
         done = bool(done)
         st = self._resolve()
-        if not st["connected"] or _is_mock_id(list_id):
+        if st["connected"] and _is_mock_id(list_id):
+            raise ValueError("예시 목록입니다. 화면을 새로고침해 구글 목록을 다시 고르세요")
+        if not st["connected"]:
             self._mock_set_done(list_id, task_id, done)
         else:
             lid = self._write_list_id(list_id)

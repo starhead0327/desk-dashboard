@@ -397,6 +397,9 @@ class ActivityRecorder:
             log.debug("활동 probe 실패: %s", e)
             return
         key, hwnd, pid = self._clean(info)
+        with self._lock:
+            if self._paused:  # probe 도중 일시정지를 눌렀으면 이 표본(제목 포함)도 버린다
+                return
         try:
             returned = self._record(now, key, hwnd, pid)
             if now - self._last_purge >= PURGE_EVERY_S:

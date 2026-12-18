@@ -19,10 +19,12 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Optional
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from collectors.ai_usage import AiProviders, AiUsageService
@@ -79,7 +81,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "schedule": {"hours": [8, 24]},
     # v3 3·4번 페이지의 AI 요약(Anthropic). 키는 환경 변수 ANTHROPIC_API_KEY 또는 secrets/anthropic_api_key.txt
     "ai": {"model": "claude-haiku-5-5"},
-    # v3 4번 페이지: 앞 창 기록(이 PC의 data/activity.db에만). ai_summary를 켜면 재진입 카드 요약 때만
+    # 활동 기록·Claude 세션 DB 폴더. 비우면 저장소 data/, 저장소가 OneDrive 안이면 %LOCALAPPDATA%\\desk-dashboard\\data
+    "data_dir": "",
+    # v3 4번 페이지: 앞 창 기록(이 PC의 activity.db에만). ai_summary를 켜면 재진입 카드 요약 때만
     # 자리 비우기 전 앱 이름·창 제목을 Claude API로 보낸다(기본 꺼짐).
     "reentry": {"enabled": True, "interval_s": 5, "idle_s": 60, "retention_days": 7, "away_minutes": 5,
                 "lookback_minutes": 30, "card_window_minutes": 60, "card": True, "ai_summary": False,
@@ -92,6 +96,56 @@ PRIVATE_GET_PREFIXES = ("/api/reentry", "/api/schedule", "/api/tasks", "/api/cla
 LOCAL_HOSTS = {"127.0.0.1", "::1", "localhost"}
 
 TRUTHY = {"1", "true", "yes", "on"}
+
+
+def _under_onedrive(path: Path) -> bool:
+    """path가 OneDrive 동기화 폴더 안인가(환경 변수 OneDrive·OneDriveConsumer·OneDriveCommercial 기준)."""
+    try:
+        rp = Path(path).resolve()
+    except OSError:
+        return False
+    for var in ("OneDrive", "OneDriveConsumer", "OneDriveCommercial"):
+        root = os.environ.get(var)
+        if not root:
+            continue
+        try:
+            rp.relative_to(Path(root).resolve())
+            return True
+        except (ValueError, OSError):
+            continue
+    return False
+
+
+def resolve_data_dir(setting: Any, base_dir: Path) -> Path:
+    """활동 기록·Claude 세션 DB 폴더.
+
+    - config `data_dir`가 있으면 그 경로(상대 경로는 저장소 기준).
+    - 없고 저장소가 OneDrive 안이면 %LOCALAPPDATA%\\desk-dashboard\\data: 창 제목·요청 문장이 클라우드로
+      동기화되지 않게 한다("로컬에만 저장" 원칙). 예전 data/의 DB가 있으면 한 번 옮긴다.
+    - 그 밖에는 저장소의 data/.
+    """
+    if isinstance(setting, str) and setting.strip():
+        p = Path(os.path.expandvars(setting.strip()))
+        return p if p.is_absolute() else Path(base_dir) / p
+    legacy = Path(base_dir) / "data"
+    local = os.environ.get("LOCALAPPDATA")
+    if not (local and _under_onedrive(base_dir)):
+        return legacy
+    target = Path(local) / "desk-dashboard" / "data"
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+        for name in ("activity.db", "claude_sessions.db"):
+            old = legacy / name
+            if old.exists() and not (target / name).exists():
+                for suffix in ("", "-wal", "-shm", "-journal"):
+                    src = old.with_name(name + suffix)
+                    if src.exists():
+                        os.replace(src, target / (name + suffix))
+                log.info("%s를 OneDrive 밖(%s)으로 옮겼습니다", name, target)
+    except OSError as e:
+        log.warning("로컬 기록 폴더 준비 실패(%s) → 저장소 data/ 사용", e)
+        return legacy
+    return target
 
 
 def load_dotenv(path: Path) -> list[str]:
@@ -229,7 +283,11 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
     power = PowerController(mock=mock)
     quick = QuickActions(cfg.get("quick_actions"), mock=mock)
     google = GoogleWorkspace(cfg.get("google"), BASE_DIR, mock=mock)
-    claude = ClaudeSessions(cfg, BASE_DIR, mock=mock)
+    # mock 모드는 DB를 메모리에 두므로 폴더를 정하지도(옮기지도) 않는다
+    data_dir = None if mock else resolve_data_dir(cfg.get("data_dir"), BASE_DIR)
+    if data_dir:
+        log.info("로컬 기록 위치: %s", data_dir)
+    claude = ClaudeSessions(cfg, BASE_DIR, mock=mock, db_path=data_dir / "claude_sessions.db" if data_dir else None)
     re_cfg = cfg.get("reentry") or {}
     ai_model = (cfg.get("ai") or {}).get("model") or "claude-haiku-5-5"
 
@@ -240,7 +298,8 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
             "한국어 1–2문장으로, '…작업 중이었고, 마지막으로 …를 보고 있었어요' 같은 말투로 요약하라. 목록에 없는 내용은 지어내지 마라.",
             text, model=ai_model, max_tokens=800, timeout=20, base_dir=BASE_DIR)
 
-    recorder = ActivityRecorder(re_cfg, BASE_DIR, mock=mock, summarize_fn=reentry_summary,
+    recorder = ActivityRecorder(re_cfg, BASE_DIR, mock=mock, db_path=data_dir / "activity.db" if data_dir else None,
+                                summarize_fn=reentry_summary,
                                 finished_fn=claude.finished_between)
     for e in quick.errors:
         log.warning("quick_actions 설정: %s", e)
@@ -280,6 +339,12 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
     # ---- LAN 모드: 모든 변경 요청과 개인 정보 조회(v3)에 토큰 요구 ----
     @app.middleware("http")
     async def token_guard(request: Request, call_next):
+        # 다른 사이트에서 보낸 변경 요청(CSRF) 차단: 브라우저는 교차 출처 POST에 Origin을 붙인다.
+        # 로컬 모드(토큰 없음)에서도 PC 브라우저로 연 아무 웹페이지가 대시보드를 조작하지 못하게 한다.
+        if request.method not in ("GET", "HEAD", "OPTIONS"):
+            origin = request.headers.get("origin")
+            if origin and urlsplit(origin).netloc.lower() != (request.headers.get("host") or "").lower():
+                return JSONResponse({"ok": False, "error": "다른 출처에서 온 요청은 받지 않습니다."}, status_code=403)
         private_get = request.url.path.startswith(PRIVATE_GET_PREFIXES)
         if (request.method not in ("GET", "HEAD", "OPTIONS") or private_get) and not _token_ok(request):
             return JSONResponse({"ok": False, "error": "API 토큰이 없거나 틀렸습니다(X-API-Token)."}, status_code=401)
@@ -391,6 +456,11 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
         host = request.client.host if request.client else ""
         if host not in LOCAL_HOSTS:
             return JSONResponse({"ok": False, "error": "이 PC에서 온 요청만 받습니다"}, status_code=403)
+        # hook(urllib)은 Origin을 붙이지 않고 application/json으로 보낸다. 브라우저에서 온 단순 POST는 거부.
+        if request.headers.get("origin"):
+            return JSONResponse({"ok": False, "error": "브라우저 요청은 받지 않습니다"}, status_code=403)
+        if (request.headers.get("content-type") or "").split(";")[0].strip().lower() != "application/json":
+            return JSONResponse({"ok": False, "error": "Content-Type: application/json이 필요합니다"}, status_code=415)
         raw = await request.body()
         if len(raw) > 64 * 1024:
             return JSONResponse({"ok": False, "error": "요청이 너무 큽니다"}, status_code=413)
@@ -398,7 +468,8 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
             event = json.loads(raw or b"{}")
             if not isinstance(event, dict):
                 raise ValueError("JSON 객체가 아닙니다")
-            return claude.ingest(event)
+            # sqlite commit이 OneDrive 잠금 등으로 늦어져도 이벤트 루프(다른 모든 요청)를 막지 않게 스레드에서
+            return await run_in_threadpool(claude.ingest, event)
         except ValueError as e:
             return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
 

@@ -491,3 +491,15 @@ def test_source_has_no_destructive_calls():
                 r"events\(\)\.(insert|patch)\(", r"tasklists\(\)\.(insert|patch)\("]:
         assert not re.search(pat, src), pat
     assert SCOPES == ["https://www.googleapis.com/auth/calendar.readonly", "https://www.googleapis.com/auth/tasks"]
+
+
+def test_connected_ignores_saved_mock_list_id(tmp_path):
+    """mock일 때 화면에 저장된 예시 목록 id가 남아 있어도, 연결된 뒤에는 첫 구글 목록을 돌려준다."""
+    ws, calls, clock, h, state = make_google(tmp_path)
+    d = ws.tasks("mock-list-1")
+    assert d["source"] == "google" and d["list_id"] == "L1"
+    with pytest.raises(ValueError):
+        ws.add_task("mock-list-1", "가짜 목록에 추가")
+    with pytest.raises(ValueError):
+        ws.set_task_done("mock-list-1", "t1")
+    assert not any(n.startswith("tasks.insert") or n.startswith("tasks.patch") for n in names(calls))
