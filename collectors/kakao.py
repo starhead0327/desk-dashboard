@@ -1,7 +1,8 @@
 """카카오톡 PC 채팅창 화면 따기(5번 페이지: 2·3·4분할 보기).
 
 - 열려 있는 KakaoTalk.exe 채팅창(입력칸 RICHEDIT50W가 있는 EVA_Window_Dblclk)만 찾는다. 다른 프로그램 창은 캡처하지 않는다.
-- PrintWindow(PW_RENDERFULLCONTENT)로 창 하나만 그린다. 다른 창에 가려져 있어도 되지만, 최소화된 창은 그릴 화면이 없다.
+- PrintWindow(PW_RENDERFULLCONTENT)로 창 하나만 그리고, 대화 목록 부분(위 방 이름 줄·아래 입력칸·스크롤 막대 제외)만 잘라 보낸다.
+  같은 칸에서 글씨가 더 커 보이게. 다른 창에 가려져 있어도 되지만, 최소화된 창은 그릴 화면이 없다.
 - 그림은 메모리에만 잠깐 두고 디스크에 저장하지 않는다. PNG는 표준 라이브러리 zlib로 직접 만든다(Pillow 불필요).
 - 읽음('1') 처리는 카카오톡이 스스로 정한다. 채팅창을 열면 그 방은 읽음 처리된다.
 - 방 열기: 메인 창 채팅 탭 검색창에 이름을 넣고 Enter. 메시지 입력·전송은 하지 않는다.
@@ -22,6 +23,8 @@ log = logging.getLogger("desk.kakao")
 KAKAO_EXE = "kakaotalk.exe"
 CHAT_CLASS = "EVA_Window_Dblclk"
 INPUT_CLASS = "RICHEDIT50W"
+LIST_CLASS = "EVA_VH_ListControl_Dblclk"   # 채팅창 안의 대화 목록(위 방 이름 줄·아래 입력칸 제외)
+SCROLL_CLASS = "_EVA_CustomScrollCtrl"
 PW_RENDERFULLCONTENT = 2
 MAX_SIDE = 2400          # 이상한 크기의 창은 캡처하지 않는다(메모리 보호)
 MIN_INTERVAL_S = 0.8     # 같은 창을 여러 기기가 동시에 요청해도 이보다 자주 그리지 않는다
@@ -51,6 +54,18 @@ def bgra_to_rgb(bgra: bytes) -> bytes:
     out[1::3] = bgra[1::4]
     out[2::3] = bgra[0::4]
     return bytes(out)
+
+
+def crop_bgra(width: int, height: int, bgra: bytes, box: tuple[int, int, int, int]) -> tuple[int, int, bytes]:
+    """BGRA 그림에서 (x0, y0, x1, y1) 부분만. 범위를 벗어나면 그림 안으로 줄인다."""
+    x0, y0, x1, y1 = box
+    x0, y0 = max(0, min(x0, width)), max(0, min(y0, height))
+    x1, y1 = max(x0, min(x1, width)), max(y0, min(y1, height))
+    if (x0, y0, x1, y1) == (0, 0, width, height) or x1 - x0 < 8 or y1 - y0 < 8:
+        return width, height, bgra
+    stride = width * 4
+    rows = [bgra[y * stride + x0 * 4:y * stride + x1 * 4] for y in range(y0, y1)]
+    return x1 - x0, y1 - y0, b"".join(rows)
 
 
 def downscale_rgb(width: int, height: int, rgb: bytes, max_w: int) -> tuple[int, int, bytes]:
@@ -174,8 +189,25 @@ class _Win:
         self.u.GetWindowRect(h, self.ct.byref(r))
         return r.right - r.left, r.bottom - r.top
 
-    def capture(self, h) -> Optional[tuple[int, int, bytes]]:
-        """창 하나를 BGRA로 그린다. 실패하면 None."""
+    def content_box(self, h) -> Optional[tuple[int, int, int, int]]:
+        """채팅창 안 대화 목록의 위치(창 왼쪽 위 기준, 오른쪽 스크롤 막대 제외). 못 찾으면 None."""
+        lst = self.u.FindWindowExW(h, None, LIST_CLASS, None)
+        if not lst or not self.u.IsWindowVisible(lst):
+            return None
+        wr, lr = self.wt.RECT(), self.wt.RECT()
+        self.u.GetWindowRect(h, self.ct.byref(wr))
+        self.u.GetWindowRect(lst, self.ct.byref(lr))
+        x1 = lr.right
+        sc = self.u.FindWindowExW(lst, None, SCROLL_CLASS, None) or self.u.FindWindowExW(h, None, SCROLL_CLASS, None)
+        if sc and self.u.IsWindowVisible(sc):
+            sr = self.wt.RECT()
+            self.u.GetWindowRect(sc, self.ct.byref(sr))
+            if lr.left < sr.left < lr.right and sr.top < lr.bottom and sr.bottom > lr.top:
+                x1 = sr.left
+        return (lr.left - wr.left, lr.top - wr.top, x1 - wr.left, lr.bottom - wr.top)
+
+    def capture(self, h, content_only: bool = True) -> Optional[tuple[int, int, bytes]]:
+        """창 하나를 BGRA로 그린다(content_only면 대화 목록 부분만). 실패하면 None."""
         ct, wt = self.ct, self.wt
         old = self.set_dpi(ct.c_void_p(-4)) if self.set_dpi else None  # PER_MONITOR_AWARE_V2
         try:
@@ -203,7 +235,8 @@ class _Win:
                 self.g.SelectObject(mdc, prev)
                 if self.g.GetDIBits(mdc, bmp, 0, hgt, buf, ct.byref(bih), 0) != hgt:
                     return None
-                return w, hgt, buf.raw
+                box = self.content_box(h) if content_only else None   # 같은 DPI 문맥에서 재야 좌표가 맞다
+                return crop_bgra(w, hgt, buf.raw, box) if box else (w, hgt, buf.raw)
             finally:
                 self.g.SelectObject(mdc, prev)  # 비트맵을 DC에서 빼낸 뒤 지운다(두 번 불러도 무해)
                 self.g.DeleteObject(bmp)

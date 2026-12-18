@@ -102,3 +102,14 @@ def test_shot_gives_up_when_busy():
         assert r["status"] == "error" and _t.monotonic() - t0 < 3   # 멈춘 캡처 뒤에 요청이 무한정 쌓이지 않음
     finally:
         k._lock.release()
+
+
+def test_crop_to_message_list():
+    from collectors.kakao import crop_bgra
+    w, h = 20, 20
+    bgra = bytes(i % 251 for i in range(w * h * 4))
+    cw, ch, out = crop_bgra(w, h, bgra, (2, 3, 12, 15))
+    assert (cw, ch) == (10, 12)
+    assert out == b"".join(bgra[(y * w + 2) * 4:(y * w + 12) * 4] for y in range(3, 15))
+    assert crop_bgra(w, h, bgra, (0, 0, 99, 99))[:2] == (20, 20)    # 범위 밖은 그림 안으로
+    assert crop_bgra(40, 40, bytes(40 * 40 * 4), (5, 5, 6, 6))[:2] == (40, 40)   # 너무 작으면 자르지 않음
