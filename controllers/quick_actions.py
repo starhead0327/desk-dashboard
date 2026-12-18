@@ -91,7 +91,7 @@ def riot_client_exe() -> Optional[str]:
         with open(r"C:\ProgramData\Riot Games\RiotClientInstalls.json", encoding="utf-8") as f:
             d = json.load(f)
         rc = d.get("rc_default") or d.get("rc_live")
-    except (OSError, ValueError):
+    except Exception:   # 파일 없음·형식이 다름
         rc = None
     return _existing(rc.replace("/", "\\") if isinstance(rc, str) else None,
                      r"C:\Riot Games\Riot Client\RiotClientServices.exe")
@@ -116,16 +116,25 @@ def lol_exe() -> Optional[str]:
                 p = _existing(os.path.join(folder.replace("/", "\\"), "LeagueClient.exe"))
                 if p:
                     return p
-    except (OSError, ValueError):
+    except Exception:   # 파일 없음·형식이 다름
         pass
-    return _existing(_uninstall_location("Riot Game league_of_legends.live") and
-                     os.path.join(_uninstall_location("Riot Game league_of_legends.live"), "LeagueClient.exe"))
+    loc = _uninstall_location("Riot Game league_of_legends.live")
+    return _existing(os.path.join(loc, "LeagueClient.exe") if loc else None)
 
 
-def _spawn(cmdline: str) -> None:
+_SECRET_ENV = re.compile(r"(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL)|^(DASHBOARD_|ANTHROPIC_|OPENWEATHER_)", re.I)
+
+
+def _clean_env() -> dict:
+    """게임·런처에는 대시보드가 읽은 비밀값(.env의 API 키 등)을 넘기지 않는다."""
+    return {k: v for k, v in os.environ.items() if not _SECRET_ENV.search(k)}
+
+
+def _spawn(exe: str, args: str) -> None:
     import subprocess
     DETACHED, NEW_GROUP = 0x00000008, 0x00000200   # 대시보드 서버가 꺼져도 게임은 계속 돌게
-    subprocess.Popen(cmdline, creationflags=DETACHED | NEW_GROUP, close_fds=True,
+    subprocess.Popen(f'"{exe}" {args}', creationflags=DETACHED | NEW_GROUP, close_fds=True,
+                     cwd=os.path.dirname(exe), env=_clean_env(),   # 프로젝트 폴더를 붙잡지 않게 런처 폴더에서
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
@@ -133,14 +142,14 @@ def _launch_overwatch():
     exe = battlenet_exe()
     if not exe:
         raise FileNotFoundError("Battle.net을 찾지 못했습니다")
-    _spawn(f'"{exe}" --exec="launch Pro"')   # Pro = Battle.net의 오버워치 제품 코드
+    _spawn(exe, '--exec="launch Pro"')   # Pro = Battle.net의 오버워치 제품 코드
 
 
 def _launch_lol():
     exe = riot_client_exe()
     if not exe:
         raise FileNotFoundError("Riot Client를 찾지 못했습니다")
-    _spawn(f'"{exe}" --launch-product=league_of_legends --launch-patchline=live')
+    _spawn(exe, "--launch-product=league_of_legends --launch-patchline=live")
 
 
 def _open(target: str) -> Callable[[], None]:

@@ -96,3 +96,12 @@ def test_game_quick_actions_are_builtins():
     assert [i["id"] for i in q.list()] == ["ow", "lol"] and q.errors   # 경로는 action으로 못 씀
     assert q.list()[1]["label"] == "리그 오브 레전드" and q.list()[0]["confirm"] is False
     assert q.run("ow")["ok"] and q.icon_sources() == {}   # mock: 실행·아이콘 추출 안 함
+
+
+def test_game_launch_env_has_no_secrets(monkeypatch):
+    from controllers import quick_actions as qa
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "x"); monkeypatch.setenv("OPENWEATHER_API_KEY", "y")
+    monkeypatch.setenv("DASHBOARD_API_TOKEN", "z"); monkeypatch.setenv("PATH_TEST_OK", "1")
+    env = qa._clean_env()
+    assert "ANTHROPIC_API_KEY" not in env and "OPENWEATHER_API_KEY" not in env and "DASHBOARD_API_TOKEN" not in env
+    assert env.get("PATH_TEST_OK") == "1"
