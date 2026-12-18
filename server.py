@@ -641,7 +641,7 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
 
     @app.get("/api/pen/screen")
     def pen_screen(mon: int = Query(0, ge=0, le=15), w: int = Query(1600, ge=160, le=7680),
-                   since: Optional[int] = Query(None, ge=0)):
+                   since: Optional[int] = Query(None, ge=0), q: int = Query(70, ge=30, le=90), fast: bool = False):
         """펜 패드 배경: 고른 모니터 화면(JPEG). 펜 입력이 켜져 있을 때만. 저장·캐시하지 않는다(no-store).
         since가 지금 그림 서명과 같으면 204(그림 없이)."""
         hdr = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
@@ -651,7 +651,7 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
         if not mons:
             return JSONResponse({"ok": False, "error": "모니터를 찾지 못했습니다"}, status_code=503, headers=hdr)
         t0 = time.perf_counter()
-        r = screen.grab(mons[mon] if mon < len(mons) else mons[0], w)
+        r = screen.grab(mons[mon] if mon < len(mons) else mons[0], w, q, fast)
         hdr["Server-Timing"] = f"grab;dur={(time.perf_counter() - t0) * 1000:.0f}"
         if not r.get("ok"):
             return JSONResponse({"ok": False, "error": r.get("error") or "화면을 따지 못했습니다"}, status_code=503, headers=hdr)

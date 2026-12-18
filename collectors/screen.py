@@ -20,7 +20,7 @@ IS_WINDOWS = sys.platform == "win32"
 
 JPEG_CLSID = "557CF401-1A04-11D3-9A73-0000F81EF32E"
 QUALITY_GUID = "1D5BE4B5-FA4A-452D-9CDD-5DB35105E7EB"
-SRCCOPY, CAPTUREBLT, HALFTONE = 0x00CC0020, 0x40000000, 4
+SRCCOPY, CAPTUREBLT, HALFTONE, COLORONCOLOR = 0x00CC0020, 0x40000000, 4, 3
 
 
 class _Gdi:
@@ -90,7 +90,7 @@ class _Gdi:
     def _guid(self, s: str):
         return self.GUID.from_buffer_copy(uuid.UUID(s).bytes_le)
 
-    def grab_jpeg(self, left: int, top: int, w: int, h: int, ow: int, oh: int, quality: int) -> bytes:
+    def grab_jpeg(self, left: int, top: int, w: int, h: int, ow: int, oh: int, quality: int, fast: bool = False) -> bytes:
         ct = self.ct
         old_dpi = self.set_dpi(ct.c_void_p(-4)) if self.set_dpi else None   # 실제 픽셀 좌표로
         scr = mem = hbm = old = None
@@ -106,7 +106,8 @@ class _Gdi:
             if (ow, oh) == (w, h):
                 ok = self.g.BitBlt(mem, 0, 0, ow, oh, scr, left, top, SRCCOPY | CAPTUREBLT)
             else:
-                self.g.SetStretchBltMode(mem, HALFTONE)
+                # HALFTONE: 글씨가 부드럽지만 느림(2560→1360에 약 50ms). COLORONCOLOR: 약 30% 빠르고 조금 거침('빠름' 모드)
+                self.g.SetStretchBltMode(mem, COLORONCOLOR if fast else HALFTONE)
                 self.g.SetBrushOrgEx(mem, 0, 0, None)
                 ok = self.g.StretchBlt(mem, 0, 0, ow, oh, scr, left, top, w, h, SRCCOPY | CAPTUREBLT)
             self.g.SelectObject(mem, old)
@@ -183,7 +184,7 @@ class _Gdi:
 
 
 class ScreenGrabber:
-    CACHE_S = 0.12   # 아주 짧은 시간 안의 같은 요청은 같은 그림으로
+    CACHE_S = 0.04   # 거의 동시에 온 같은 요청만 같은 그림으로(연속으로 받는 태블릿에는 매번 새 그림)
 
     def __init__(self, mock: bool = False):
         self.mock = mock
@@ -200,12 +201,12 @@ class ScreenGrabber:
         elif not mock:
             self.error = "Windows에서만 쓸 수 있습니다"
 
-    def grab(self, mon: dict, max_w: int, quality: int = 70) -> dict:
+    def grab(self, mon: dict, max_w: int, quality: int = 70, fast: bool = False) -> dict:
         """mon: {left, top, width, height}. 돌려줌: {ok, data, ctype, sig, width, height} 또는 {ok: False, error}."""
         w, h = int(mon["width"]), int(mon["height"])
         ow = max(160, min(w, int(max_w or w)))
         oh = max(90, round(ow * h / w))
-        key = (mon["left"], mon["top"], w, h, ow, quality)
+        key = (mon["left"], mon["top"], w, h, ow, quality, fast)
         if not self._lock.acquire(timeout=2):
             return {"ok": False, "error": "화면 따기가 밀려 있습니다"}
         try:
@@ -216,7 +217,7 @@ class ScreenGrabber:
                 if self.mock:
                     data, ctype = _mock_png(), "image/png"
                 elif self._gdi:
-                    data, ctype = self._gdi.grab_jpeg(mon["left"], mon["top"], w, h, ow, oh, quality), "image/jpeg"
+                    data, ctype = self._gdi.grab_jpeg(mon["left"], mon["top"], w, h, ow, oh, quality, fast), "image/jpeg"
                 else:
                     return {"ok": False, "error": self.error or "화면을 딸 수 없습니다"}
                 sig = zlib.crc32(data)
