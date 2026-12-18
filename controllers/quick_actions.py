@@ -10,6 +10,8 @@ config 예:
       {"id": "lock", "label": "화면 잠금", "action": "lock_workstation"},
       {"id": "monitor_off", "label": "모니터 끄기", "action": "monitor_off"}
     ]
+게임: {"id": "ow", "label": "오버워치", "action": "overwatch"}, {"id": "lol", "label": "롤", "action": "league_of_legends"}
+  설치 위치는 레지스트리·Riot 설정 파일에서 찾고, Battle.net / Riot Client로 실행한다.
 """
 from __future__ import annotations
 
@@ -51,6 +53,96 @@ def _show_desktop():
     _key_combo(0x5B, 0x44)  # Win + D (한 번 더 누르면 창이 돌아온다)
 
 
+# ---------- 게임 실행: 설치 위치는 이 PC의 레지스트리·런처 설정에서만 찾는다(API·config로 경로를 받지 않음) ----------
+def _uninstall_location(key_name: str) -> Optional[str]:
+    """Windows '프로그램 제거' 목록의 설치 폴더(키 이름으로 찾음: 표시 이름은 언어마다 다름)."""
+    if not IS_WINDOWS:
+        return None
+    import winreg
+    for root, sub in ((winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
+                      (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+                      (winreg.HKEY_CURRENT_USER, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall")):
+        try:
+            with winreg.OpenKey(root, sub + "\\" + key_name) as k:
+                loc, _ = winreg.QueryValueEx(k, "InstallLocation")
+                if loc:
+                    return str(loc)
+        except OSError:
+            continue
+    return None
+
+
+def _existing(*paths: Optional[str]) -> Optional[str]:
+    for p in paths:
+        if p and os.path.isfile(p):
+            return p
+    return None
+
+
+def battlenet_exe() -> Optional[str]:
+    loc = _uninstall_location("Battle.net")
+    return _existing(os.path.join(loc, "Battle.net.exe") if loc else None,
+                     r"C:\Program Files (x86)\Battle.net\Battle.net.exe")
+
+
+def riot_client_exe() -> Optional[str]:
+    try:
+        import json
+        with open(r"C:\ProgramData\Riot Games\RiotClientInstalls.json", encoding="utf-8") as f:
+            d = json.load(f)
+        rc = d.get("rc_default") or d.get("rc_live")
+    except (OSError, ValueError):
+        rc = None
+    return _existing(rc.replace("/", "\\") if isinstance(rc, str) else None,
+                     r"C:\Riot Games\Riot Client\RiotClientServices.exe")
+
+
+def overwatch_exe() -> Optional[str]:
+    """아이콘을 뽑을 오버워치 실행 파일(실행은 Battle.net으로 한다)."""
+    loc = _uninstall_location("Overwatch")
+    if not loc:
+        return None
+    return _existing(os.path.join(loc, "_retail_", "Overwatch.exe"), os.path.join(loc, "Overwatch Launcher.exe"))
+
+
+def lol_exe() -> Optional[str]:
+    """아이콘을 뽑을 리그 오브 레전드 클라이언트(실행은 Riot Client로 한다)."""
+    try:
+        import json
+        with open(r"C:\ProgramData\Riot Games\RiotClientInstalls.json", encoding="utf-8") as f:
+            d = json.load(f)
+        for folder in (d.get("associated_client") or {}):
+            if "league of legends" in folder.lower():
+                p = _existing(os.path.join(folder.replace("/", "\\"), "LeagueClient.exe"))
+                if p:
+                    return p
+    except (OSError, ValueError):
+        pass
+    return _existing(_uninstall_location("Riot Game league_of_legends.live") and
+                     os.path.join(_uninstall_location("Riot Game league_of_legends.live"), "LeagueClient.exe"))
+
+
+def _spawn(cmdline: str) -> None:
+    import subprocess
+    DETACHED, NEW_GROUP = 0x00000008, 0x00000200   # 대시보드 서버가 꺼져도 게임은 계속 돌게
+    subprocess.Popen(cmdline, creationflags=DETACHED | NEW_GROUP, close_fds=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def _launch_overwatch():
+    exe = battlenet_exe()
+    if not exe:
+        raise FileNotFoundError("Battle.net을 찾지 못했습니다")
+    _spawn(f'"{exe}" --exec="launch Pro"')   # Pro = Battle.net의 오버워치 제품 코드
+
+
+def _launch_lol():
+    exe = riot_client_exe()
+    if not exe:
+        raise FileNotFoundError("Riot Client를 찾지 못했습니다")
+    _spawn(f'"{exe}" --launch-product=league_of_legends --launch-patchline=live')
+
+
 def _open(target: str) -> Callable[[], None]:
     # 고정된 Windows 기본 프로그램·URI만 연다(ShellExecute). API나 config로 경로를 받지 않는다.
     return lambda: os.startfile(target)  # type: ignore[attr-defined]
@@ -65,6 +157,14 @@ BUILTINS: dict[str, tuple[str, Callable[[], None], bool]] = {
     "file_explorer": ("파일 탐색기", _open("explorer.exe"), False),
     "show_desktop": ("바탕화면 보기", _show_desktop, False),
     "screen_snip": ("화면 캡처", _open("ms-screenclip:"), False),
+    "overwatch": ("오버워치", _launch_overwatch, False),
+    "league_of_legends": ("리그 오브 레전드", _launch_lol, False),
+}
+
+# 버튼에 실행 파일 아이콘을 쓰는 동작: action → (아이콘 캐시 이름, 실행 파일 찾기)
+ICON_EXE: dict[str, tuple[str, Callable[[], Optional[str]]]] = {
+    "overwatch": ("overwatch.exe", overwatch_exe),
+    "league_of_legends": ("leagueclient.exe", lol_exe),
 }
 
 DEFAULT_QUICK_ACTIONS = [
@@ -101,6 +201,18 @@ class QuickActions:
 
     def list(self) -> list[dict]:
         return [{"id": i["id"], "label": i["label"], "icon": i["icon"], "confirm": i["confirm"]} for i in self.items]
+
+    def icon_sources(self) -> dict[str, tuple[str, Optional[str]]]:
+        """항목 id → (아이콘 캐시 이름, 실행 파일 경로). 경로는 서버 안에서만 쓰고 화면에는 보내지 않는다."""
+        out = {}
+        for i in self.items:
+            src = ICON_EXE.get(i["action"])
+            if src and not self.mock:
+                try:
+                    out[i["id"]] = (src[0], src[1]())
+                except Exception:
+                    out[i["id"]] = (src[0], None)
+        return out
 
     def run(self, item_id: str) -> dict:
         it = next((i for i in self.items if i["id"] == item_id), None)

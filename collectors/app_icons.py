@@ -149,8 +149,8 @@ class IconCache:
         self._thread: Optional[threading.Thread] = None
 
     # ---- 조회 ----
-    def lookup(self, name: Optional[str], pid: Optional[int] = None) -> Optional[str]:
-        """아이콘이 준비돼 있으면 키, 아니면 None(pid가 있으면 추출을 예약)."""
+    def lookup(self, name: Optional[str], pid=None) -> Optional[str]:
+        """아이콘이 준비돼 있으면 키, 아니면 None(pid 또는 실행 파일 경로(str)가 있으면 추출을 예약)."""
         if not self.enabled or not name:
             return None
         key = icon_key(name)
@@ -165,7 +165,7 @@ class IconCache:
             if pid is None or key in self._pending:
                 return None
             self._pending.add(key)
-        self._q.put((key, name, int(pid)))
+        self._q.put((key, name, pid if isinstance(pid, str) else int(pid)))
         self._ensure_thread()
         return None
 
@@ -193,10 +193,10 @@ class IconCache:
             self._thread = threading.Thread(target=self._worker, name="app-icons", daemon=True)
             self._thread.start()
 
-    def resolve_now(self, key: str, name: str, pid: int) -> Optional[bytes]:
+    def resolve_now(self, key: str, name: str, pid) -> Optional[bytes]:
         png = None
         try:
-            path = self._path_of(pid)
+            path = pid if isinstance(pid, str) else self._path_of(pid)
             png = self._extract(path) if path else None
         except Exception as e:
             log.debug("아이콘 추출 실패 %s: %s", name, e)

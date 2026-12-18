@@ -564,6 +564,15 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
             out["reentry_card"] = recorder.pending_card()
     app.state.badge_hooks.append(_reentry_badge)
 
+    quick_icon_src = quick.icon_sources()   # 게임 버튼 아이콘(실행 파일에서 추출, 외부 로고 없음)
+
+    def _quick_list() -> list[dict]:
+        out = []
+        for q in quick.list():
+            src = quick_icon_src.get(q["id"])
+            out.append({**q, "app_icon": icons.lookup(src[0], src[1]) if src and src[1] else None})
+        return out
+
     # ---- 5번 페이지: 카카오톡 채팅창 보기 ----
     @app.get("/api/kakao")
     def kakao_list():
@@ -684,7 +693,7 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
             "sampled_at": snap.get("sampled_at"),
             **_audio_parts(errors),
             "media": media_st,
-            "quick_actions": quick.list(),
+            "quick_actions": _quick_list(),
             "ai_usage": _safe(ai.get, errors, "ai_usage"),
             "ai_providers": _safe(providers.get, errors, "ai_providers") or [],
             "ai_widget": _safe(ai_widget.get, errors, "ai_widget"),

@@ -211,6 +211,8 @@
     font-size: var(--fs-s); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; text-align: center; line-height: 1.15; }
   .qa button:active { filter: brightness(1.25); }
   .qa button svg { width: clamp(18px, 2.8vh, 28px); height: clamp(18px, 2.8vh, 28px); flex: none; }
+  .qa button > span:not(.x2) { word-break: keep-all; line-height: 1.2; }   /* 긴 이름은 낱말 단위로 줄바꿈(한 글자만 넘어가지 않게) */
+  .qa button .qaico { width: clamp(22px, 3.4vh, 34px); height: clamp(22px, 3.4vh, 34px); flex: none; object-fit: contain; border-radius: 6px; }
   .qa button .x2 { position: absolute; top: 4px; right: 6px; font-size: 10px; font-weight: 700; color: var(--dim); }
   .qa button.arm { background: #3d3218; border-color: var(--warn); color: var(--warn); font-weight: 700; }
 
@@ -1069,6 +1071,8 @@ document.querySelectorAll("[data-media]").forEach(b => b.onclick = async () => {
 const SVG = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 const QA_ICON = {
   lock_workstation: SVG('<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>'),
+  overwatch: SVG('<circle cx="12" cy="12" r="9"/><path d="M8 9l2 7M16 9l-2 7M12 7v6"/>'),
+  league_of_legends: SVG('<path d="M5 3h6v15h8v3H5z"/>'),
   monitor_off: SVG('<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4M3 3l18 14"/>'),
   task_manager: SVG('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M6 13h3l2-4 2 7 2-3h3"/>'),
   file_explorer: SVG('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'),
@@ -1083,6 +1087,11 @@ function renderQuick(list) {
   if (!list?.length) { box.replaceChildren(el("span", "sub", "config.json quick_actions 없음")); return; }
   box.replaceChildren(...list.map(q => {
     const b = el("button"); b.innerHTML = QA_ICON[q.icon] || "";
+    if (q.app_icon) {   // 게임 등: 이 PC의 실행 파일에서 뽑은 아이콘
+      const img = el("img", "qaico"); img.alt = ""; img.src = "/api/icon/" + encodeURIComponent(q.app_icon);
+      img.onerror = () => img.remove();
+      b.replaceChildren(img);
+    }
     const label = el("span", null, q.label); b.append(label);
     if (q.confirm) { b.append(el("span", "x2", "×2")); b.title = "3초 안에 한 번 더 눌러야 실행"; }
     let armTimer = null;
