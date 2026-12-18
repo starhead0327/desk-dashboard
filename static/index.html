@@ -1100,7 +1100,7 @@ function renderQuick(list) {
     }
     const label = el("span", null, q.label); b.append(label);
     b.title = q.label; b.setAttribute("aria-label", q.label);
-    if (q.confirm) { b.append(el("span", "x2", "×2")); b.title = "3초 안에 한 번 더 눌러야 실행"; }
+    if (q.confirm) { b.append(el("span", "x2", "×2")); b.title = q.label + " (3초 안에 한 번 더 눌러야 실행)"; }
     let armTimer = null;
     const run = async () => {
       const r = await api("/api/quick/" + encodeURIComponent(q.id), {});
