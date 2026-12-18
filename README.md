@@ -68,7 +68,8 @@ USB(`adb reverse`) 접속도 지원합니다.
 | CPU | 사용률, 60초 추세선(카드의 약 1/3), 코어별 막대, 온도, 상위 사용 앱 2개 |
 | GPU | 어댑터별 두 칸(이름은 실제 어댑터 이름에서 제조사 접두어만 뗀 것): 사용률, 추세선, VRAM, 전력, 온도, 상위 사용 앱 2개 |
 | 메모리 | 사용량, 작은 60초 추세선, 여유·스왑 막대, 메모리 상위 앱 3개 |
-| 네트워크·디스크 | 받기/보내기 속도와 60초 추세선, 디스크 읽기·쓰기 속도, C: 남은 공간 |
+| 네트워크 | 지금 쓰는 연결이 Wi-Fi인지 이더넷인지(아이콘·칩), 받기/보내기 속도와 60초 추세선, 연결 속도(예: 1 Gbps)와 어댑터 이름. 속도는 그 연결만 셉니다(Hamachi·WSL 같은 가상 어댑터 제외) |
+| 디스크 | 고정 드라이브(C:, D: …)마다 남은 용량·막대·전체 용량·여유 비율, 디스크 읽기·쓰기 속도. 여유가 기준 미만인 드라이브는 빨간색 |
 | 프로세스 | 앱 아이콘(없으면 이름 첫 글자 배지), 종합 부하·CPU·메모리·GPU·디스크 정렬 탭, 원인 배지, 앱별 묶기. 탭하면 상세(60초 차트) + 2단계 종료 |
 
 CPU·GPU·메모리 카드를 누르면 **리소스별 상세** 창이 열립니다: 전체 프로세스를 값 내림차순 막대 표로,
@@ -499,7 +500,7 @@ Claude Code 훅은 PC 안(127.0.0.1)으로만 보냅니다. 활동 기록, Claud
 
 | 메서드 | 경로 | 본문 | 설명 |
 |---|---|---|---|
-| GET | `/api/state?proc_sort=load&proc_group=true&proc_limit=12` | – | 전체 상태(센서 없으면 `null`, 오류는 `errors`). 정렬: `load`/`cpu`/`memory`/`gpu`/`disk` |
+| GET | `/api/state?proc_sort=load&proc_group=true&proc_limit=12` | – | 전체 상태(센서 없으면 `null`, 오류는 `errors`). 정렬: `load`/`cpu`/`memory`/`gpu`/`disk`. `net`(연결 종류·연결 속도), `disks`(드라이브별 용량) 포함 |
 | GET | `/api/breakdown/{cpu\|gpu\|ram}?group=true&gpu=<luid>` | – | 리소스별 전체 프로세스 + 나머지 합계 + 60초 추세 (모달이 열려 있을 때만 호출) |
 | POST | `/api/mic/mute` | `{"muted": true/false}` 또는 생략(토글) | 마이크 음소거 |
 | POST | `/api/audio/output` | `{"id": "<장치 id>"}` | 기본 출력 장치 전환 |
@@ -552,7 +553,8 @@ $env:DASHBOARD_REAL_TESTS="1"; .\.venv\Scripts\python -m pytest -q tests/test_re
 | `audio.nircmd_path` | `""` | pycaw 실패 시 쓸 nircmd 경로(없으면 PATH 검색) |
 | `process.top_n`, `process.kill_blocklist` | `8`, … | 목록 개수, 추가 차단 항목 |
 | `ai_usage.*` | `file`, `ai_usage.json` | AI 사용량 어댑터 |
-| `disk_path` | `C:\\` | 남은 공간을 표시할 드라이브 |
+| `disk_path` | `C:\\` | 기본 드라이브(공간 부족 경고 id `disk_free`) |
+| `disk_paths` | (없음) | 디스크 카드에 보일 드라이브 목록(예: `["C:\\", "D:\\"]`). 없으면 Windows 고정 디스크를 모두(최대 4개) |
 | `load_score.weights` | cpu 0.4, memory 0.2, gpu 0.3, disk 0.1 | 종합 부하 가중치(합이 1이 되게 자동 정규화) |
 | `load_score.smooth_seconds`, `disk_ref_mbps`, `badges` | `5`, `50`, … | 이동평균 구간, 디스크 100% 기준, 원인 배지 기준 |
 | `alerts.*` | CPU·GPU 85℃, RAM 90%, C: 10% 미만, 프로세스 CPU 50% 30초 | 경고 기준(`enabled: false`로 끔) |

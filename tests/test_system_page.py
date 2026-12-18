@@ -111,6 +111,92 @@ def test_pair_not_in_lan_mode(cfg, fake_ips):
         assert c.get("/api/pair").status_code == 404
 
 
+# ---------------- 네트워크·디스크 카드 분리 ----------------
+def test_state_has_net_and_disks(client):
+    st = client.get("/api/state").json()
+    assert st["net"]["type"] in ("wifi", "ethernet", "mobile", "other") and st["net"]["connected"] is True
+    assert [d["path"] for d in st["disks"]] == ["C:", "D:"]
+    assert all({"free_gb", "total_gb", "used_pct"} <= set(d) for d in st["disks"])
+
+
+def test_disk_alert_per_drive():
+    from collectors.alerts import AlertEngine
+    e = AlertEngine({"disk_free_pct": 10})
+    c = {"path": "C:", "free_pct": 50}
+    disks = [c, {"path": "D:", "free_pct": 4}]
+    a = e.evaluate(cpu=None, gpus=[], ram=None, disk=c, rows=[], now=0, disks=disks)
+    assert [(x["id"], x["card"], x["path"]) for x in a] == [("disk_free:D:", "disk", "D:")]
+    a = e.evaluate(cpu=None, gpus=[], ram=None, disk={"path": "C:", "free_pct": 3}, rows=[], now=0,
+                   disks=[{"path": "C:", "free_pct": 3}])
+    assert [x["id"] for x in a] == ["disk_free"]  # 기본 드라이브는 예전 id 그대로, 중복 없음
+    # disk_path가 하위 폴더(D:\data)여도 같은 드라이브(D:)는 한 번만, 화면 표시용 path는 드라이브 문자
+    a = e.evaluate(cpu=None, gpus=[], ram=None, disk={"path": "D:\\data", "free_pct": 3}, rows=[], now=0,
+                   disks=[{"path": "C:", "free_pct": 50}, {"path": "D:", "free_pct": 3}])
+    assert [(x["id"], x["path"]) for x in a] == [("disk_free", "D:")]
+
+
+def test_read_disks_with_paths(tmp_path):
+    from collectors.system_stats import read_disks
+    out = read_disks([str(tmp_path), str(tmp_path)])
+    assert len(out) == 1 and out[0]["total_gb"] > 0 and "label" in out[0]
+
+
+@pytest.mark.parametrize("name,kind", [("Wi-Fi", "wifi"), ("WLAN 2", "wifi"), ("이더넷 2", "ethernet"),
+                                       ("Ethernet", "ethernet"), ("enp3s0", "ethernet"), ("Hamachi", "other")])
+def test_guess_net_type(name, kind):
+    from collectors.netinfo import guess_type
+    assert guess_type(name) == kind
+
+
+def test_read_network_uses_adapter_type(monkeypatch):
+    from collectors import netinfo
+    monkeypatch.setattr(netinfo, "primary_ipv4", lambda: "192.168.35.85")
+    monkeypatch.setattr(netinfo, "iface_of", lambda ip: "이더넷 2")
+    monkeypatch.setattr(netinfo, "windows_adapters", lambda: {
+        "이더넷 2": {"if_type": 71, "description": "Some Adapter", "rx_bps": 866_700_000, "tx_bps": 1}})
+    n = netinfo.read_network()
+    assert n == {"connected": True, "type": "wifi", "name": "이더넷 2", "adapter": "Some Adapter",
+                 "link_mbps": 866.7, "iface": "이더넷 2"}  # 이름보다 Windows가 알려 준 종류(71 = Wi-Fi)를 믿는다
+    monkeypatch.setattr(netinfo, "iface_of", lambda ip: None)
+    assert netinfo.read_network()["connected"] is False
+
+
+def test_io_sampler_counts_only_active_iface(monkeypatch):
+    from types import SimpleNamespace as NS
+    from collectors import system_stats as ss
+    seq = iter([100, 1100])
+    per = {"eth": NS(bytes_sent=0, bytes_recv=0), "vpn": NS(bytes_sent=0, bytes_recv=10**9)}
+
+    def pernic(pernic=False):
+        v = next(seq, 2100)
+        per["eth"] = NS(bytes_sent=v, bytes_recv=v * 2)
+        return per if pernic else NS(bytes_sent=10**12, bytes_recv=10**12)
+    monkeypatch.setattr(ss.psutil, "net_io_counters", pernic)
+    monkeypatch.setattr(ss.psutil, "disk_io_counters", lambda: None)
+    t = iter([0.0, 1.0])
+    monkeypatch.setattr(ss.time, "perf_counter", lambda: next(t))
+    s = ss.IoSampler()
+    assert s.sample("eth")["net_up_bps"] is None
+    r = s.sample("eth")
+    assert r["net_up_bps"] == 1000 and r["net_down_bps"] == 2000
+
+
+def test_io_sampler_iface_change_keeps_disk_rate(monkeypatch):
+    from types import SimpleNamespace as NS
+    from collectors import system_stats as ss
+    disk = iter([NS(read_bytes=0, write_bytes=0), NS(read_bytes=500, write_bytes=100), NS(read_bytes=1500, write_bytes=300)])
+    monkeypatch.setattr(ss.psutil, "disk_io_counters", lambda: next(disk))
+    monkeypatch.setattr(ss.psutil, "net_io_counters", lambda pernic=False: {"eth": NS(bytes_sent=1, bytes_recv=1)} if pernic else None)
+    t = iter([0.0, 1.0, 2.0])
+    monkeypatch.setattr(ss.time, "perf_counter", lambda: next(t))
+    s = ss.IoSampler()
+    s.sample("eth")
+    r = s.sample("wifi")  # 연결이 사라짐/바뀜 → 네트워크는 null, 디스크는 그대로 계산
+    assert r["net_up_bps"] is None and r["disk_read_bps"] == 500 and r["disk_write_bps"] == 100
+    r = s.sample("eth")  # 바뀐 직후 틱은 기준점
+    assert r["net_up_bps"] is None and r["disk_read_bps"] == 1000
+
+
 def test_qr_matrix_structure():
     import qr
     for text, ver in (("hi", 1), ("http://192.168.35.85:8000/?token=" + "x" * 43, 5), ("y" * 213, 10)):

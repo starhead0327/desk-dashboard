@@ -1,6 +1,7 @@
 """경고 판정 (순수 로직). 기준값은 config.json의 alerts에서 바꾼다."""
 from __future__ import annotations
 
+import ntpath
 from typing import Any, Optional
 
 DEFAULT_ALERTS = {
@@ -24,7 +25,7 @@ class AlertEngine:
         self._since: dict[tuple[int, str], float] = {}
 
     def evaluate(self, *, cpu: Optional[dict], gpus: list[dict], ram: Optional[dict], disk: Optional[dict],
-                 rows: list[dict], now: float) -> list[dict[str, Any]]:
+                 rows: list[dict], now: float, disks: Optional[list[dict]] = None) -> list[dict[str, Any]]:
         c = self.cfg
         if not c.get("enabled", True):
             return []
@@ -45,10 +46,19 @@ class AlertEngine:
             alerts.append({"id": "ram", "card": "ram", "title": "메모리 부족",
                            "detail": f"사용률 {ru:.0f}% (기준 {c['ram_pct']}%)",
                            "target": {"type": "breakdown", "kind": "ram"}})
-        fp = _num((disk or {}).get("free_pct"))
-        if fp is not None and fp < c["disk_free_pct"]:
-            alerts.append({"id": "disk_free", "card": "io", "title": f"{(disk or {}).get('path', 'C:')} 공간 부족",
-                           "detail": f"남은 공간 {fp:.0f}% (기준 {c['disk_free_pct']}% 미만)", "target": None})
+        # 기본 드라이브(disk_path)는 id "disk_free", 그 밖의 드라이브(D: 등)는 "disk_free:D:"
+        def drive(p):  # "D:\\data" → "D:" (같은 드라이브면 경고 한 번만)
+            p = str(p or "")
+            return (ntpath.splitdrive(p)[0] or p).upper()
+        main = drive((disk or {}).get("path")) if disk else None
+        drives = ([disk] if disk else []) + [d for d in (disks or []) if d and drive(d.get("path")) != main]
+        for i, d in enumerate(drives):
+            fp = _num(d.get("free_pct"))
+            if fp is not None and fp < c["disk_free_pct"]:
+                path = d.get("path") or "C:"
+                alerts.append({"id": "disk_free" if (i == 0 and disk) else f"disk_free:{path}", "card": "disk",
+                               "path": drive(path), "title": f"{path} 공간 부족",
+                               "detail": f"남은 공간 {fp:.0f}% (기준 {c['disk_free_pct']}% 미만)", "target": None})
 
         # 단일 프로세스 CPU 지속 과부하 (이동평균 기준이라 잠깐 내려가도 바로 끊기지 않음)
         hot = set()

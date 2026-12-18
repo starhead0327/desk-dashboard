@@ -621,6 +621,8 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
             "battery": snap.get("battery"),
             "io": snap.get("io"),
             "disk": snap.get("disk"),
+            "disks": snap.get("disks") or [],
+            "net": snap.get("net"),
             "processes": procs_view if procs_view is not None else (snap.get("processes") or []),
             "process_sort": proc_sort if proc_sort in SORT_KEYS else "load",
             "process_group": proc_group,
