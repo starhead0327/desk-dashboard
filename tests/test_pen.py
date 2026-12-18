@@ -111,3 +111,22 @@ def test_closed_rejects_input():
     p.close()
     assert not p._contact and p.on is False
     assert p.feed(0, [[0.5, 0.5, 0.5, 0, 0, F_RANGE | F_CONTACT]])["ok"] is False
+
+
+def test_screen_background():
+    with TestClient(_app()) as c:
+        assert c.get("/api/pen/screen").status_code == 403          # 꺼져 있으면 화면도 안 줌
+    with TestClient(_app(pen={"enabled": True})) as c:
+        r = c.get("/api/pen/screen?mon=1&w=800")
+        assert r.status_code == 200 and r.headers["content-type"].startswith("image/")
+        assert r.headers["cache-control"] == "no-store"
+        sig = r.headers["x-shot-sig"]
+        assert c.get(f"/api/pen/screen?since={sig}").status_code == 204   # 바뀐 게 없으면 그림 없이
+        assert c.get("/api/pen/screen?w=50").status_code == 422
+
+
+def test_screen_needs_token_in_lan_mode():
+    with TestClient(_app(lan_mode=True, api_token="tok", pen={"enabled": True})) as c:
+        assert c.get("/api/pen/screen").status_code == 401
+        assert c.get("/api/pen").status_code == 401
+        assert c.get("/api/pen/screen", headers={"X-API-Token": "tok"}).status_code == 200

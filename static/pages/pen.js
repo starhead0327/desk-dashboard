@@ -1,19 +1,23 @@
 // 6번 페이지: 펜 패드 — 태블릿 펜을 PC의 펜 입력으로(와콤 펜 태블릿처럼 PC 모니터를 보며 그린다)
 // 패드 전체가 고른 모니터 전체에 대응한다(절대 좌표). 필압·기울기·옆 버튼을 보낸다. 손바닥(손가락 터치)은 무시.
 // 보내는 방식: 움직임을 모았다가 요청 하나씩(앞 요청이 끝나면 바로 다음 묶음). 펜이 닿아 있는 동안은 0.12초마다 신호.
+// 배경: 고른 모니터의 화면을 초당 약 4–5장 받아 깐다(바뀐 게 없으면 서버가 204). 그림은 메모리(blob URL)에만.
 (function () {
   const KEY = "dd_pen";
   const saved = (() => { try { return JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (_) { return {}; } })();
   const S = {
     mon: Number.isInteger(saved.mon) ? saved.mon : 0,
     touch: !!saved.touch,          // 손가락도 입력(펜이 없는 태블릿용, 필압 없음)
+    scr: saved.scr !== false,      // PC 화면을 배경으로 보기(기본 켬)
+    frame: { url: "", sig: null, gen: 0, fails: 0 },
     st: null,                      // /api/pen 상태
     active: false,
     q: [], inflight: false, rtt: 0, lastPush: 0, last: null, lastReal: 0,
     pid: null, con: false, rng: false, off: false, err: "",
     ink: [], raf: 0, hover: null, hb: 0,
   };
-  const save = () => localStorage.setItem(KEY, JSON.stringify({ mon: S.mon, touch: S.touch }));
+  const save = () => localStorage.setItem(KEY, JSON.stringify({ mon: S.mon, touch: S.touch, scr: S.scr }));
+  const sleep = (ms) => new Promise(r => setTimeout(r, ms));
   const F_RANGE = 1, F_CONTACT = 2, F_BARREL = 4, F_ERASER = 8;
 
   function mount(sec) {
@@ -23,17 +27,20 @@
           <h2>펜 패드</h2>
           <span class="pn-state" id="pnState">확인 중…</span>
           <div class="pn-seg" id="pnMon" role="group" aria-label="모니터"></div>
+          <label class="pn-chk"><input type="checkbox" id="pnScr"> PC 화면 보기</label>
           <label class="pn-chk"><input type="checkbox" id="pnTouch"> 손가락도 입력</label>
           <span class="sp"></span>
           <button type="button" class="pn-btn" id="pnFull">전체 화면</button>
           <button type="button" class="pn-btn pri" id="pnPower" hidden></button>
         </section>
         <div class="pn-pad noswipe" id="pnPad">
-          <div class="pn-area" id="pnArea"><canvas id="pnInk"></canvas><div class="pn-msg" id="pnMsg"></div></div>
+          <div class="pn-area" id="pnArea"><img id="pnImg" alt="" draggable="false" hidden><canvas id="pnInk"></canvas><div class="pn-msg" id="pnMsg"></div></div>
         </div>
       </div>`;
     $("pnTouch").checked = S.touch;
     $("pnTouch").onchange = (e) => { S.touch = e.target.checked; save(); };
+    $("pnScr").checked = S.scr;
+    $("pnScr").onchange = (e) => { S.scr = e.target.checked; save(); if (!S.scr) clearFrame(); paint(); };
     $("pnFull").onclick = toggleFull;
     $("pnPower").onclick = power;
     const pad = $("pnPad");
@@ -98,7 +105,7 @@
     S.rng = true; S.lastReal = performance.now();
     const list = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
     for (const c of (list.length ? list : [e])) { const ev = point(c, flags(e)); push(ev); if (S.con) ink(ev); }
-    if (!S.con) { S.hover = S.last; drawInk(); }
+    S.hover = S.last; if (!S.raf) S.raf = requestAnimationFrame(drawInk);   // 펜 끝 위치 점(닿아 있을 때도)
   }
   function onUp(e) {
     if (e.pointerId !== S.pid || !S.con) return;
@@ -160,7 +167,11 @@
       g.lineWidth = (1 + s.p * 5) * (window.devicePixelRatio || 1);
       g.beginPath(); g.moveTo(s.x0 * W, s.y0 * H); g.lineTo(s.x1 * W, s.y1 * H); g.stroke();
     }
-    if (S.hover) { g.fillStyle = "rgba(255,255,255,.7)"; g.beginPath(); g.arc(S.hover[0] * W, S.hover[1] * H, 4 * (window.devicePixelRatio || 1), 0, 7); g.fill(); }
+    if (S.hover) {   // 펜 끝 위치(화면 그림 위에서도 보이게 흰 점 + 어두운 테두리)
+      const d = window.devicePixelRatio || 1;
+      g.lineWidth = 2 * d; g.strokeStyle = "rgba(0,0,0,.75)"; g.fillStyle = "rgba(255,255,255,.9)";
+      g.beginPath(); g.arc(S.hover[0] * W, S.hover[1] * H, 5 * d, 0, 7); g.fill(); g.stroke();
+    }
     if (S.ink.length) S.raf = requestAnimationFrame(drawInk);
   }
 
@@ -188,7 +199,7 @@
       seg.replaceChildren(...ms.map((m, i) => {
         const b = el("button", i === S.mon ? "on" : "", `모니터 ${i + 1}${m.primary ? "(주)" : ""}`);
         b.type = "button"; b.title = `${m.width}×${m.height}`;
-        b.onclick = () => { leave(); S.mon = i; save(); paint(); fitArea(); };
+        b.onclick = () => { leave(); S.mon = i; save(); clearFrame(); paint(); fitArea(); };
         return b;
       }));
       fitArea();
@@ -206,7 +217,7 @@
       else if (st && !st.on) t = st.local
         ? "펜 입력이 꺼져 있습니다. 위의 '펜 입력 켜기'를 누르면 태블릿에서 이 PC에 펜으로 입력할 수 있습니다."
         : "펜 입력이 꺼져 있습니다. PC에서 대시보드(localhost:8000)의 펜 패드 페이지에서 켜거나, config.json에 \"pen\": {\"enabled\": true}를 넣으세요.";
-      else if (st && !S.ink.length && !S.con) t = "이 칸 전체가 PC 모니터 전체에 대응합니다. PC 화면을 보면서 펜을 대세요.";
+      else if (st && !S.frame.url && !S.ink.length && !S.con) t = S.scr ? "PC 화면을 불러오는 중…" : "이 칸 전체가 PC 모니터 전체에 대응합니다. PC 화면을 보면서 펜을 대세요.";
       msg.textContent = t;
       msg.classList.toggle("warn", !!(st && !st.on));
     }
@@ -219,6 +230,44 @@
   function toggleFull() {
     if (document.fullscreenElement) document.exitFullscreen?.();
     else document.documentElement.requestFullscreen?.().catch(() => toast("전체 화면을 쓸 수 없습니다", true));
+  }
+
+  // ---------- PC 화면 배경 ----------
+  function clearFrame() {
+    const img = $("pnImg");
+    if (img) { img.hidden = true; img.removeAttribute("src"); }
+    if (S.frame.url) URL.revokeObjectURL(S.frame.url);
+    S.frame.url = ""; S.frame.sig = null;
+  }
+  async function fetchFrame() {
+    const area = $("pnArea"), img = $("pnImg"); if (!area || !img) return;
+    const m = curMon(), dpr = window.devicePixelRatio || 1;
+    const w = Math.max(160, Math.min(m.width || 2560, Math.round(area.clientWidth * dpr)));
+    const q = `?mon=${S.mon}&w=${w}` + (S.frame.sig != null ? `&since=${S.frame.sig}` : "");
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 5000);
+    try {
+      const r = await fetch("/api/pen/screen" + q, { headers: token() ? { "X-API-Token": token() } : {}, cache: "no-store", signal: ctl.signal });
+      if (r.status === 204) { S.frame.fails = 0; return; }
+      if (!r.ok) { S.frame.fails++; return; }
+      const sig = r.headers.get("X-Shot-Sig");
+      const url = URL.createObjectURL(await r.blob());
+      if (!S.scr) { URL.revokeObjectURL(url); return; }
+      const old = S.frame.url;
+      img.onload = () => { if (old) URL.revokeObjectURL(old); };
+      img.src = url; img.hidden = false;
+      S.frame.url = url; S.frame.sig = sig != null ? +sig : null; S.frame.fails = 0;
+      if ($("pnMsg")?.textContent) paint();
+    } catch (_) { S.frame.fails++; }
+    finally { clearTimeout(t); }
+  }
+  async function frameLoop(gen) {
+    while (S.active && S.frame.gen === gen) {
+      if (!S.scr || !S.st?.on || document.hidden) { await sleep(400); continue; }
+      const t0 = performance.now();
+      await fetchFrame();
+      const wait = S.frame.fails ? Math.min(3000, 400 * S.frame.fails) : Math.max(40, 220 - (performance.now() - t0));
+      await sleep(wait);
+    }
   }
 
   const loop = DD.loop(async () => {
@@ -238,6 +287,6 @@
   document.addEventListener("visibilitychange", () => { if (document.hidden && S.active) leave(); });
 
   DD.register({ id: "pen", title: "펜 패드", mount,
-    start() { S.active = true; S.hb = setInterval(heartbeat, 60); loop.start(); },
-    stop() { leave(); S.active = false; clearInterval(S.hb); loop.stop(); } });
+    start() { document.body.classList.add("pen-on"); S.active = true; S.hb = setInterval(heartbeat, 60); loop.start(); frameLoop(++S.frame.gen); },
+    stop() { document.body.classList.remove("pen-on"); leave(); S.active = false; S.frame.gen++; clearInterval(S.hb); loop.stop(); } });
 })();

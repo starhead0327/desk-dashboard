@@ -658,7 +658,7 @@ async function api(path, body) {
     if (r.status === 401) {
       if (body !== undefined) openToken();
       else { data.error = "토큰이 필요합니다 · 왼쪽 아래 '토큰 입력 필요'를 눌러 입력하세요"; $("tokenFab").hidden = false; }
-    } else if (r.ok && body === undefined && /^\/api\/(reentry|schedule|tasks|claude|kakao)/.test(path)) $("tokenFab").hidden = true;
+    } else if (r.ok && body === undefined && /^\/api\/(reentry|schedule|tasks|claude|kakao|pen)/.test(path)) $("tokenFab").hidden = true;
     return { ok: r.ok && data.ok !== false, status: r.status, data };
   } catch (e) {
     return { ok: false, status: 0, data: { error: "서버에 연결할 수 없습니다" } };

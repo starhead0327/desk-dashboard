@@ -36,6 +36,7 @@ from collectors.claude_sessions import ClaudeSessions
 from collectors import llm
 from collectors.google_workspace import GoogleWorkspace
 from collectors.kakao import KakaoService
+from collectors.screen import ScreenGrabber
 from collectors.process_rank import SORT_KEYS, top_apps
 from collectors.system_stats import MockProcessStore, SystemSampler
 from collectors.widgets import WidgetService
@@ -101,7 +102,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
 }
 
 # LAN 모드에서 조회(GET)에도 토큰을 요구하는 개인 정보 API(창 제목·일정·할 일·Claude 요청문)
-PRIVATE_GET_PREFIXES = ("/api/reentry", "/api/schedule", "/api/tasks", "/api/claude/sessions", "/api/kakao")
+PRIVATE_GET_PREFIXES = ("/api/reentry", "/api/schedule", "/api/tasks", "/api/claude/sessions", "/api/kakao", "/api/pen")
 
 LOCAL_HOSTS = {"127.0.0.1", "::1", "localhost"}
 ICON_KEY_RE = re.compile(r"^[0-9a-f]{12}$")
@@ -342,6 +343,7 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
     kakao = KakaoService(cfg.get("kakao") or {}, mock=mock,
                          recent_path=data_dir / "kakao_recent.json" if data_dir else None)
     pen = PenInput(cfg.get("pen") or {}, mock=mock)
+    screen = ScreenGrabber(mock=mock)
     # 프로세스 아이콘 캐시(실행 파일에서 추출). mock 모드·비 Windows에서는 끄고 이름 첫 글자 배지로 표시
     icons = IconCache(data_dir / "icons" if data_dir else None, enabled=ICONS_SUPPORTED and not mock)
     for e in quick.errors:
@@ -636,6 +638,25 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
             return JSONResponse({"ok": False, "off": True, "error": "펜 입력이 꺼져 있습니다(PC에서 켜 주세요)"}, status_code=403)
         r = pen.feed(body.mon, body.ev)
         return JSONResponse(r, status_code=200 if r.get("ok") else 503)
+
+    @app.get("/api/pen/screen")
+    def pen_screen(mon: int = Query(0, ge=0, le=15), w: int = Query(1600, ge=160, le=7680),
+                   since: Optional[int] = Query(None, ge=0)):
+        """펜 패드 배경: 고른 모니터 화면(JPEG). 펜 입력이 켜져 있을 때만. 저장·캐시하지 않는다(no-store).
+        since가 지금 그림 서명과 같으면 204(그림 없이)."""
+        hdr = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+        if not pen.on:
+            return JSONResponse({"ok": False, "off": True, "error": "펜 입력이 꺼져 있습니다"}, status_code=403, headers=hdr)
+        mons = pen.monitors()
+        if not mons:
+            return JSONResponse({"ok": False, "error": "모니터를 찾지 못했습니다"}, status_code=503, headers=hdr)
+        r = screen.grab(mons[mon] if mon < len(mons) else mons[0], w)
+        if not r.get("ok"):
+            return JSONResponse({"ok": False, "error": r.get("error") or "화면을 따지 못했습니다"}, status_code=503, headers=hdr)
+        hdr["X-Shot-Sig"] = str(r["sig"])
+        if since is not None and since == r["sig"]:
+            return Response(status_code=204, headers=hdr)
+        return Response(r["data"], media_type=r["ctype"], headers=hdr)
 
     @app.post("/api/pen/power")
     def pen_power(request: Request, body: PenPowerIn):
