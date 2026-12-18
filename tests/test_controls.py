@@ -98,6 +98,20 @@ def test_game_quick_actions_are_builtins():
     assert q.run("ow")["ok"] and q.icon_sources() == {}   # mock: 실행·아이콘 추출 안 함
 
 
+def test_discord_quick_action(tmp_path, monkeypatch):
+    from controllers import quick_actions as qa
+    assert qa.BUILTINS["discord"][0] == "디스코드" and qa.BUILTINS["discord"][2] is False
+    assert "discord" in qa.ICON_EXE
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    assert qa.discord_exe() is None                       # 설치 안 됨
+    (tmp_path / "Discord").mkdir(); (tmp_path / "Discord" / "Discord.exe").write_bytes(b"MZ")
+    assert qa.discord_exe() == str(tmp_path / "Discord" / "Discord.exe")
+    calls = []
+    monkeypatch.setattr(qa, "_spawn", lambda exe, args: calls.append((exe, args)))
+    qa._launch_discord()
+    assert calls == [(str(tmp_path / "Discord" / "Discord.exe"), "")]   # 시작 메뉴 바로가기와 같은 실행
+
+
 def test_game_launch_env_has_no_secrets(monkeypatch):
     from controllers import quick_actions as qa
     monkeypatch.setenv("ANTHROPIC_API_KEY", "x"); monkeypatch.setenv("OPENWEATHER_API_KEY", "y")

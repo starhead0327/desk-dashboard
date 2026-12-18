@@ -122,6 +122,18 @@ def lol_exe() -> Optional[str]:
     return _existing(os.path.join(loc, "LeagueClient.exe") if loc else None)
 
 
+def discord_exe() -> Optional[str]:
+    """디스코드 실행 파일(사용자별 설치: %LOCALAPPDATA%\\Discord). 시작 메뉴 바로가기와 같은 파일."""
+    base = os.environ.get("LOCALAPPDATA")
+    return _existing(os.path.join(base, "Discord", "Discord.exe")) if base else None
+
+
+def discord_updater() -> Optional[str]:
+    """예전 설치 방식(Squirrel)에서 디스코드를 켜는 Update.exe."""
+    base = os.environ.get("LOCALAPPDATA")
+    return _existing(os.path.join(base, "Discord", "Update.exe")) if base else None
+
+
 _SECRET_ENV = re.compile(r"(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL)|^(DASHBOARD_|ANTHROPIC_|OPENWEATHER_)", re.I)
 
 
@@ -186,6 +198,18 @@ def _launch_lol():
     _spawn(exe, "--launch-product=league_of_legends --launch-patchline=live")
 
 
+def _launch_discord():
+    # 이미 켜져 있으면 디스코드가 기존 창을 앞으로 띄운다(한 개만 실행됨).
+    exe = discord_exe()
+    if exe:
+        _spawn(exe, "")
+        return
+    upd = discord_updater()
+    if not upd:
+        raise FileNotFoundError("디스코드를 찾지 못했습니다")
+    _spawn(upd, "--processStart Discord.exe")
+
+
 def _open(target: str) -> Callable[[], None]:
     # 고정된 Windows 기본 프로그램·URI만 연다(ShellExecute). API나 config로 경로를 받지 않는다.
     return lambda: os.startfile(target)  # type: ignore[attr-defined]
@@ -202,6 +226,7 @@ BUILTINS: dict[str, tuple[str, Callable[[], None], bool]] = {
     "screen_snip": ("화면 캡처", _open("ms-screenclip:"), False),
     "overwatch": ("오버워치", _launch_overwatch, False),
     "league_of_legends": ("리그 오브 레전드", _launch_lol, False),
+    "discord": ("디스코드", _launch_discord, False),
 }
 
 # 버튼에 실행 파일 아이콘을 쓰는 동작: action → (아이콘 캐시 이름, 실행 파일 찾기)
@@ -209,6 +234,7 @@ BUILTINS: dict[str, tuple[str, Callable[[], None], bool]] = {
 ICON_EXE: dict[str, tuple[str, Callable[[], Optional[str]]]] = {
     "overwatch": ("overwatch.exe", overwatch_exe),
     "league_of_legends": ("leagueclient.exe", lol_exe),
+    "discord": ("discord.exe", discord_exe),
     "task_manager": ("taskmgr.exe", lambda: _windows_file("System32", "Taskmgr.exe")),
     "file_explorer": ("explorer.exe", lambda: _windows_file("explorer.exe")),
     "screen_snip": ("snippingtool.png", snipping_tool_png),
