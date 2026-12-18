@@ -215,6 +215,8 @@
     "enabled": true
   },
   "pen": {
-    "enabled": false
+    "enabled": false,
+    "home_only": true,
+    "home_networks": []
   }
 }
