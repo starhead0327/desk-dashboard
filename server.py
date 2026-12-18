@@ -650,7 +650,9 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
         mons = pen.monitors()
         if not mons:
             return JSONResponse({"ok": False, "error": "모니터를 찾지 못했습니다"}, status_code=503, headers=hdr)
+        t0 = time.perf_counter()
         r = screen.grab(mons[mon] if mon < len(mons) else mons[0], w)
+        hdr["Server-Timing"] = f"grab;dur={(time.perf_counter() - t0) * 1000:.0f}"
         if not r.get("ok"):
             return JSONResponse({"ok": False, "error": r.get("error") or "화면을 따지 못했습니다"}, status_code=503, headers=hdr)
         hdr["X-Shot-Sig"] = str(r["sig"])
