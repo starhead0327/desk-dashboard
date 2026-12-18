@@ -728,31 +728,88 @@ def read_disk_usage(path: str) -> Optional[dict]:
             "used_pct": _r(u.percent), "free_pct": _r(100 - u.percent)}
 
 
+def _volume_label(path: str) -> Optional[str]:
+    if not IS_WINDOWS:
+        return None
+    try:
+        import ctypes
+        buf = ctypes.create_unicode_buffer(261)
+        root = path.rstrip("\\/") + "\\"
+        if ctypes.windll.kernel32.GetVolumeInformationW(root, buf, 261, None, None, None, None, 0):
+            return buf.value or None
+    except Exception:
+        pass
+    return None
+
+
+def read_disks(paths: Optional[list] = None, limit: int = 4) -> list[dict]:
+    """드라이브별 용량. paths가 없으면 Windows 고정 디스크(C:, D: …)를 모두, 그 밖의 OS는 '/'."""
+    keep_order = bool(paths)  # 설정(disk_paths)으로 준 순서는 그대로, 자동 목록은 드라이브 문자 순
+    if not paths:
+        if IS_WINDOWS:
+            try:
+                paths = [p.mountpoint for p in psutil.disk_partitions(all=False) if "fixed" in (p.opts or "")]
+            except Exception:
+                paths = []
+            paths = paths or ["C:\\"]
+        else:
+            paths = ["/"]
+    out = []
+    uniq = list(dict.fromkeys(str(x) for x in paths))
+    for p in (uniq if keep_order else sorted(uniq))[:limit]:
+        d = read_disk_usage(p)
+        if d:
+            d["label"] = _volume_label(p)
+            out.append(d)
+    return out
+
+
 class IoSampler:
-    """네트워크 업/다운, 디스크 읽기/쓰기 속도(bytes/s). 첫 호출은 기준점이라 null."""
+    """네트워크 업/다운, 디스크 읽기/쓰기 속도(bytes/s). 첫 호출은 기준점이라 null.
+
+    iface를 주면 그 인터페이스(지금 인터넷에 쓰는 연결)만 센다. Hamachi·WSL 같은 가상 어댑터까지
+    더하면 같은 트래픽이 두 번 잡힐 수 있어서다. 인터페이스가 바뀌면 그 순간은 기준점이라 null.
+    """
 
     KEYS = ("net_up_bps", "net_down_bps", "disk_read_bps", "disk_write_bps")
 
     def __init__(self):
-        self._prev: Optional[tuple] = None
+        self._net_prev: Optional[tuple] = None   # (시각, 보낸, 받은, 인터페이스)
+        self._disk_prev: Optional[tuple] = None  # (시각, 읽은, 쓴)
 
-    def sample(self) -> dict:
+    @staticmethod
+    def _rate(cur, prev, now, t0) -> Optional[float]:
+        if cur is None or prev is None or now <= t0:
+            return None
+        return round(max(0.0, (cur - prev) / (now - t0)))
+
+    def sample(self, iface: Optional[str] = None) -> dict:
+        """iface: 지금 쓰는 연결 이름. None이면 모든 인터페이스 합계(정보가 없을 때의 대체).
+        이름을 줬는데 그 인터페이스가 사라졌으면 네트워크 속도는 null(가상 어댑터 합계로 대신하지 않음)."""
         now = time.perf_counter()
-        n = psutil.net_io_counters()
+        out: dict[str, Optional[float]] = {k: None for k in self.KEYS}
+        try:
+            n = psutil.net_io_counters(pernic=True).get(iface) if iface else psutil.net_io_counters()
+        except Exception:
+            n = None
+        if n is not None:
+            p = self._net_prev
+            if p and p[3] == iface:  # 연결이 바뀐 순간은 기준점만 잡는다(디스크 기준점은 그대로)
+                out["net_up_bps"] = self._rate(n.bytes_sent, p[1], now, p[0])
+                out["net_down_bps"] = self._rate(n.bytes_recv, p[2], now, p[0])
+            self._net_prev = (now, n.bytes_sent, n.bytes_recv, iface)
+        else:
+            self._net_prev = None
         try:
             d = psutil.disk_io_counters()
         except Exception:
             d = None
-        cur = (now, n.bytes_sent if n else None, n.bytes_recv if n else None,
-               d.read_bytes if d else None, d.write_bytes if d else None)
-        out: dict[str, Optional[float]] = {k: None for k in self.KEYS}
-        if self._prev:
-            dt = now - self._prev[0]
-            if dt > 0:
-                for i, k in enumerate(self.KEYS, start=1):
-                    if cur[i] is not None and self._prev[i] is not None:
-                        out[k] = round(max(0.0, (cur[i] - self._prev[i]) / dt))
-        self._prev = cur
+        if d is not None:
+            p = self._disk_prev
+            if p:
+                out["disk_read_bps"] = self._rate(d.read_bytes, p[1], now, p[0])
+                out["disk_write_bps"] = self._rate(d.write_bytes, p[2], now, p[0])
+            self._disk_prev = (now, d.read_bytes, d.write_bytes)
         return out
 
 
@@ -857,6 +914,11 @@ def mock_snapshot(store: MockProcessStore) -> dict:
         "io": {"net_up_bps": wave(5, 2e4, 9e5), "net_down_bps": wave(7, 5e4, 6e6),
                "disk_read_bps": wave(9, 0, 4e7), "disk_write_bps": wave(6, 0, 1.5e7)},
         "disk": {"path": "C:", "total_gb": 953.0, "free_gb": 211.4, "used_pct": 77.8, "free_pct": 22.2},
+        "disks": [{"path": "C:", "label": None, "total_gb": 953.0, "free_gb": 211.4, "used_pct": 77.8, "free_pct": 22.2},
+                  {"path": "D:", "label": "Data", "total_gb": 1863.0, "free_gb": 1204.6, "used_pct": 35.3,
+                   "free_pct": 64.7}],
+        "net": {"connected": True, "type": "wifi", "name": "Wi-Fi", "adapter": "Mock Wi-Fi 6E Adapter",
+                "link_mbps": 1201.0, "iface": "Wi-Fi"},
         "rows": store.rows(),
     }
 
@@ -893,6 +955,8 @@ class SystemSampler:
         self._thread: Optional[threading.Thread] = None
         self._temps = {"cpu": None, "gpu": {}, "source": None}
         self._disk: Optional[dict] = None
+        self._disks: list[dict] = []
+        self._net: Optional[dict] = None
         self._next_slow = 0.0
         self._slow_hooks: list[Callable[[], None]] = []
         self._proc_hist: dict[int, deque] = {}  # pid → 최근 60초 (cpu, mem_mb, gpu)
@@ -974,6 +1038,7 @@ class SystemSampler:
             m = mock_snapshot(self.mock_store)
             cpu, gpus, ram, battery, io, disk, rows = (m["cpu"], m["gpu"], m["ram"], m["battery"], m["io"],
                                                        m["disk"], m["rows"])
+            disks, net = m["disks"], m["net"]
             if slow:
                 self._run_slow_hooks()
         else:
@@ -991,6 +1056,9 @@ class SystemSampler:
                     self._errors["temps"] = self._temps["error"]
                 self._guard("gpu", gc.read_slow)
                 self._disk = self._guard("disk", lambda: read_disk_usage(self.disk_path))
+                self._disks = self._guard("disks", lambda: read_disks(self.cfg.get("disk_paths")), []) or []
+                from collectors.netinfo import read_network
+                self._net = self._guard("net", read_network)
                 self._run_slow_hooks()
             self._guard("gpu", gc.read_fast)
             gpus = self._guard("gpu", lambda: gc.merged(self._temps), []) or []
@@ -1001,8 +1069,8 @@ class SystemSampler:
             cpu = self._guard("cpu", lambda: read_cpu(self._temps))
             ram = self._guard("ram", read_ram)
             battery = self._guard("battery", read_battery)
-            io = self._guard("io", self._io.sample)
-            disk = self._disk
+            io = self._guard("io", lambda: self._io.sample((self._net or {}).get("iface")))
+            disk, disks, net = self._disk, self._disks, self._net
             rows = self._guard("processes", self._proc_sampler.sample, []) or []
             self.memory_source = self._proc_sampler.memory_source
             pu, pv = gc.proc_util, gc.proc_vram
@@ -1034,11 +1102,12 @@ class SystemSampler:
         for g in gpus or []:
             g["short_name"] = short_gpu_name(g.get("name"))
         alerts = self._guard("alerts", lambda: self.alert_engine.evaluate(
-            cpu=cpu, gpus=gpus or [], ram=ram, disk=disk, rows=rows, now=time.monotonic()), []) or []
+            cpu=cpu, gpus=gpus or [], ram=ram, disk=disk, rows=rows, now=time.monotonic(), disks=disks), []) or []
 
         from collectors.process_rank import process_view
         snap = {
             "cpu": cpu, "gpu": gpus or [], "ram": ram, "battery": battery, "io": io, "disk": disk,
+            "disks": disks, "net": net,
             "process_count": len(rows), "alerts": alerts, "sampled_at": time.time(),
             "processes": process_view(rows, "load", group=False, limit=self.top_n),
             "memory_source": self.memory_source,

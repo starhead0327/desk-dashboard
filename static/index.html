@@ -32,8 +32,11 @@
   /* ---------- 배치: 2000×1200 가로에서 스크롤 없이 ---------- */
   .grid { height: 100vh; height: 100dvh; padding: var(--gap); display: grid; gap: var(--gap);
     grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(0, 1.42fr);
-    grid-template-rows: auto minmax(0, 1fr) auto minmax(0, 1.5fr);
-    grid-template-areas: "top top top top top" "media media quick ai proc" "audio audio audio ai proc" "cpu gpu ram io proc"; }
+    /* 아래 리소스 줄: 예전(1fr : 1.5fr)의 약 70% 높이 → 1.38fr : 1fr */
+    grid-template-rows: auto minmax(0, 1.38fr) auto minmax(0, 1fr);
+    grid-template-areas: "top top top top top" "media media quick ai proc" "audio audio audio ai proc" "sys sys sys sys proc"; }
+  /* CPU·GPU·메모리·네트워크·디스크 다섯 칸을 앞 네 열 폭에 고르게 */
+  .sysrow { grid-area: sys; display: grid; gap: var(--gap); grid-template-columns: repeat(5, minmax(0, 1fr)); min-width: 0; min-height: 0; }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--r); padding: var(--pad);
     min-width: 0; min-height: 0; position: relative; display: flex; flex-direction: column; overflow: hidden; }
   .card.tap { transition: transform .08s, background .15s; cursor: pointer; }
@@ -75,11 +78,13 @@
 
   /* ---------- 미디어(앨범 커버 + 흐린 배경) ---------- */
   #media { grid-area: media; display: grid; grid-template-columns: minmax(0, auto) minmax(44%, 1fr); grid-template-rows: minmax(0, 1fr);
-    gap: clamp(10px, 1.3vw, 18px); isolation: isolate; }
+    gap: clamp(10px, 1.3vw, 18px); isolation: isolate; container-type: size; }
   .mbg { position: absolute; inset: -40px; background-size: cover; background-position: center; z-index: -1;
     filter: blur(30px) saturate(1.25) brightness(.42); opacity: 0; transition: opacity .4s; pointer-events: none; }
   .mbg.on { opacity: 1; }
-  .mcover { height: 100%; aspect-ratio: 1 / 1; min-width: 0; border-radius: 14px; overflow: hidden; background: rgba(27,32,48,.8);
+  /* 정사각형: 카드 높이와 카드 폭의 절반 중 작은 쪽(행이 높아져도 제목 쪽을 침범하지 않게) */
+  .mcover { width: min(30vh, 18vw); height: min(30vh, 18vw);  /* 컨테이너 쿼리 단위를 모르는 옛 브라우저용 */
+    width: min(100cqh, 50cqw); height: min(100cqh, 50cqw); align-self: center; min-width: 0; border-radius: 14px; overflow: hidden; background: rgba(27,32,48,.8);
     display: grid; place-items: center; box-shadow: 0 8px 26px rgba(0,0,0,.45); }
   .mcover img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .mcover img.wide { object-fit: contain; }
@@ -169,7 +174,22 @@
   .qa button.arm { background: #3d3218; border-color: var(--warn); color: var(--warn); font-weight: 700; }
 
   /* ---------- 시스템 카드 ---------- */
-  #cpu { grid-area: cpu; } #gpu { grid-area: gpu; padding: 0; } #ram { grid-area: ram; } #io { grid-area: io; }
+  #gpu { padding: 0; }
+  /* 네트워크: 연결 종류 칩 + 속도, 아래에 어댑터·연결 속도 */
+  .netico { display: inline-flex; } .netico .ricon { color: #c9d1e0; }
+  #netType.off { color: var(--dim); }
+  .netmeta { margin-top: 4px; font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .netmeta b { color: var(--text); font-weight: 600; }
+  /* 디스크: 드라이브별 여유 공간 */
+  .drives { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; justify-content: space-evenly; gap: 4px; overflow: hidden; }
+  .drv { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .drv .dtop { display: flex; align-items: baseline; gap: 6px; min-width: 0; white-space: nowrap; }
+  .drv .dl { font-weight: 700; color: var(--text); font-size: var(--fs-m); flex: none; }
+  .drv .df { margin-left: auto; color: var(--text); font-weight: 600; font-size: var(--fs-m); flex: none; }
+  .drv .dsub { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .drv .meter { height: 7px; }
+  .drv.low .df { color: #ff9d9d; }
+  .diskio { margin-top: 2px; font-size: var(--fs-xs); } .diskio b { font-size: var(--fs-s); }
   /* 리소스 선 아이콘(인라인 SVG, 모두 같은 굵기·크기) */
   .ricon { width: 1.3em; height: 1.3em; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; color: #c9d1e0; }
   .ricon.sm { width: 1.15em; height: 1.15em; vertical-align: -.2em; margin-right: 5px; color: var(--muted); }
@@ -207,6 +227,14 @@
   .gsec .gname { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   @media (max-height: 860px) { .gsec .tops::before { display: none; } .gsec .spark.third { height: 24%; } .gsec { padding-top: 8px; } }
   .gsec + .gsec { border-top: 1px solid var(--line); padding-top: 8px; }
+  /* GPU 두 개: 한 칸을 반씩 나눠 쓰므로 제목 줄·그래프·상위 앱 줄을 조금씩 줄인다(상위 앱 2개는 유지) */
+  #gpu.multi .gsec { padding-top: 7px; padding-bottom: 4px; }
+  #gpu.multi .gsec .tops { padding-top: 2px; }
+  #gpu.multi .gsec .tops::before { display: none; }
+  #gpu.multi .gsec .spark.third { height: 18%; min-height: 14px; margin-top: 2px; }
+  #gpu.multi .gsec .trow { min-height: clamp(18px, 2.5vh, 28px); }
+  #gpu.multi .gsec .aico { --s: clamp(16px, 2.2vh, 22px); }
+  #gpu.multi .gsec .big { font-size: clamp(16px, 2.7vh, 30px); }
   .gsec:active { background: var(--card2); }
   .gsec .bigrow { margin: 2px 0 0; }
   .gsec .big { font-size: clamp(18px, 3.1vh, 34px); }
@@ -325,11 +353,16 @@
     background: #3d3218; border: 1px solid var(--warn); color: var(--warn); font-weight: 700; font-size: var(--fs-s); box-shadow: 0 6px 24px rgba(0,0,0,.5); }
   input.tok { width: 100%; font: inherit; font-size: var(--fs-m); padding: 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--text); user-select: text; -webkit-user-select: text; }
 
+  /* 아래 줄이 낮아진 만큼(약 70%) 작은 화면에서는 보조 글자부터 줄인다: 상위 앱 목록은 끝까지 보이게 */
+  @media (max-height: 900px) { #cpu .legendline, #ram .legendline, #cpu .tops::before, #ram .tops::before { display: none; }
+    #ram .spark.short { height: 16%; min-height: 16px; } .cores { max-height: clamp(18px, 4.5vh, 40px); } }
+  @media (max-height: 760px) { #ram .mline + .mline { display: none; } #net .legendline { display: none; } }
   @media (max-height: 680px) { .qhint, .aifoot, .ail.unused, .cores, #cpu .legendline, #ram .legendline { display: none; } .aiw { gap: 4px; } .aisvc { gap: 2px; } #quick { gap: 4px; } }
   @media (orientation: portrait) {
     html, body { overflow: auto; }
     .grid { height: auto; grid-template-columns: 1fr 1fr; grid-template-rows: auto;
-      grid-template-areas: "top top" "media media" "audio audio" "quick ai" "cpu gpu" "ram io" "proc proc"; }
+      grid-template-areas: "top top" "media media" "audio audio" "quick ai" "sys sys" "proc proc"; }
+    .sysrow { grid-template-columns: 1fr 1fr; } #disk { grid-column: span 2; min-height: 260px; }
     .card { min-height: 190px; } #proc { min-height: 70vh; } #audio { min-height: 0; flex-wrap: wrap; } #media { min-height: 240px; }
     .sheet, .sheet.wide { width: 94vw; }
   }
@@ -428,6 +461,7 @@
     </button>
   </section>
 
+  <div class="sysrow" id="sysrow">
   <section class="card tap" id="cpu" data-bd="cpu">
     <div class="label"><svg class="ricon" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx=".5"/><path d="M9 2.5V6M15 2.5V6M9 18v3.5M15 18v3.5M2.5 9H6M2.5 15H6M18 9h3.5M18 15h3.5"/></svg><span>CPU</span><span class="achip">⚠ 경고</span><span class="sp"></span><span class="chip" id="cpuTemp">--</span><span class="chev">›</span></div>
     <div class="bigrow"><span class="big num" id="cpuUse">--</span><span class="sub" id="cpuSub"></span></div>
@@ -451,15 +485,22 @@
     <div class="tops" id="ramTops" aria-label="메모리 상위 앱"></div>
   </section>
 
-  <section class="card" id="io">
-    <div class="label"><svg class="ricon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 20V5M4 9l4-4 4 4"/><path d="M16 4v15M12 15l4 4 4-4"/></svg><span>네트워크 · 디스크</span><span class="achip">⚠ 경고</span></div>
+  <section class="card" id="net">
+    <div class="label"><span id="netIcon" class="netico"></span><span>네트워크</span><span class="sp"></span><span class="chip" id="netType">--</span></div>
     <div class="iorow" style="margin-top:4px"><span><i class="key" style="background:var(--s-down)"></i>받기</span><b class="num" id="netDown">--</b></div>
     <div class="iorow"><span><i class="key" style="background:var(--s-up)"></i>보내기</span><b class="num" id="netUp">--</b></div>
     <svg class="spark" id="netSpark" viewBox="0 0 100 40" preserveAspectRatio="none" aria-label="네트워크 60초 추세"></svg>
     <div class="legendline"><span>60초</span><span id="netMax"></span></div>
-    <div class="iorow" style="margin-top:6px"><span><svg class="ricon sm" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M5 13l2.5-8h9L19 13"/><path d="M16.5 16.5h.01"/></svg>디스크 R/W</span><b class="num" id="diskRW" style="font-size:var(--fs-s)">--</b></div>
-    <div class="mline"><span id="diskPath">C:</span><div class="meter"><i id="diskBar" style="background:#6b7590"></i></div><span class="v num" id="diskFree">--</span></div>
+    <div class="netmeta" id="netMeta">--</div>
   </section>
+
+  <section class="card" id="disk">
+    <div class="label"><svg class="ricon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M5 13l2.5-8h9L19 13"/><path d="M16.5 16.5h.01"/></svg><span>디스크</span><span class="achip">⚠ 경고</span></div>
+    <div class="drives" id="drives"></div>
+    <div class="iorow diskio"><span>읽기</span><b class="num" id="diskR">--</b></div>
+    <div class="iorow diskio"><span>쓰기</span><b class="num" id="diskW">--</b></div>
+  </section>
+  </div>
 
   <section class="card" id="proc">
     <div class="label"><span>프로세스</span><span class="achip">⚠ 경고</span><span class="badge num" id="procCount"></span><span class="sp"></span>
@@ -1018,6 +1059,7 @@ function renderGpu(gs, hist) {
   if (sig !== gpuSig) {
     gpuSig = sig;
     if (!gs.length) { box.replaceChildren(el("div", "note warn", "GPU 정보를 가져오지 못했습니다.")); return; }
+    $("gpu").classList.toggle("multi", gs.length > 1);  // GPU 두 개를 한 칸에 쌓을 때는 촘촘하게
     box.replaceChildren(...gs.map((g, i) => {
       const s = el("div", "gsec"); s.dataset.luid = g.luid;
       // 아이콘 선 색 = 그 GPU의 추세선 색(이름 글자와 함께 표시되므로 색만으로 구분하지 않음)
@@ -1052,16 +1094,60 @@ function renderRam(r, hist) {
   $("swapV").textContent = r && isNum(r.swap_used_gb) ? `${r.swap_used_gb.toFixed(1)}/${fmt(r.swap_total_gb, " GB", 0)}` : "N/A";
   renderTops($("ramTops"), last?.top_apps?.ram, fmtMB, "앱 정보 없음");
 }
-function renderIo(io, disk, hist) {
+// 네트워크 연결 종류별 선 아이콘(다른 카드 제목 아이콘과 같은 굵기)
+const NET_ICON = {
+  wifi: '<path d="M2.5 9a14 14 0 0 1 19 0"/><path d="M5.5 12.5a9.5 9.5 0 0 1 13 0"/><path d="M8.7 15.8a5 5 0 0 1 6.6 0"/><path d="M12 19.2h.01"/>',
+  ethernet: '<rect x="4" y="4" width="16" height="12" rx="2"/><path d="M8 16v4h8v-4"/><path d="M8 8v3M11 8v3M14 8v3M17 8v3" opacity=".9"/>',
+  mobile: '<path d="M4 20h2v-4H4zM9 20h2v-7H9zM14 20h2v-10h-2zM19 20h2V6h-2z"/>',
+  other: '<path d="M8 20V5M4 9l4-4 4 4"/><path d="M16 4v15M12 15l4 4 4-4"/>',
+  off: '<path d="M3 3l18 18"/><path d="M8.7 15.8a5 5 0 0 1 6.6 0"/><path d="M5.5 12.5a9.5 9.5 0 0 1 4-2.3M2.5 9a14 14 0 0 1 5-3.2M14.5 10.2a9.5 9.5 0 0 1 4 2.3M12 5a14 14 0 0 1 9.5 4"/><path d="M12 19.2h.01"/>',
+};
+const NET_NAME = { wifi: "Wi-Fi", ethernet: "이더넷", mobile: "모바일", other: "기타 연결" };
+const fmtLink = (mbps) => !isNum(mbps) ? null : mbps >= 1000 ? `${+(mbps / 1000).toFixed(mbps % 1000 ? 1 : 0)} Gbps` : `${Math.round(mbps)} Mbps`;
+let netIconKind = null;
+function renderNet(io, net, hist) {
+  const kind = net?.connected ? (net.type || "other") : "off";
+  if (kind !== netIconKind) { netIconKind = kind; $("netIcon").innerHTML = SVG(NET_ICON[kind] || NET_ICON.other).replace("<svg ", '<svg class="ricon" aria-hidden="true" '); }
+  setText2($("netType"), net ? (net.connected ? NET_NAME[kind] || "연결" : "연결 없음") : "--", !net?.connected);
+  $("netType").classList.toggle("off", !net?.connected);
   $("netDown").textContent = fmtRate(io?.net_down_bps); $("netUp").textContent = fmtRate(io?.net_up_bps);
   const down = hist.net_down_bps || [], up = hist.net_up_bps || [];
   const mx = niceMax(Math.max(0, ...down.filter(isNum), ...up.filter(isNum)), 100 * 1024);
   spark($("netSpark"), [{ data: down, color: "var(--s-down)" }, { data: up, color: "var(--s-up)" }], mx);
   $("netMax").textContent = "눈금 최대 " + fmtRate(mx);
-  $("diskRW").textContent = `${fmtRate(io?.disk_read_bps)} · ${fmtRate(io?.disk_write_bps)}`;
-  $("diskPath").textContent = disk?.path || "C:";
-  $("diskBar").style.width = (disk?.used_pct || 0) + "%";
-  $("diskFree").textContent = disk ? `${fmt(disk.free_gb, " GB", 0)} 남음` : "N/A";
+  const meta = $("netMeta"); meta.replaceChildren();
+  if (!net) { meta.textContent = "--"; return; }
+  if (!net.connected) { meta.textContent = "인터넷 연결을 찾지 못했습니다"; return; }
+  const link = fmtLink(net.link_mbps);
+  if (link) { meta.append("연결 속도 "); meta.appendChild(el("b", "num", link)); }
+  const who = net.adapter || net.name;
+  if (who) meta.append((link ? " · " : "") + who);
+  meta.title = [net.name, net.adapter, link && "연결 속도 " + link].filter(Boolean).join(" · ");
+}
+let drivesSig = "";
+function renderDisk(io, disks, disk) {
+  $("diskR").textContent = fmtRate(io?.disk_read_bps); $("diskW").textContent = fmtRate(io?.disk_write_bps);
+  const list = (disks && disks.length) ? disks : (disk ? [disk] : []);
+  const low = new Set(alerts.filter(a => a.card === "disk").map(a => a.path));
+  const sig = JSON.stringify([list, [...low]]);
+  if (sig === drivesSig) return;
+  drivesSig = sig;
+  const box = $("drives");
+  if (!list.length) { box.replaceChildren(el("div", "sub", "드라이브 정보를 읽지 못했습니다")); return; }
+  box.replaceChildren(...list.map(d => {
+    const row = el("div", "drv" + (low.has(d.path) ? " low" : ""));
+    // 1줄: 드라이브 문자 + 남은 용량(크게) / 막대(사용량) / 2줄: 이름 · 전체 용량 · 여유 비율
+    const top = el("div", "dtop");
+    top.append(el("span", "dl", d.path || "?"), el("span", "df num", fmt(d.free_gb, " GB", d.free_gb < 100 ? 1 : 0) + " 남음"));
+    const meter = el("div", "meter"), bar = el("i");
+    bar.style.width = (d.used_pct || 0) + "%";
+    bar.style.background = low.has(d.path) ? "var(--crit)" : "#6b7590";
+    meter.appendChild(bar);
+    const sub = el("div", "dsub num", [d.label, `전체 ${fmt(d.total_gb, " GB", 0)}`, `여유 ${fmt(d.free_pct, "%")}`].filter(Boolean).join(" · "));
+    row.title = `${d.path}${d.label ? " (" + d.label + ")" : ""} 사용 ${fmt(d.used_pct, "%")} · 여유 ${fmt(d.free_pct, "%")}`;
+    row.append(top, meter, sub);
+    return row;
+  }));
 }
 function renderBattery(b) {
   const e = $("battery");
@@ -1081,10 +1167,9 @@ function renderAlerts(list) {
   const has = (id) => alerts.some(a => a.id === id);
   $("cpuTemp").classList.toggle("hot", has("cpu_temp"));
   $("ramPct").classList.toggle("hot", has("ram"));
-  $("diskBar").style.background = has("disk_free") ? "var(--crit)" : "#6b7590";
   document.querySelectorAll(".gsec").forEach(s => s.querySelector(".gtemp").classList.toggle("hot", has("gpu_temp:" + s.dataset.luid)));
   const cards = new Set(alerts.map(a => a.card));
-  for (const id of ["cpu", "ram", "io", "proc"]) $(id).classList.toggle("alert", cards.has(id));
+  for (const id of ["cpu", "ram", "disk", "proc"]) $(id).classList.toggle("alert", cards.has(id));
   const gpuAlerts = new Set(alerts.filter(a => a.card === "gpu").map(a => a.target?.gpu));
   $("gpu").classList.toggle("alert", gpuAlerts.size > 0);
   document.querySelectorAll(".gsec").forEach(s => s.querySelector(".achip").style.display = gpuAlerts.has(s.dataset.luid) ? "inline" : "none");
@@ -1468,11 +1553,12 @@ async function poll(once = false) {
     $("tokenBadge").hidden = !tokBad;
     $("tokenBadge").textContent = token() ? "토큰 틀림 · 다시 입력" : "토큰 필요 · 입력";
     if (!tokBad) $("tokenFab").hidden = true;
-    safe(renderCpu, d.cpu, h); safe(renderGpu, d.gpu, h); safe(renderRam, d.ram, h); safe(renderIo, d.io, d.disk, h);
+    safe(renderCpu, d.cpu, h); safe(renderGpu, d.gpu, h); safe(renderRam, d.ram, h); safe(renderNet, d.io, d.net, h);
     safe(renderBattery, d.battery); safe(renderVolume, d.volume); safe(renderMic, d.mic); safe(renderOutputs, d.outputs);
     safe(renderMedia, d.media); safe(renderQuick, d.quick_actions);
     safe(renderAi, d.ai_usage, d.ai_providers, d.ai_widget); safe(renderWidgets, d.widgets);
     safe(renderProcs, d.processes, d.process_count, d.process_sort); safe(renderAlerts, d.alerts);
+    safe(renderDisk, d.io, d.disks, d.disk);  // 드라이브별 빨간 표시가 이번 경고를 쓰도록 경고 다음에
     if (drawer?.type === "breakdown") safe(renderBdChips);
   } else { failCount++; setConn(false, r.status); }
   if (!once && sysActive) pollTimer = setTimeout(poll, document.hidden ? 5000 : (r.ok ? pollMs : Math.min(5000, 1000 * failCount)));
