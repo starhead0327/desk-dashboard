@@ -247,9 +247,9 @@
   }
   async function fetchFrame() {
     const area = $("pnArea"), img = $("pnImg"); if (!area || !img) return;
-    const mon = S.mon, gen = S.frame.gen;
+    const mon = S.mon, gen = S.frame.gen, fast = S.fast;
     // 받는 사이에 모니터를 바꾸거나 페이지를 떠나거나 화면 보기를 껐으면 그 그림은 버린다(다른 모니터 그림이 잠깐 보이지 않게)
-    const stale = () => gen !== S.frame.gen || mon !== S.mon || !S.scr || !S.active;
+    const stale = () => gen !== S.frame.gen || mon !== S.mon || fast !== S.fast || !S.scr || !S.active;
     const m = curMon(), dpr = S.fast ? 1 : (window.devicePixelRatio || 1);   // 빠름: 태블릿 화면 크기 그대로(절반 해상도)
     const w = Math.max(160, Math.min(m.width || 2560, Math.round(area.clientWidth * dpr)));
     const q = `?mon=${mon}&w=${w}&q=${S.fast ? 60 : 70}${S.fast ? "&fast=1" : ""}` + (S.frame.sig != null ? `&since=${S.frame.sig}` : "");
@@ -288,6 +288,7 @@
     while (S.active && S.frame.gen === gen) {
       if (!S.scr || !S.st?.on || document.hidden) {
         if (S.frame.url && !S.st?.on) clearFrame();   // 펜 입력이 꺼지면 마지막 PC 화면도 지운다
+        S.frame.shown.length = 0; paintFps();   // 쉬는 동안 옛 갱신 횟수가 남지 않게
         await sleep(400); continue;
       }
       // 앞 장이 끝나면 바로 다음 장(최대 초당 약 12장). 화면이 그대로면(204) 조금 쉬어 PC 부담을 줄인다.
