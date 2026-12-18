@@ -310,11 +310,11 @@ USB(선택):
 | `~/.claude/settings.json` | ✅ 변경 없음 | 수정 시각 그대로(12-17) |
 | CSRF 차단 | ✅ 실기 | 다른 Origin POST 403 |
 | 토큰 없는 태블릿 | ✅ 브라우저 | 2–4번 페이지에 "토큰이 필요합니다" 안내, 토큰 창 반복 열림 없음 |
-| 구글 캘린더·Tasks | mock만 | `secrets/credentials.json`이 없어 "구글 연결 필요" + 예시 데이터. 실제 API 호출 경로는 가짜 서비스 객체로 테스트(쓰기 메서드는 insert·patch 둘뿐) |
+| 구글 캘린더·Tasks | ✅ 실계정(10-7) | 처음엔 mock으로 검증, 이후 실제 계정 연결: 캘린더 10개·이번 주 일정 읽기, 할 일 추가·완료 확인 |
 | Claude 완료 요약(AI) | mock만 | Anthropic 키 없음 → 마지막 답변 잘라 보여 주기 폴백으로 동작 |
 | 재진입 AI 요약 | mock만 | 기본 꺼짐 + 키 없음 |
 | 재진입 카드·창 앞으로 | mock + 단위 테스트 | 실제 5분 자리 비움은 이번 세션에서 재현하지 않음 |
-| Google Tasks 테스트 항목 | 해당 없음 | 실제 계정이 연결되지 않아 만들지 않았고, 정리할 항목도 없음 |
+| Google Tasks 테스트 항목 | 정리함 | 10-7 참고: 1건 만들고 바로 완료 처리 |
 
 ### 10-3. 설계 판단
 
@@ -360,3 +360,13 @@ USB(선택):
 | Anthropic API | 키 + `reentry.ai_summary: true`일 때만 | 앱 이름·창 제목 |
 
 Claude Code hook → 대시보드는 127.0.0.1 안에서만 오간다. 활동 기록·세션·요약은 로컬 DB에만 저장된다.
+
+### 10-7. 구글 실제 계정 연결 (2026-12-18)
+
+- Google Cloud 프로젝트 `desk-dashboard`(ID `<프로젝트 ID>`)를 만들고 Calendar API·Tasks API를 켰다.
+- Google Auth Platform: 대상 외부(External), 게시 상태 **테스트**, 테스트 사용자는 본인 계정 1명.
+  프로덕션 게시는 브랜딩에 소유 도메인의 홈페이지·개인정보처리방침 주소가 필요해 보류했다. 따라서 **7일마다 `python server.py --google-login` 재로그인**이 필요하다.
+- OAuth 클라이언트(데스크톱 앱) `desk-dashboard`의 JSON을 `secrets/credentials.json`으로 저장(git 제외 확인), 다운로드 폴더 원본은 이동으로 남기지 않음.
+- `--google-login`으로 `secrets/token.json` 생성(refresh token 있음, 권한 `calendar.readonly`·`tasks`). 실행 중이던 서버가 재시작 없이 다음 조회부터 연결됨.
+- 확인: `/api/schedule` source=google, 캘린더 10개, 이번 주 일정 5건, 다음 일정 표시. `/api/tasks` source=google, 목록 1개.
+- **테스트 항목 정리**: 할 일 쓰기 확인을 위해 기본 목록에 "desk-dashboard 연결 테스트(자동 완료 처리됨)" 1건을 추가하고 곧바로 완료 처리했다(삭제 기능은 없으므로 완료 목록에 남음). 미완료 목록에서 사라진 것 확인.
