@@ -168,6 +168,7 @@ class PenInput:
     RANGE_TIMEOUT_S = 2.0     # 펜을 띄운 채(호버) 소식이 없으면 범위 밖으로
     MON_CACHE_S = 5.0
     NET_CHECK_S = 15.0        # 집 네트워크인지 다시 보는 간격
+    UNKNOWN_GRACE = 3         # 집에 있다가 네트워크를 못 읽은 것이 이만큼 이어져야 끈다(ARP 한두 번 실패로 획이 끊기지 않게)
 
     def __init__(self, cfg: Optional[dict] = None, mock: bool = False,
                  net_fn: Optional[Callable[[], Optional[str]]] = None):
@@ -184,7 +185,11 @@ class PenInput:
         self._net_fn = net_fn
         self.network: Optional[str] = None   # 지금 네트워크 서명(밖으로 내보내지 않음)
         self.at_home: Optional[bool] = None  # None: 아직 모름
-        self._user_off = False               # PC에서 직접 끈 뒤에는 집에 돌아와도 저절로 켜지 않는다
+        # 켜 두기를 바라는지(설정 enabled 또는 PC에서 켬). 네트워크 때문에 꺼져도 남아 있어 집으로 돌아오면 다시 켠다.
+        # PC에서 직접 끄면 False → 집에 돌아와도 저절로 켜지 않는다.
+        self._want = self.config_enabled
+        self._misses = 0
+        self._net_seq = 0                    # 늦게 끝난 옛 확인 결과가 새 결과를 덮지 않게
         self.on = self.config_enabled and not self.home_only   # 집 네트워크 확인 뒤에 켠다(check_network)
         self.supported = mock or IS_WINDOWS
         self.error = "" if self.supported else "Windows에서만 쓸 수 있습니다"
@@ -246,6 +251,9 @@ class PenInput:
     # ---------- 집 네트워크 ----------
     def check_network(self) -> Optional[bool]:
         """지금 네트워크가 집인지 확인하고, 집 전용이면 켜고 끈다. 반환: 집이면 True."""
+        with self._lock:
+            self._net_seq += 1
+            seq = self._net_seq
         try:
             sig = self._net_fn()
         except Exception as e:
@@ -254,8 +262,15 @@ class PenInput:
         with self._lock:
             if self._closed:
                 return None
+            if seq != self._net_seq:        # 그사이 더 새 확인이 시작됐다 → 이 결과는 버린다
+                return self.at_home
+            if sig is None and self.at_home:
+                self._misses += 1
+                if self._misses < self.UNKNOWN_GRACE:
+                    return True             # 잠깐 못 읽은 것은 집에 그대로 있는 것으로 본다
+            else:
+                self._misses = 0
             home = bool(sig) and sig in self.home_networks
-            changed = home != self.at_home
             self.network, self.at_home = sig, home
             if not self.home_only:
                 return home
@@ -263,7 +278,7 @@ class PenInput:
                 log.info("집 네트워크가 아니어서 펜 입력을 껐습니다")
                 self._release_aware()
                 self.on = False
-            elif home and changed and self.config_enabled and not self._user_off and not self.on:
+            elif home and self._want and not self.on:
                 log.info("집 네트워크라 펜 입력을 켰습니다")
                 self.on = True
             return home
@@ -274,8 +289,9 @@ class PenInput:
         with self._lock:
             if not self.network:
                 return {"ok": False, "error": "지금 네트워크를 알아내지 못했습니다(공유기에 연결되어 있는지 확인하세요)"}
-            if self.network not in self.home_networks:
-                self.home_networks.append(self.network)
+            if self.network in self.home_networks:
+                self.home_networks.remove(self.network)   # 다시 등록하면 맨 뒤로(8개를 넘길 때 지금 집이 빠지지 않게)
+            self.home_networks.append(self.network)
             self.home_networks = self.home_networks[-8:]
             nets = list(self.home_networks)
         self.check_network()   # 등록했으니 집 → 설정대로 켠다
@@ -294,6 +310,8 @@ class PenInput:
         if self.mock:
             return {"ok": True, "detail": "mock 장치"}
         with self._lock:
+            if self._closed:
+                return {"ok": False, "detail": "서버가 끝나는 중입니다"}
             if self._dev:
                 return {"ok": True, "detail": "펜 입력 장치 사용 중(정상)"}
             try:
@@ -354,13 +372,15 @@ class PenInput:
         if on and self.home_only:
             self.check_network()
         with self._lock:
+            if self._closed:
+                return "서버가 끝나는 중입니다"
             if on and self.home_only and not self.at_home:
                 return ("집 네트워크로 등록되지 않은 네트워크라 켤 수 없습니다. 지금 네트워크가 집이면 '이 네트워크를 집으로 등록'을 누르세요."
                         if self.network else "지금 네트워크를 알아내지 못해 켤 수 없습니다(공유기에 연결되어 있는지 확인하세요).")
             if not on:
                 self._release_aware()
             self.on = bool(on)
-            self._user_off = not on
+            self._want = bool(on)
             return None
 
     # ---------- 입력 ----------
