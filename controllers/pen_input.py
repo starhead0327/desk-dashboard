@@ -184,6 +184,7 @@ class PenInput:
         self._mons_at = 0.0
         self.stats = {"batches": 0, "events": 0, "failed": 0, "last_at": None}
         self.frames: list[tuple] = []   # mock: 넣은 입력 기록(테스트용)
+        self._closed = False
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
         if not mock and IS_WINDOWS:
@@ -202,7 +203,9 @@ class PenInput:
     def close(self) -> None:
         self._stop.set()
         with self._lock:
-            self._release()
+            self.on = False          # 종료 중에 들어온 요청이 장치를 다시 만들지 않게
+            self._closed = True
+            self._release_aware()
             if self._dev and self._win:
                 try:
                     self._win.destroy(self._dev)
@@ -224,8 +227,7 @@ class PenInput:
                 return
             if self._contact:
                 log.info("펜 입력이 끊겨 펜을 뗐습니다")
-            with (self._win.dpi_aware() if self._win else _nullctx()):
-                self._release()
+            self._release_aware()
 
     # ---------- 상태 ----------
     def monitors(self) -> list[dict]:
@@ -259,7 +261,7 @@ class PenInput:
     def set_on(self, on: bool) -> None:
         with self._lock:
             if not on:
-                self._release()
+                self._release_aware()
             self.on = bool(on)
 
     # ---------- 입력 ----------
@@ -275,6 +277,8 @@ class PenInput:
         m = mons[mon] if 0 <= mon < len(mons) else mons[0]
         failed = 0
         with self._lock:
+            if not self.on:   # 확인 뒤 잠금을 잡기 전에 꺼졌으면(set_on(False)과 겹침) 넣지 않는다
+                return {"ok": False, "error": "펜 입력이 꺼져 있습니다"}
             ctx = self._win.dpi_aware() if self._win else _nullctx()
             with ctx:
                 for ev in events:
@@ -321,6 +325,11 @@ class PenInput:
     def _up_change(self) -> int:
         return SECOND_UP if self._pen_flags & PEN_FLAG_BARREL else FIRST_UP
 
+    def _release_aware(self) -> None:
+        """_release를 실제 픽셀 좌표 기준(DPI 인식)으로: 끝 위치가 배율 화면에서 어긋나지 않게."""
+        with (self._win.dpi_aware() if self._win else _nullctx()):
+            self._release()
+
     def _release(self) -> None:
         """펜을 떼고(닿아 있었다면) 범위 밖으로."""
         x, y = self._pos
@@ -334,7 +343,7 @@ class PenInput:
         if self.mock:
             self.frames.append((flags, x, y, pres, tx, ty, pf, change))
             return 0
-        if not self._win:
+        if not self._win or self._closed:
             return 1
         try:
             if not self._dev:
