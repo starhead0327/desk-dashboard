@@ -1,8 +1,7 @@
-"""태블릿 제어(미디어·마이크·출력 장치·전원 계획·빠른 실행) — mock 모드."""
+"""태블릿 제어(미디어·마이크·출력 장치·빠른 실행) — mock 모드."""
 import server
 from fastapi.testclient import TestClient
 
-from controllers import power as pw
 from controllers import quick_actions as qa
 
 
@@ -12,8 +11,14 @@ def test_state_has_controls(client):
     assert d["mic"]["available"] and d["mic"]["muted"] is False
     out = d["outputs"]
     assert len(out["devices"]) == 3 and out["default_id"] == out["devices"][0]["id"]
-    assert d["power"]["available"] and d["power"]["active"] and len(d["power"]["plans"]) == 3
-    assert [q["id"] for q in d["quick_actions"]] == ["lock", "monitor_off"]
+    assert "power" not in d  # 전원 계획 기능은 제거됨
+    assert [q["id"] for q in d["quick_actions"]] == ["lock", "monitor_off", "taskmgr", "explorer", "desktop", "snip"]
+    assert {q["id"]: q["confirm"] for q in d["quick_actions"]} == {
+        "lock": True, "monitor_off": True, "taskmgr": False, "explorer": False, "desktop": False, "snip": False}
+
+
+def test_power_plan_api_removed(client):
+    assert client.post("/api/power/plan", json={"guid": "x" * 36}).status_code in (404, 405)
 
 
 def test_media_commands(client):
@@ -37,25 +42,6 @@ def test_output_switch(client):
     assert client.get("/api/state").json()["outputs"]["default_id"] == devs[1]["id"]
     r = client.post("/api/audio/output", json={"id": "{없는 장치}"})
     assert r.status_code == 503 and r.json()["ok"] is False
-
-
-def test_power_plan_switch(client):
-    plans = client.get("/api/state").json()["power"]["plans"]
-    target = next(p for p in plans if not p["active"])
-    r = client.post("/api/power/plan", json={"guid": target["guid"]})
-    assert r.status_code == 200 and r.json()["active"] == target["guid"]
-    assert client.post("/api/power/plan", json={"guid": "00000000-0000-0000-0000-000000000000"}).status_code == 404
-    assert client.post("/api/power/plan", json={"guid": "not-a-guid-not-a-guid-not-a-guid-xxx"}).status_code == 400
-    assert client.post("/api/power/plan", json={"guid": "x"}).status_code == 422
-
-
-def test_parse_powercfg_list():
-    text = ("기존 전원 구성표 (* 활성)\n-----------------------------------\n"
-            "전원 구성표 GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (균형 조정) *\n"
-            "Power Scheme GUID: 8C5E7FDA-E8BF-4A96-9A85-A6E23A8C635C  (High performance)\n")
-    plans = pw.parse_powercfg_list(text)
-    assert plans == [{"guid": "381b4222-f694-41f0-9685-ff5bb260df2e", "name": "균형 조정", "active": True},
-                     {"guid": "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c", "name": "High performance", "active": False}]
 
 
 def test_quick_actions_only_whitelisted_ids(client):
@@ -82,7 +68,7 @@ def test_controls_require_token_in_lan_mode(cfg):
     cfg.update(lan_mode=True, api_token="tok123")
     with TestClient(server.create_app(cfg)) as c:
         for url, body in (("/api/media", {"action": "next"}), ("/api/mic/mute", {}),
-                          ("/api/audio/output", {"id": "x"}), ("/api/power/plan", {"guid": "x" * 36}),
+                          ("/api/audio/output", {"id": "x"}),
                           ("/api/quick/lock", None)):
             assert c.post(url, json=body).status_code == 401, url
             assert c.post(url, json=body, headers={"X-API-Token": "tok123"}).status_code != 401, url
@@ -94,9 +80,8 @@ def test_control_failures_are_not_500(client):
         raise RuntimeError("x")
     st = client.app.state
     st.media.state = boom
-    st.power.state = boom
     st.audio.snapshot = boom
     r = client.get("/api/state")
     assert r.status_code == 200
     d = r.json()
-    assert d["media"] is None and d["power"] is None and {"media", "power", "volume"} <= d["errors"].keys()
+    assert d["media"] is None and {"media", "volume"} <= d["errors"].keys()

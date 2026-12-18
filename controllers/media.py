@@ -5,10 +5,13 @@
 폴백:  winrt가 없거나 활성 세션이 없으면 미디어 키(VK_MEDIA_*) 입력. 이때는 상태를 읽을 수 없다.
 
 winrt 비동기 호출은 전용 스레드의 asyncio 루프에서 실행하고, /api/state는 캐시만 읽는다.
+앨범 커버(세션 썸네일)는 곡(앱·제목·아티스트)이 바뀔 때만 다시 읽어 메모리에 두고, 상태에는
+그 버전(해시 앞부분)만 싣는다 → 화면은 /api/media/thumbnail?v=버전 으로 받는다.
 """
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import sys
 import threading
@@ -20,6 +23,23 @@ IS_WINDOWS = sys.platform == "win32"
 ACTIONS = ("play_pause", "next", "prev")
 VK = {"play_pause": 0xB3, "next": 0xB0, "prev": 0xB1}  # VK_MEDIA_PLAY_PAUSE / NEXT_TRACK / PREV_TRACK
 STATUS = {0: "closed", 1: "opened", 2: "changing", 3: "stopped", 4: "playing", 5: "paused"}
+MAX_THUMB_BYTES = 4 * 1024 * 1024
+
+
+def _thumb_version(data: bytes) -> str:
+    return hashlib.sha1(data).hexdigest()[:10]
+
+
+def mock_cover(i: int, size: int = 96) -> bytes:
+    """mock 모드용 앨범 커버(곡마다 다른 색 그라데이션 PNG)."""
+    from collectors.app_icons import png_encode
+    base = [(66, 133, 244), (231, 102, 36), (0, 168, 136)][i % 3]
+    px = bytearray()
+    for y in range(size):
+        for x in range(size):
+            f = 0.45 + 0.55 * (x + y) / (2 * size)
+            px += bytes((int(base[0] * f), int(base[1] * f), int(base[2] * f), 255))
+    return png_encode(size, size, bytes(px))
 
 
 def send_media_key(action: str) -> None:
@@ -43,7 +63,7 @@ def _app_label(aumid: Optional[str]) -> Optional[str]:
 def _empty(source: Optional[str], error: Optional[str] = None) -> dict:
     return {"available": source is not None, "source": source, "has_session": False, "title": None,
             "artist": None, "app": None, "status": None, "can_prev": source is not None,
-            "can_next": source is not None, "can_play_pause": source is not None, "error": error}
+            "can_next": source is not None, "can_play_pause": source is not None, "error": error, "thumb": None}
 
 
 class MockMedia:
@@ -52,11 +72,22 @@ class MockMedia:
         self.i, self.playing = 0, True
         self.last_action: Optional[str] = None
 
+        self._covers: dict[int, bytes] = {}
+
+    def thumbnail(self) -> Optional[tuple[bytes, str]]:
+        if self.i == 2:  # 세 번째 곡은 커버 없음 → 앱 아이콘 대체 화면 확인용
+            return None
+        if self.i not in self._covers:
+            self._covers[self.i] = mock_cover(self.i)
+        return self._covers[self.i], "image/png"
+
     def state(self) -> dict:
         t, a = self.tracks[self.i]
+        th = self.thumbnail()
         return {"available": True, "source": "mock", "has_session": True, "title": t, "artist": a,
                 "app": "MockPlayer", "status": "playing" if self.playing else "paused", "can_prev": True,
-                "can_next": True, "can_play_pause": True, "error": None}
+                "can_next": True, "can_play_pause": True, "error": None,
+                "thumb": _thumb_version(th[0]) if th else None}
 
     def command(self, action: str) -> dict:
         self.last_action = action
@@ -78,6 +109,23 @@ class WinrtMedia:
         self._thread = threading.Thread(target=self._loop.run_forever, name="media", daemon=True)
         self._thread.start()
         self._mgr = None
+        self._thumb_sig: Optional[tuple] = None
+        self._thumb: Optional[tuple[bytes, str]] = None
+
+    async def _read_thumb(self, props) -> Optional[tuple[bytes, str]]:
+        ref = props.thumbnail
+        if ref is None:
+            return None
+        from winrt.windows.storage.streams import DataReader
+        stream = await ref.open_read_async()
+        size = int(stream.size or 0)
+        if not 0 < size <= MAX_THUMB_BYTES:
+            return None
+        reader = DataReader(stream.get_input_stream_at(0))
+        n = int(await reader.load_async(size))
+        buf = bytearray(n)
+        reader.read_bytes(buf)
+        return bytes(buf), (stream.content_type or "image/png").lower()
 
     def _run(self, coro, timeout: float = 3.0):
         return asyncio.run_coroutine_threadsafe(coro, self._loop).result(timeout)
@@ -92,16 +140,28 @@ class WinrtMedia:
         mgr = await self._manager()
         ses = mgr.get_current_session()
         if ses is None:
+            self._thumb, self._thumb_sig = None, None
             return _empty("winrt")
         props = await ses.try_get_media_properties_async()
         info = ses.get_playback_info()
         ctl = info.controls
+        app = _app_label(ses.source_app_user_model_id)
+        sig = (app, props.title, props.artist)
+        # 곡이 바뀌었거나 아직 커버를 못 읽었을 때만 다시 읽는다(브라우저는 제목보다 커버를 늦게 줄 때가 있음)
+        if sig != self._thumb_sig or self._thumb is None:
+            try:
+                self._thumb = await self._read_thumb(props)
+            except Exception as e:
+                log.debug("썸네일 읽기 실패: %s", e)
+                self._thumb = None
+            self._thumb_sig = sig
         return {"available": True, "source": "winrt", "has_session": True,
                 "title": props.title or None, "artist": props.artist or None,
-                "app": _app_label(ses.source_app_user_model_id),
+                "app": app,
                 "status": STATUS.get(int(info.playback_status), None),
                 "can_prev": bool(ctl.is_previous_enabled), "can_next": bool(ctl.is_next_enabled),
-                "can_play_pause": bool(ctl.is_play_pause_toggle_enabled), "error": None}
+                "can_play_pause": bool(ctl.is_play_pause_toggle_enabled), "error": None,
+                "thumb": _thumb_version(self._thumb[0]) if self._thumb else None}
 
     async def _cmd(self, action: str) -> Optional[bool]:
         mgr = await self._manager()
@@ -116,6 +176,9 @@ class WinrtMedia:
 
     def state(self) -> dict:
         return self._run(self._read())
+
+    def thumbnail(self) -> Optional[tuple[bytes, str]]:
+        return self._thumb
 
     def command(self, action: str) -> Optional[bool]:
         return self._run(self._cmd(action))
@@ -179,6 +242,12 @@ class MediaController:
         elif time.monotonic() - self._cache_at >= self.refresh_s and not self._refreshing.locked():
             threading.Thread(target=self._refresh, name="media-refresh", daemon=True).start()
         return dict(self._cache or _empty(None, "읽는 중"))
+
+    def thumbnail(self) -> Optional[tuple[bytes, str]]:
+        """(이미지 바이트, content-type) 또는 None. 상태를 읽을 때 함께 갱신된 값을 돌려준다."""
+        if self._mock:
+            return self._mock.thumbnail()
+        return self._win.thumbnail() if self._win else None
 
     # ---- 제어 ----
     def command(self, action: str) -> dict:

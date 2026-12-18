@@ -134,24 +134,6 @@ def test_real_output_switch_roundtrip():
         a.close()
 
 
-def test_real_power_plans_read_and_reapply_active():
-    """계획이 하나뿐인 PC도 있으므로, 현재 활성 계획을 다시 적용(변화 없음)해 경로만 검증한다."""
-    from controllers.power import PowerController
-    p = PowerController(mock=False)
-    st = p.state()
-    assert st["available"], st
-    orig = st["active"]
-    others = [x for x in st["plans"] if x["guid"] != orig]
-    try:
-        r = p.set_plan(orig)
-        assert r["ok"] and r["active"] == orig
-        if others:  # 다른 계획이 있으면 잠깐 전환했다가 되돌린다
-            assert p.set_plan(others[0]["guid"])["active"] == others[0]["guid"]
-    finally:
-        p.set_plan(orig)
-    assert p.state()["active"] == orig
-
-
 def test_real_media_read_and_restore():
     """재생 중일 때만 일시정지→재개로 왕복한다. 멈춰 있으면 건드리지 않는다(갑자기 소리가 나지 않게)."""
     from controllers.media import MediaController

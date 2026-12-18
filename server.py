@@ -13,6 +13,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import secrets
 import time
 from contextlib import asynccontextmanager
@@ -22,7 +23,7 @@ from typing import Any, Callable, Optional
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Query, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
@@ -30,14 +31,14 @@ from pydantic import BaseModel, Field
 from collectors.ai_usage import AiProviders, AiUsageService
 from collectors.ai_widget import WidgetUsage
 from collectors.activity import DEFAULT_EXCLUDE_APPS, ActivityRecorder
+from collectors.app_icons import IS_WINDOWS as ICONS_SUPPORTED, IconCache
 from collectors.claude_sessions import ClaudeSessions
 from collectors import llm
 from collectors.google_workspace import GoogleWorkspace
-from collectors.process_rank import SORT_KEYS
+from collectors.process_rank import SORT_KEYS, top_apps
 from collectors.system_stats import MockProcessStore, SystemSampler
 from collectors.widgets import WidgetService
 from controllers.media import MediaController
-from controllers.power import PowerController
 from controllers.process_control import KillResult, ProcessController
 from controllers.quick_actions import DEFAULT_QUICK_ACTIONS, QuickActions
 from controllers.windows_audio import AudioController
@@ -94,6 +95,21 @@ DEFAULT_CONFIG: dict[str, Any] = {
 PRIVATE_GET_PREFIXES = ("/api/reentry", "/api/schedule", "/api/tasks", "/api/claude/sessions")
 
 LOCAL_HOSTS = {"127.0.0.1", "::1", "localhost"}
+ICON_KEY_RE = re.compile(r"^[0-9a-f]{12}$")
+THUMB_TYPES = {"image/png", "image/jpeg", "image/webp", "image/gif", "image/bmp"}
+
+
+def is_local_request(request: Request) -> bool:
+    """이 PC 자신(루프백)에서 온 요청인가.
+
+    접속 주소(client)뿐 아니라 Host 머리글도 localhost여야 한다: 악성 웹페이지가 DNS 재바인딩으로
+    자기 도메인을 127.0.0.1로 돌려 브라우저를 통해 들어오는 경우(Host=그 도메인)를 막기 위해서다.
+    """
+    client = request.client.host if request.client else ""
+    if client not in LOCAL_HOSTS:
+        return False
+    hostname = urlsplit("//" + (request.headers.get("host") or "")).hostname or ""
+    return hostname.lower() in LOCAL_HOSTS
 
 TRUTHY = {"1", "true", "yes", "on"}
 
@@ -214,10 +230,6 @@ class OutputIn(BaseModel):
     id: str = Field(min_length=1, max_length=200)
 
 
-class PowerIn(BaseModel):
-    guid: str = Field(min_length=36, max_length=36)
-
-
 class TaskIn(BaseModel):
     list_id: Optional[str] = Field(None, max_length=300)
     title: str = Field(..., min_length=1, max_length=500)
@@ -280,7 +292,6 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
     widgets = WidgetService(cfg.get("widgets"), mock=mock)
     ai_widget = WidgetUsage(ai_cfg.get("widget"), mock=mock, base_dir=BASE_DIR)
     media = MediaController(mock=mock)
-    power = PowerController(mock=mock)
     quick = QuickActions(cfg.get("quick_actions"), mock=mock)
     google = GoogleWorkspace(cfg.get("google"), BASE_DIR, mock=mock)
     # mock 모드는 DB를 메모리에 두므로 폴더를 정하지도(옮기지도) 않는다
@@ -301,6 +312,8 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
     recorder = ActivityRecorder(re_cfg, BASE_DIR, mock=mock, db_path=data_dir / "activity.db" if data_dir else None,
                                 summarize_fn=reentry_summary,
                                 finished_fn=claude.finished_between)
+    # 프로세스 아이콘 캐시(실행 파일에서 추출). mock 모드·비 Windows에서는 끄고 이름 첫 글자 배지로 표시
+    icons = IconCache(data_dir / "icons" if data_dir else None, enabled=ICONS_SUPPORTED and not mock)
     for e in quick.errors:
         log.warning("quick_actions 설정: %s", e)
 
@@ -308,9 +321,8 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
     async def lifespan(app: FastAPI):
         sampler.start()
         widgets.start()
-        audio.start()   # 오디오·미디어·전원 상태를 미리 읽어 둔다(첫 요청이 기다리지 않게)
+        audio.start()   # 오디오·미디어 상태를 미리 읽어 둔다(첫 요청이 기다리지 않게)
         media.start()
-        power.start()
         recorder.start()  # 앞 창 기록(설정에서 끄거나 mock이면 아무것도 안 함)
         log.info("desk-dashboard 시작 (mock=%s, lan_mode=%s)", mock, cfg.get("lan_mode"))
         yield
@@ -324,14 +336,18 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
     app = FastAPI(title="desk-dashboard", lifespan=lifespan)
     app.state.cfg, app.state.sampler, app.state.audio, app.state.ai, app.state.procs = cfg, sampler, audio, ai, procs
     app.state.mock_store = store
-    app.state.media, app.state.power, app.state.quick = media, power, quick
+    app.state.media, app.state.quick, app.state.icons = media, quick, icons
     app.state.providers, app.state.widgets, app.state.ai_widget = providers, widgets, ai_widget
     app.state.google, app.state.claude, app.state.recorder = google, claude, recorder
     app.state.badge_hooks = []  # v3 페이지 모듈이 배지 요약에 값을 더한다(claude_waiting, reentry_card)
 
+    def _token_required(request: Request) -> bool:
+        """LAN 모드에서 다른 기기(태블릿 등)가 보낸 요청만 토큰이 필요하다. 이 PC(localhost)에서 연 화면은 면제."""
+        return bool(cfg.get("lan_mode")) and not is_local_request(request)
+
     def _token_ok(request: Request) -> bool:
-        """LAN 모드가 아니면 항상 True. LAN 모드면 X-API-Token이 맞아야 한다."""
-        if not cfg.get("lan_mode"):
+        """토큰이 필요 없거나(로컬 모드·이 PC) X-API-Token이 맞으면 True."""
+        if not _token_required(request):
             return True
         given = request.headers.get("x-api-token", "")
         return bool(token) and hmac.compare_digest(given.encode(), token.encode())
@@ -533,17 +549,44 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
     def health():
         return {"ok": True, "mock": mock, "time": time.time()}
 
+    @app.get("/api/auth")
+    def auth(request: Request):
+        """토큰 입력 창의 확인용: 이 요청에 토큰이 필요한지, 보낸 토큰이 맞는지(토큰 값은 돌려주지 않음)."""
+        return {"ok": True, "token_required": _token_required(request), "token_ok": _token_ok(request)}
+
+    def _media_app_icon(m: Optional[dict]) -> None:
+        """썸네일이 없을 때 쓸 앱 아이콘: 미디어 세션 앱 이름(예: Chrome)과 같은 이름의 실행 중 프로세스에서."""
+        if not m or not m.get("app"):
+            return
+        exe = str(m["app"]).lower()
+        exe = exe if exe.endswith(".exe") else exe + ".exe"
+        row = next((r for r in sampler.rows() if (r.get("name") or "").lower() == exe), None)
+        m["app_icon"] = icons.lookup(row["name"], row["pid"]) if row else None
+
+    def _with_icons(items: Optional[list]) -> Optional[list]:
+        for it in items or []:
+            it["icon"] = icons.lookup(it.get("name"), it.get("pid"))
+        return items
+
     @app.get("/api/state")
-    def state(proc_sort: str = "load", proc_group: bool = True, proc_limit: int = Query(12, ge=1, le=80)):
+    def state(request: Request, proc_sort: str = "load", proc_group: bool = True,
+              proc_limit: int = Query(12, ge=1, le=80)):
         errors: dict[str, str] = {}
         snap = _safe(sampler.snapshot, errors, "system") or {}
         errors.update(snap.pop("errors", {}) or {})
-        procs_view = _safe(lambda: sampler.process_view(proc_sort, proc_group, proc_limit), errors, "processes")
+        procs_view = _safe(lambda: _with_icons(sampler.process_view(proc_sort, proc_group, proc_limit)), errors, "processes")
+        tops = _safe(lambda: top_apps(sampler.rows(), [g.get("luid") for g in snap.get("gpu") or []]), errors, "top_apps") or {}
+        for v in [tops.get("cpu"), tops.get("ram"), *(tops.get("gpu") or {}).values()]:
+            _with_icons(v)
+        media_st = _safe(media.state, errors, "media")
+        _safe(lambda: _media_app_icon(media_st), errors, "media_icon")
         now = datetime.now().astimezone()
         return {
             "ok": True,
             "mock": mock,
             "lan_mode": bool(cfg.get("lan_mode")),
+            "token_required": _token_required(request),
+            "token_ok": _token_ok(request),
             "poll_interval_ms": cfg.get("poll_interval_ms", 1500),
             "server_time": now.isoformat(timespec="seconds"),
             "cpu": snap.get("cpu"),
@@ -556,13 +599,13 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
             "process_sort": proc_sort if proc_sort in SORT_KEYS else "load",
             "process_group": proc_group,
             "process_count": snap.get("process_count"),
+            "top_apps": tops,
             "memory_source": snap.get("memory_source"),
             "alerts": snap.get("alerts") or [],
             "history": snap.get("history") or {},
             "sampled_at": snap.get("sampled_at"),
             **_audio_parts(errors),
-            "media": _safe(media.state, errors, "media"),
-            "power": _safe(power.state, errors, "power"),
+            "media": media_st,
             "quick_actions": quick.list(),
             "ai_usage": _safe(ai.get, errors, "ai_usage"),
             "ai_providers": _safe(providers.get, errors, "ai_providers") or [],
@@ -594,10 +637,25 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
         r = media.command(body.action)
         return JSONResponse(r, status_code=200 if r.get("ok") else 503)
 
-    @app.post("/api/power/plan")
-    def power_plan(body: PowerIn):
-        r = power.set_plan(body.guid)
-        return JSONResponse({k: v for k, v in r.items() if k != "status"}, status_code=r.get("status", 200))
+    @app.get("/api/media/thumbnail")
+    def media_thumbnail():
+        """지금 재생 중인 곡의 앨범 커버(Windows 미디어 세션 썸네일). 주소의 ?v=는 곡이 바뀔 때만 달라진다."""
+        t = _safe(media.thumbnail, {}, "thumbnail")
+        if not t:
+            return JSONResponse({"ok": False, "error": "썸네일 없음"}, status_code=404)
+        data, ctype = t
+        ctype = ctype if ctype in THUMB_TYPES else "image/png"
+        return Response(data, media_type=ctype, headers={"Cache-Control": "private, max-age=3600",
+                                                         "X-Content-Type-Options": "nosniff"})
+
+    @app.get("/api/icon/{key}")
+    def app_icon(key: str):
+        """프로세스 실행 파일에서 뽑은 아이콘 PNG. 키는 /api/state가 준 값만(이름 해시 12자리)."""
+        png = icons.get_png(key) if ICON_KEY_RE.match(key) else None
+        if not png:
+            return JSONResponse({"ok": False, "error": "아이콘 없음"}, status_code=404)
+        return Response(png, media_type="image/png", headers={"Cache-Control": "private, max-age=86400",
+                                                              "X-Content-Type-Options": "nosniff"})
 
     @app.post("/api/quick/{item_id}")
     def quick_action(item_id: str):

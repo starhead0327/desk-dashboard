@@ -14,6 +14,7 @@ config 예:
 from __future__ import annotations
 
 import logging
+import os
 import re
 import sys
 import time
@@ -37,14 +38,42 @@ def _monitor_off():
     ctypes.windll.user32.PostMessageW(HWND_BROADCAST, WM_SYSCOMMAND, SC_MONITORPOWER, 2)
 
 
-BUILTINS: dict[str, tuple[str, Callable[[], None]]] = {
-    "lock_workstation": ("화면 잠금", _lock_workstation),
-    "monitor_off": ("모니터 끄기", _monitor_off),
+def _key_combo(*vks: int):
+    import ctypes
+    kb = ctypes.windll.user32.keybd_event
+    for vk in vks:
+        kb(vk, 0, 0, 0)
+    for vk in reversed(vks):
+        kb(vk, 0, 2, 0)  # KEYEVENTF_KEYUP
+
+
+def _show_desktop():
+    _key_combo(0x5B, 0x44)  # Win + D (한 번 더 누르면 창이 돌아온다)
+
+
+def _open(target: str) -> Callable[[], None]:
+    # 고정된 Windows 기본 프로그램·URI만 연다(ShellExecute). API나 config로 경로를 받지 않는다.
+    return lambda: os.startfile(target)  # type: ignore[attr-defined]
+
+
+# action 이름 → (기본 라벨, 실행 함수, 두 번 눌러야 실행하는가)
+# 화면을 잠그거나 끄는 동작은 실수로 눌리면 곤란해 두 번 눌러야 실행한다.
+BUILTINS: dict[str, tuple[str, Callable[[], None], bool]] = {
+    "lock_workstation": ("화면 잠금", _lock_workstation, True),
+    "monitor_off": ("모니터 끄기", _monitor_off, True),
+    "task_manager": ("작업 관리자", _open("taskmgr.exe"), False),
+    "file_explorer": ("파일 탐색기", _open("explorer.exe"), False),
+    "show_desktop": ("바탕화면 보기", _show_desktop, False),
+    "screen_snip": ("화면 캡처", _open("ms-screenclip:"), False),
 }
 
 DEFAULT_QUICK_ACTIONS = [
     {"id": "lock", "label": "화면 잠금", "action": "lock_workstation"},
     {"id": "monitor_off", "label": "모니터 끄기", "action": "monitor_off"},
+    {"id": "taskmgr", "label": "작업 관리자", "action": "task_manager"},
+    {"id": "explorer", "label": "파일 탐색기", "action": "file_explorer"},
+    {"id": "desktop", "label": "바탕화면 보기", "action": "show_desktop"},
+    {"id": "snip", "label": "화면 캡처", "action": "screen_snip"},
 ]
 
 
@@ -67,10 +96,11 @@ class QuickActions:
                 continue
             seen.add(iid)
             self.items.append({"id": iid, "label": str(it.get("label") or BUILTINS[action][0])[:20],
-                               "action": action, "icon": str(it.get("icon") or action)[:24]})
+                               "action": action, "icon": str(it.get("icon") or action)[:24],
+                               "confirm": bool(BUILTINS[action][2])})
 
     def list(self) -> list[dict]:
-        return [{"id": i["id"], "label": i["label"], "icon": i["icon"]} for i in self.items]
+        return [{"id": i["id"], "label": i["label"], "icon": i["icon"], "confirm": i["confirm"]} for i in self.items]
 
     def run(self, item_id: str) -> dict:
         it = next((i for i in self.items if i["id"] == item_id), None)

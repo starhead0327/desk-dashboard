@@ -241,6 +241,26 @@ VENDORS = {0x10DE: "nvidia", 0x1002: "amd", 0x1022: "amd", 0x8086: "intel", 0x14
 CREATE_NO_WINDOW = 0x08000000 if IS_WINDOWS else 0
 
 
+_GPU_MARKS = re.compile(r"\((?:R|TM|C)\)|[®™]", re.I)
+_GPU_VENDOR = re.compile(r"^(?:NVIDIA|GeForce|AMD|ATI|Intel|Qualcomm)\s+", re.I)
+
+
+def short_gpu_name(name: Optional[str]) -> str:
+    """어댑터 실제 이름에서 제조사 접두어만 뗀다(하드코딩 없이).
+    'NVIDIA GeForce RTX 5060 Laptop GPU' → 'RTX 5060 Laptop GPU'
+    'AMD Ryzen 7 8845HS w/ Radeon 780M Graphics' → 'Radeon 780M Graphics'(CPU 내장 GPU는 w/ 뒤)
+    'Intel(R) Arc(TM) Graphics' → 'Arc Graphics'"""
+    full = " ".join((name or "").split())
+    s = full.split(" w/ ", 1)[1] if " w/ " in full else full
+    s = " ".join(_GPU_MARKS.sub(" ", s).split())
+    while True:
+        t = _GPU_VENDOR.sub("", s)
+        if t == s or not t:
+            break
+        s = t
+    return s or full or "GPU"
+
+
 def _na(v: str) -> Optional[float]:
     v = v.strip()
     if not v or "N/A" in v or "Not Supported" in v or v.startswith("["):
@@ -1011,6 +1031,8 @@ class SystemSampler:
         for k in IoSampler.KEYS:
             h.add(k, (io or {}).get(k))
 
+        for g in gpus or []:
+            g["short_name"] = short_gpu_name(g.get("name"))
         alerts = self._guard("alerts", lambda: self.alert_engine.evaluate(
             cpu=cpu, gpus=gpus or [], ram=ram, disk=disk, rows=rows, now=time.monotonic()), []) or []
 
@@ -1068,7 +1090,8 @@ class SystemSampler:
             cpu, ram, gpus = snap.get("cpu") or {}, snap.get("ram") or {}, snap.get("gpu") or []
         total_mb = (ram.get("total_gb") or 0) * 1024
         used_mb = (ram.get("used_gb") or 0) * 1024 if ram.get("used_gb") is not None else None
-        adapters = [{"luid": g.get("luid"), "name": g.get("name"), "vendor": g.get("vendor"), "usage": g.get("usage"),
+        adapters = [{"luid": g.get("luid"), "name": g.get("name"), "short_name": g.get("short_name"),
+                     "vendor": g.get("vendor"), "usage": g.get("usage"),
                      "mem_used_mb": g.get("mem_used_mb"), "mem_total_mb": g.get("mem_total_mb")} for g in gpus]
         out = breakdown(kind, rows, group=group, limit=limit, total_ram_mb=total_mb, used_ram_mb=used_mb,
                         cpu_total=cpu.get("usage"), adapters=adapters, gpu=gpu)
