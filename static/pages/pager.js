@@ -1,4 +1,5 @@
 // v3 페이지 넘김: CSS scroll-snap으로 한 장씩, 키보드 ←/→, 하단 점 탭.
+// 노트북(마우스): 빈 곳을 끌어서 넘기기, 화면 좌우 가장자리 ‹ › 버튼. 터치패드 두 손가락 좌우 스크롤은 브라우저 기본 동작.
 // - 보이는 페이지만 start(), 떠나면 stop() → 그 페이지만 폴링한다.
 // - 다른 페이지의 경고(시스템 경고·Claude Code 승인 대기)는 /api/badges(가벼운 요약)로 점에 빨간 표시.
 // - 마지막으로 보던 페이지를 localStorage에 기억한다.
@@ -36,7 +37,7 @@
     const id = DD.order[i];
     localStorage.setItem("dd_page", id);
     try { DD.pages[id].start?.(); } catch (e) { console.error(e); }
-    paintDots();
+    paintDots(); paintNav();
   }
   DD.go = function (i, smooth = true) {
     i = Math.max(0, Math.min(DD.order.length - 1, i));
@@ -45,8 +46,53 @@
   };
   DD.goId = (id) => { const i = DD.order.indexOf(id); if (i >= 0) DD.go(i); };
 
-  let scrollTimer = null;
-  const settle = () => { const w = pager.clientWidth || 1; activate(Math.round(pager.scrollLeft / w)); };
+  let scrollTimer = null, drag = null, noClickUntil = 0;
+  const settle = () => {
+    if (drag?.moved) return;  // 끄는 중에는 손을 뗄 때 정한다
+    const w = pager.clientWidth || 1; activate(Math.round(pager.scrollLeft / w));
+  };
+
+  // ---- 마우스로 끌어서 넘기기 (터치는 브라우저 스크롤이 처리하므로 mouse만) ----
+  // 버튼 위에서 시작해도 끌 수 있다(끌기 뒤 클릭은 아래에서 버림). 슬라이더·입력란은 제외.
+  const NO_DRAG = "input, select, textarea, [contenteditable], .overlay, .noswipe";
+  pager.addEventListener("pointerdown", (e) => {
+    if (e.pointerType !== "mouse" || e.button !== 0 || e.target.closest(NO_DRAG)) return;
+    drag = { x: e.clientX, y: e.clientY, start: pager.scrollLeft, moved: false };
+  });
+  window.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (!drag.moved) {
+      if (Math.abs(dx) < 10 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+      drag.moved = true; pager.classList.add("dragging"); window.getSelection()?.removeAllRanges();
+    }
+    pager.scrollLeft = drag.start - dx;
+  });
+  const endDrag = (e) => {
+    if (!drag) return;
+    const d = drag; drag = null;
+    if (!d.moved) return;
+    pager.classList.remove("dragging");
+    const dx = (e?.clientX ?? d.x) - d.x, w = pager.clientWidth || 1;
+    const from = Math.round(d.start / w);
+    DD.go(from + (dx < -w * 0.1 ? 1 : dx > w * 0.1 ? -1 : 0));
+    noClickUntil = Date.now() + 350;  // 끌기 끝에 따라오는 클릭(카드·행 열기) 무시
+  };
+  window.addEventListener("pointerup", endDrag);
+  window.addEventListener("pointercancel", endDrag);
+  window.addEventListener("blur", () => endDrag());
+  window.addEventListener("click", (e) => {
+    if (Date.now() < noClickUntil) { e.stopPropagation(); e.preventDefault(); noClickUntil = 0; }
+  }, true);
+
+  // ---- 좌우 가장자리 버튼 (마우스 환경에서만 CSS로 보임) ----
+  const prevBtn = $("pgPrev"), nextBtn = $("pgNext");
+  prevBtn.onclick = () => DD.go(DD.cur - 1);
+  nextBtn.onclick = () => DD.go(DD.cur + 1);
+  const paintNav = () => {
+    prevBtn.hidden = DD.cur <= 0 || DD.order.length < 2;
+    nextBtn.hidden = DD.cur >= DD.order.length - 1 || DD.order.length < 2;
+  };
   pager.addEventListener("scroll", () => { clearTimeout(scrollTimer); scrollTimer = setTimeout(settle, 140); }, { passive: true });
   if ("onscrollend" in window) pager.addEventListener("scrollend", settle);
   window.addEventListener("resize", () => { pager.scrollLeft = DD.cur * pager.clientWidth; });
