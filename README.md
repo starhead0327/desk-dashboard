@@ -109,6 +109,21 @@ python -m venv .venv
   점검을 건너뛰려면 `--no-firewall-check`.
 - PC 브라우저에서는 `http://127.0.0.1:8000` 으로 바로 확인할 수 있습니다.
 
+### 2-1. Windows 로그인 시 자동 실행
+
+```powershell
+.\autostart.ps1            # 시작프로그램 폴더에 바로가기 등록 + 지금 바로 서버를 창 없이 실행
+.\autostart.ps1 -Status    # 등록 여부, 서버 실행 여부, 로그 위치 확인
+.\autostart.ps1 -Remove    # 자동 실행 해제 (실행 중인 서버는 그대로 둠)
+```
+
+- 바로가기 하나(`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\desk-dashboard.lnk`)만 만듭니다.
+  관리자 권한, 레지스트리, 작업 스케줄러는 쓰지 않습니다. 작업 관리자 → 시작 앱에서도 끌 수 있습니다.
+- 서버는 콘솔 창 없이 LAN 모드로 실행되고, 포트 8000이 이미 사용 중이면 새로 켜지 않습니다.
+- 로그: `%LOCALAPPDATA%\desk-dashboard\server.log`(서버 로그), `server.out.log`(시작 메시지와 태블릿 접속 주소).
+  이전 실행의 로그는 `.1`로 한 번 보관합니다.
+- 서버를 끄려면 작업 관리자에서 `python.exe`(명령줄에 `server.py`)를 종료합니다. 다음 로그인 때 다시 켜집니다.
+
 ## 3. 태블릿 접속 (Wi-Fi, 기본)
 
 1. 노트북과 태블릿을 **같은 Wi-Fi**에 연결합니다(게스트 Wi-Fi는 기기끼리 통신이 막혀 있는 경우가 많습니다).
