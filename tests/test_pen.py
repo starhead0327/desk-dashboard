@@ -211,3 +211,63 @@ def test_register_home_is_local_only_and_saved(tmp_path):
         assert c.post("/api/pen/home", json={"action": "x"}).status_code == 422
         net.sig = None
         assert c.post("/api/pen/home", json={"action": "add"}).status_code == 409   # 네트워크를 모르면 등록 불가
+
+
+def test_brief_unknown_network_does_not_cut_stroke():
+    net = _Net(HOME)
+    p = PenInput(ON, mock=True, net_fn=net)
+    p.feed(0, [[0.5, 0.5, 0.5, 0, 0, F_RANGE | F_CONTACT]])
+    net.sig = None                                       # ARP 한두 번 실패
+    for _ in range(p.UNKNOWN_GRACE - 1):
+        assert p.check_network() is True and p.on is True and p._contact
+    net.sig = HOME
+    p.check_network()
+    net.sig = None
+    for _ in range(p.UNKNOWN_GRACE - 1):
+        p.check_network()
+    assert p.on is True                                  # 집 신호를 다시 받으면 실패 횟수는 처음부터
+    p.check_network()
+    assert p.on is False and not p._contact              # 계속 못 읽으면 끈다
+    net.sig = "gw-cafe"
+    p2 = PenInput(ON, mock=True, net_fn=_Net(HOME)); p2._net_fn = net
+    p2.check_network()
+    assert p2.on is False                                # 다른 네트워크로 확인되면 바로 끈다
+
+
+def test_manual_on_comes_back_home():
+    net = _Net(HOME)
+    p = PenInput({"home_networks": [HOME]}, mock=True, net_fn=net)   # 설정은 꺼짐, PC에서 켬
+    assert p.on is False and p.set_on(True) is None and p.on is True
+    net.sig = "gw-cafe"; p.check_network()
+    assert p.on is False
+    net.sig = HOME; p.check_network()
+    assert p.on is True                                  # PC에서 켜 둔 상태도 집으로 돌아오면 되살린다
+
+
+def test_stale_network_result_is_dropped():
+    net = _Net(HOME)
+    p = PenInput(ON, mock=True, net_fn=net)
+
+    def slow_home():
+        p._net_fn = _Net("gw-cafe")
+        p.check_network()                                # 그사이 더 새 확인(카페)이 끝나 펜을 끔
+        return HOME                                      # 먼저 시작한 확인은 옛 '집' 결과를 늦게 돌려준다
+    p._net_fn = slow_home
+    p.check_network()
+    assert p.on is False and p.at_home is False          # 옛 결과가 펜을 다시 켜지 않는다
+
+
+def test_closed_stays_off():
+    p = PenInput(ON, mock=True, net_fn=_Net(HOME))
+    p.close()
+    assert p.set_on(True) and p.on is False
+    assert p.check_network() is None and p.on is False
+    assert p.probe()["ok"] in (True, False) and p.on is False
+
+
+def test_reregister_moves_home_to_end():
+    p = PenInput({"home_networks": [HOME] + [f"gw-{i}" for i in range(7)]}, mock=True, net_fn=_Net(HOME))
+    p.add_home()
+    assert p.home_networks[-1] == HOME and len(p.home_networks) == 8
+    p._net_fn = _Net("gw-new"); p.add_home()
+    assert HOME in p.home_networks and "gw-0" not in p.home_networks

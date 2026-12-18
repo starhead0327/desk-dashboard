@@ -61,3 +61,27 @@ def test_claude_hook_check(tmp_path):
     p.write_text(json.dumps({"hooks": {"Stop": [cmd], "SessionStart": [cmd]}}), encoding="utf-8")
     st, detail = selfcheck.check_claude_hooks(p)
     assert st == "ok" and "2개" in detail
+
+
+def test_stuck_check_is_not_started_twice_and_paths_hidden():
+    import threading
+    gate = threading.Event()
+    started = []
+
+    def stuck():
+        started.append(1)
+        gate.wait(5)
+        return selfcheck.OK, "끝"
+
+    try:
+        out1 = selfcheck.run([("stuck_t", "멈춤", stuck)], timeout=0.1)
+        out2 = selfcheck.run([("stuck_t", "멈춤", stuck)], timeout=0.1)
+        assert out1[0]["status"] == "fail" and out2[0]["status"] == "fail" and "지난 점검" in out2[0]["detail"]
+        assert len(started) == 1                          # 멈춘 항목은 다시 띄우지 않는다
+    finally:
+        gate.set()
+
+    def leak():
+        raise FileNotFoundError(r"없음: C:\Users\someone\secret\a.json")
+    d = selfcheck.run([("p", "경로", leak)])[0]["detail"]
+    assert "someone" not in d and "(경로)" in d

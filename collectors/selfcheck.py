@@ -11,6 +11,8 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutTimeout
 from pathlib import Path
@@ -23,23 +25,39 @@ CHECK_TIMEOUT_S = 5.0   # 화면의 요청 제한(7초) 안에 끝나게
 
 Check = tuple[str, str, Callable[[], tuple[str, str]]]
 
+# 지난 점검에서 시간 초과로 아직 도는 항목(id → Future). 같은 항목을 또 띄워 스레드가 쌓이지 않게 한다.
+_running: dict = {}
+_running_lock = threading.Lock()
+_PATH_RE = re.compile(r"([A-Za-z]:[\\/]|\\\\|/(?:Users|home|mnt|var|tmp)/)\S*")
+
 
 def run(checks: list[Check], timeout: float = CHECK_TIMEOUT_S) -> list[dict]:
     """점검을 한꺼번에(병렬로) 돌린다. 하나가 멈춰도 timeout 뒤에 '시간 초과'로 끝낸다."""
     out: list[dict] = []
     if not checks:
         return out
-    ex = ThreadPoolExecutor(max_workers=min(8, len(checks)), thread_name_prefix="selfcheck")
+    # 항목마다 스레드 하나(모두 바로 시작: 앞 항목이 느려도 뒤 항목이 '시간 초과'로 잘못 나오지 않게)
+    ex = ThreadPoolExecutor(max_workers=len(checks), thread_name_prefix="selfcheck")
     try:
         futs = []
-        for cid, name, fn in checks:
-            futs.append((cid, name, ex.submit(_timed, fn)))
+        with _running_lock:
+            for cid, name, fn in checks:
+                prev = _running.get(cid)
+                if prev is not None and not prev.done():
+                    futs.append((cid, name, None))          # 지난번 것이 아직 멈춰 있다 → 새로 띄우지 않음
+                    continue
+                fut = ex.submit(_timed, fn)
+                _running[cid] = fut
+                futs.append((cid, name, fut))
         deadline = time.monotonic() + timeout
         for cid, name, fut in futs:
-            try:
-                status, detail, ms = fut.result(timeout=max(0.0, deadline - time.monotonic()))
-            except FutTimeout:
-                status, detail, ms = FAIL, f"{timeout:.0f}초 안에 끝나지 않았습니다", round(timeout * 1000)
+            if fut is None:
+                status, detail, ms = FAIL, "지난 점검이 아직 끝나지 않았습니다(멈춰 있음)", 0
+            else:
+                try:
+                    status, detail, ms = fut.result(timeout=max(0.0, deadline - time.monotonic()))
+                except FutTimeout:
+                    status, detail, ms = FAIL, f"{timeout:.0f}초 안에 끝나지 않았습니다", round(timeout * 1000)
             out.append({"id": cid, "name": name, "status": status, "detail": detail, "ms": ms})
     finally:
         ex.shutdown(wait=False, cancel_futures=True)
@@ -52,7 +70,7 @@ def _timed(fn: Callable[[], tuple[str, str]]) -> tuple[str, str, int]:
         status, detail = fn()
     except Exception as e:   # 점검이 던진 예외는 '실패'로 보여 준다
         log.info("점검 실패: %s", e, exc_info=True)
-        status, detail = FAIL, f"{type(e).__name__}: {str(e)[:120]}"
+        status, detail = FAIL, f"{type(e).__name__}: {_PATH_RE.sub('(경로)', str(e))[:120]}"   # 사용자 폴더 경로는 가린다
     return status, detail, round((time.perf_counter() - t0) * 1000)
 
 

@@ -15,6 +15,7 @@ import logging
 import os
 import re
 import secrets
+import threading
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -675,17 +676,20 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
             return JSONResponse({"ok": False, "error": err, **pen.status(), "local": True}, status_code=409)
         return {"ok": True, **pen.status(), "local": True}
 
+    home_lock = threading.Lock()
+
     @app.post("/api/pen/home")
     def pen_home(request: Request, body: PenHomeIn):
         """지금 네트워크를 집으로 등록(add)하거나 등록을 모두 지운다(clear). 이 PC(localhost)에서만.
         설정 파일 pen.home_networks에 공유기 MAC의 해시만 저장한다(MAC·네트워크 이름은 저장하지 않음)."""
         if not is_local_request(request):
             return JSONResponse({"ok": False, "error": "이 PC에서 연 화면에서만 바꿀 수 있습니다."}, status_code=403)
-        r = pen.add_home() if body.action == "add" else pen.clear_home()
-        if not r.get("ok"):
-            return JSONResponse({"ok": False, "error": r.get("error"), **pen.status(), "local": True}, status_code=409)
-        cfg.setdefault("pen", {})["home_networks"] = r["home_networks"]
-        saved = _save_config_key(("pen", "home_networks"), r["home_networks"])
+        with home_lock:   # 등록·지우기를 동시에 눌러도 메모리와 파일이 같은 순서로 바뀌게
+            r = pen.add_home() if body.action == "add" else pen.clear_home()
+            if not r.get("ok"):
+                return JSONResponse({"ok": False, "error": r.get("error"), **pen.status(), "local": True}, status_code=409)
+            cfg.setdefault("pen", {})["home_networks"] = r["home_networks"]
+            saved = _save_config_key(("pen", "home_networks"), r["home_networks"])
         return {"ok": True, "saved": saved, **pen.status(), "local": True}
 
     def _save_config_key(keys: tuple, value: Any) -> bool:
