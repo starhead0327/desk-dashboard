@@ -902,7 +902,7 @@ class SystemSampler:
         self._io: Optional[IoSampler] = None
 
     def add_slow_hook(self, fn: Callable[[], None]) -> None:
-        """느린 주기(기본 3초)마다 샘플러 스레드에서 실행할 작업(전원 계획 목록 갱신 등)."""
+        """느린 주기(기본 3초)마다 샘플러 스레드에서 실행할 작업(예: 외부 수집기 갱신)."""
         self._slow_hooks.append(fn)
 
     # ---- 수명 ----

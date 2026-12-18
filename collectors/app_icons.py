@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import queue
 import struct
 import sys
@@ -186,10 +187,11 @@ class IconCache:
 
     # ---- 추출(전용 스레드) ----
     def _ensure_thread(self):
-        if self._thread and self._thread.is_alive():
-            return
-        self._thread = threading.Thread(target=self._worker, name="app-icons", daemon=True)
-        self._thread.start()
+        with self._lock:
+            if self._thread and self._thread.is_alive():
+                return
+            self._thread = threading.Thread(target=self._worker, name="app-icons", daemon=True)
+            self._thread.start()
 
     def resolve_now(self, key: str, name: str, pid: int) -> Optional[bytes]:
         png = None
@@ -199,9 +201,11 @@ class IconCache:
         except Exception as e:
             log.debug("아이콘 추출 실패 %s: %s", name, e)
         if png and self.cache_dir:
-            try:
+            try:  # 임시 파일에 쓴 뒤 바꿔치기: 다른 스레드가 쓰는 도중의 잘린 PNG를 읽지 않게
                 self.cache_dir.mkdir(parents=True, exist_ok=True)
-                (self.cache_dir / f"{key}.png").write_bytes(png)
+                tmp = self.cache_dir / f"{key}.png.tmp{threading.get_ident()}"
+                tmp.write_bytes(png)
+                os.replace(tmp, self.cache_dir / f"{key}.png")
             except OSError as e:
                 log.debug("아이콘 캐시 저장 실패: %s", e)
         with self._lock:
@@ -214,9 +218,7 @@ class IconCache:
         return png
 
     def _worker(self):
+        # 데몬 스레드 하나가 계속 기다린다(끝났다 다시 시작하는 사이에 넣은 항목이 큐에 갇히는 경쟁을 없앰)
         while True:
-            try:
-                key, name, pid = self._q.get(timeout=30)
-            except queue.Empty:
-                return  # 할 일이 없으면 스레드를 끝낸다(다음 lookup이 다시 시작)
+            key, name, pid = self._q.get()
             self.resolve_now(key, name, pid)

@@ -38,7 +38,7 @@ from collectors.google_workspace import GoogleWorkspace
 from collectors.process_rank import SORT_KEYS, top_apps
 from collectors.system_stats import MockProcessStore, SystemSampler
 from collectors.widgets import WidgetService
-from controllers.media import MediaController
+from controllers.media import MediaController, _thumb_version as thumb_version
 from controllers.process_control import KillResult, ProcessController
 from controllers.quick_actions import DEFAULT_QUICK_ACTIONS, QuickActions
 from controllers.windows_audio import AudioController
@@ -638,10 +638,11 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
         return JSONResponse(r, status_code=200 if r.get("ok") else 503)
 
     @app.get("/api/media/thumbnail")
-    def media_thumbnail():
-        """지금 재생 중인 곡의 앨범 커버(Windows 미디어 세션 썸네일). 주소의 ?v=는 곡이 바뀔 때만 달라진다."""
+    def media_thumbnail(v: Optional[str] = Query(None, max_length=40)):
+        """지금 재생 중인 곡의 앨범 커버(Windows 미디어 세션 썸네일). ?v=는 /api/state의 media.thumb.
+        v가 지금 커버와 다르면 404: 곡이 바뀌는 순간 다른 그림이 옛 버전 주소로 브라우저에 캐시되지 않게."""
         t = _safe(media.thumbnail, {}, "thumbnail")
-        if not t:
+        if not t or (v is not None and v != thumb_version(t[0])):
             return JSONResponse({"ok": False, "error": "썸네일 없음"}, status_code=404)
         data, ctype = t
         ctype = ctype if ctype in THUMB_TYPES else "image/png"
