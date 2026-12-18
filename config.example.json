@@ -165,6 +165,10 @@
     {
       "id": "reentry",
       "enabled": true
+    },
+    {
+      "id": "kakao",
+      "enabled": true
     }
   ],
   "google": {
@@ -202,5 +206,8 @@
       "KeePassXC.exe",
       "LastPass.exe"
     ]
+  },
+  "kakao": {
+    "enabled": true
   }
 }

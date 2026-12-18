@@ -35,6 +35,7 @@ from collectors.app_icons import IS_WINDOWS as ICONS_SUPPORTED, IconCache
 from collectors.claude_sessions import ClaudeSessions
 from collectors import llm
 from collectors.google_workspace import GoogleWorkspace
+from collectors.kakao import KakaoService
 from collectors.process_rank import SORT_KEYS, top_apps
 from collectors.system_stats import MockProcessStore, SystemSampler
 from collectors.widgets import WidgetService
@@ -78,7 +79,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "quick_actions": copy.deepcopy(DEFAULT_QUICK_ACTIONS),
     # v3 가로 페이지: 순서와 표시 여부. 목록에 없는 id는 무시된다.
     "pages": [{"id": "system", "enabled": True}, {"id": "schedule", "enabled": True},
-              {"id": "claude", "enabled": True}, {"id": "reentry", "enabled": True}],
+              {"id": "claude", "enabled": True}, {"id": "reentry", "enabled": True},
+              {"id": "kakao", "enabled": True}],
+    # 5번 페이지: 카카오톡 채팅창 2·3·4분할 보기(화면을 따서 보여 줌, 메모리에만). 최근 방 이름은 데이터 폴더에만
+    "kakao": {"enabled": True},
     # v3 2번 페이지: 구글 캘린더(읽기 전용)·Tasks. 비밀값은 secrets/credentials.json, secrets/token.json(git 제외)
     "google": {"enabled": True, "secrets_dir": "secrets", "calendars": [], "calendar_cache_s": 300, "tasks_cache_s": 60},
     "schedule": {"hours": [8, 24]},
@@ -94,7 +98,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
 }
 
 # LAN 모드에서 조회(GET)에도 토큰을 요구하는 개인 정보 API(창 제목·일정·할 일·Claude 요청문)
-PRIVATE_GET_PREFIXES = ("/api/reentry", "/api/schedule", "/api/tasks", "/api/claude/sessions")
+PRIVATE_GET_PREFIXES = ("/api/reentry", "/api/schedule", "/api/tasks", "/api/claude/sessions", "/api/kakao")
 
 LOCAL_HOSTS = {"127.0.0.1", "::1", "localhost"}
 ICON_KEY_RE = re.compile(r"^[0-9a-f]{12}$")
@@ -256,6 +260,14 @@ class FocusIn(BaseModel):
     segment_id: int = Field(..., ge=1)
 
 
+class KakaoOpenIn(BaseModel):
+    name: str = Field(..., min_length=1, max_length=80)
+
+
+class KakaoFocusIn(BaseModel):
+    id: int = Field(..., ge=1, lt=2 ** 63)
+
+
 class TodoIn(BaseModel):
     index: int = Field(..., ge=0, le=200)
     done: bool
@@ -314,6 +326,8 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
     recorder = ActivityRecorder(re_cfg, BASE_DIR, mock=mock, db_path=data_dir / "activity.db" if data_dir else None,
                                 summarize_fn=reentry_summary,
                                 finished_fn=claude.finished_between)
+    kakao = KakaoService(cfg.get("kakao") or {}, mock=mock,
+                         recent_path=data_dir / "kakao_recent.json" if data_dir else None)
     # 프로세스 아이콘 캐시(실행 파일에서 추출). mock 모드·비 Windows에서는 끄고 이름 첫 글자 배지로 표시
     icons = IconCache(data_dir / "icons" if data_dir else None, enabled=ICONS_SUPPORTED and not mock)
     for e in quick.errors:
@@ -549,6 +563,40 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
         if out.get("_private_ok"):
             out["reentry_card"] = recorder.pending_card()
     app.state.badge_hooks.append(_reentry_badge)
+
+    # ---- 5번 페이지: 카카오톡 채팅창 보기 ----
+    @app.get("/api/kakao")
+    def kakao_list():
+        r = kakao.windows()
+        return {"ok": True, **r, "recent": kakao.recent()}
+
+    @app.get("/api/kakao/shot/{wid}")
+    def kakao_shot(wid: int, w: int = Query(0, ge=0, le=2400), since: Optional[int] = Query(None, ge=0)):
+        """채팅창 하나의 화면(PNG). since가 지금 화면 서명과 같으면 204(그림 없음). 저장·캐시하지 않는다."""
+        if not 0 < wid < 2 ** 63:   # 창 번호 범위 밖(ctypes 변환 오류 방지)
+            return JSONResponse({"ok": False, "status": "gone", "error": "창이 닫혔습니다"}, status_code=404)
+        r = kakao.shot(wid, max_w=w, since=since)
+        st = r.get("status")
+        hdr = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+        if st == "ok":
+            return Response(r["png"], media_type="image/png", headers={**hdr, "X-Shot-Sig": str(r["sig"])})
+        if st == "same":
+            return Response(status_code=204, headers={**hdr, "X-Shot-Sig": str(r["sig"])})
+        code = {"minimized": 409, "gone": 404}.get(st, 503)
+        msg = {"minimized": "최소화되어 있어 화면을 딸 수 없습니다", "gone": "창이 닫혔습니다"}.get(st, r.get("error") or "캡처 실패")
+        return JSONResponse({"ok": False, "status": st, "error": msg}, status_code=code, headers=hdr)
+
+    @app.post("/api/kakao/open")
+    def kakao_open(body: KakaoOpenIn):
+        """방 이름으로 PC 카카오톡에서 채팅창 열기(검색 → Enter). 메시지 입력·전송 기능은 없다."""
+        r = kakao.open(body.name)
+        return JSONResponse({**r, "ok": bool(r.get("ok"))}, status_code=200 if r.get("ok") else 409)
+
+    @app.post("/api/kakao/focus")
+    def kakao_focus(body: KakaoFocusIn):
+        """열려 있는 카톡 채팅창만 PC 화면 앞으로(최소화돼 있으면 복원)."""
+        r = kakao.focus(body.id)
+        return JSONResponse({**r, "ok": bool(r.get("ok"))}, status_code=200 if r.get("ok") else 409)
 
     @app.get("/api/health")
     def health():

@@ -1,0 +1,254 @@
+// 5번 페이지: 카카오톡 채팅창 2·3·4분할 보기
+// PC에 열려 있는 카톡 채팅창의 화면을 따서 칸마다 보여 준다. 방은 이름 검색 또는 최근 방으로 골라 PC에서 연다.
+// 화면은 바뀌었을 때만 받는다(서버가 같은 화면이면 204). 그림은 메모리(blob URL)에만 둔다.
+(function () {
+  const KEY = "dd_kakao";
+  const saved = (() => { try { return JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (_) { return {}; } })();
+  const S = {
+    n: [2, 3, 4].includes(saved.n) ? saved.n : 2,
+    slots: Array.isArray(saved.slots) ? saved.slots.slice(0, 4) : [],   // 칸별 방 이름(창 번호는 다시 열면 바뀌므로 이름으로 기억). "" = 사용자가 비운 칸(자동 채우기 안 함)
+    fit: Array.isArray(saved.fit) ? saved.fit.slice(0, 4) : [],         // 칸별 '창 전체 보기'
+    wins: [], recent: [], running: true, available: true, reason: "",
+    view: [],                // 칸별 {id, sig, url, at, state}
+    pickFor: null, opening: false, tick: 0, listErr: "",
+    seq: [0, 0, 0, 0],       // 칸별 요청 번호: 늦게 온 옛 응답이 새 그림을 덮지 않게
+  };
+  while (S.slots.length < 4) S.slots.push(null);
+  const save = () => localStorage.setItem(KEY, JSON.stringify({ n: S.n, slots: S.slots, fit: S.fit }));
+  const ICON_FRONT = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3"/></svg>`;
+  const ICON_X = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>`;
+
+  function mount(sec) {
+    sec.innerHTML = `
+      <div class="kk">
+        <section class="card kk-bar">
+          <h2>카카오톡</h2>
+          <div class="kk-seg" role="group" aria-label="분할">
+            <button type="button" data-n="2">2분할</button><button type="button" data-n="3">3분할</button><button type="button" data-n="4">4분할</button>
+          </div>
+          <span class="kk-note" id="kkNote"></span>
+          <span class="sp"></span>
+          <button type="button" class="kk-btn pri" id="kkOpenBtn">방 열기</button>
+        </section>
+        <div class="kk-grid" id="kkGrid"></div>
+        <div class="kk-pick" id="kkPick" hidden></div>
+      </div>`;
+    sec.querySelectorAll(".kk-seg button").forEach(b => b.onclick = () => { S.n = +b.dataset.n; save(); layout(); loop.now(); });
+    $("kkOpenBtn").onclick = () => openPicker(firstEmpty());
+    layout();
+  }
+
+  // ---------- 칸 배치 ----------
+  function layout() {
+    document.querySelectorAll(".kk-seg button").forEach(b => b.classList.toggle("on", +b.dataset.n === S.n));
+    const grid = $("kkGrid"); if (!grid) return;
+    grid.className = "kk-grid n" + S.n;
+    const kids = [];
+    for (let i = 0; i < S.n; i++) {
+      const slot = el("section", "card kk-slot"); slot.dataset.i = i;
+      const h = el("div", "kk-h");
+      const name = el("button", "kk-name", ""); name.type = "button"; name.id = "kkName" + i;
+      name.onclick = () => openPicker(i);
+      const front = el("button", "kk-ib"); front.type = "button"; front.innerHTML = ICON_FRONT; front.title = "PC 화면 앞으로 가져오기"; front.id = "kkFront" + i;
+      front.onclick = () => bringFront(i);
+      const clr = el("button", "kk-ib"); clr.type = "button"; clr.innerHTML = ICON_X; clr.title = "이 칸 비우기";
+      clr.onclick = () => { S.slots[i] = ""; save(); resetView(i); paintSlot(i); };
+      h.append(name, front, clr);
+      const view = el("div", "kk-view" + (S.fit[i] ? " fit" : "")); view.id = "kkView" + i;
+      view.onclick = (e) => { if (e.target.tagName !== "IMG") return; S.fit[i] = !S.fit[i]; save(); view.classList.toggle("fit", !!S.fit[i]); };
+      slot.append(h, view);
+      kids.push(slot);
+    }
+    grid.replaceChildren(...kids);
+    for (let i = 0; i < S.n; i++) paintSlot(i);
+  }
+
+  const winOf = (title) => title ? S.wins.find(w => w.title === title) || null : null;
+  const firstEmpty = () => { for (let i = 0; i < S.n; i++) if (!S.slots[i]) return i; return null; };
+
+  // 빈 칸은 아직 어느 칸에도 없는 열린 창으로 자동 채움
+  function autofill() {
+    let changed = false;
+    for (let i = 0; i < S.n; i++) {
+      if (S.slots[i] !== null && S.slots[i] !== undefined) continue;   // 방이 있거나 사용자가 비운 칸
+      const w = S.wins.find(w => !S.slots.slice(0, S.n).includes(w.title) && !w.minimized);
+      if (w) { S.slots[i] = w.title; changed = true; }
+    }
+    if (changed) save();
+  }
+
+  function resetView(i) {
+    const v = S.view[i]; if (v?.url) URL.revokeObjectURL(v.url);
+    S.view[i] = null; S.seq[i]++;
+  }
+
+  function msg(i, text, btnLabel, onBtn) {
+    const view = $("kkView" + i); if (!view) return;
+    const sig = text + "|" + (btnLabel || "");
+    if (view.dataset.msg === sig && view.querySelector(".kk-msg")) return;   // 같은 안내면 다시 그리지 않음(누르는 중인 버튼 보호)
+    view.dataset.msg = sig;
+    const m = el("div", "kk-msg"); m.append(el("div", null, text));
+    if (btnLabel) { const b = el("button", "kk-btn", btnLabel); b.type = "button"; b.onclick = onBtn; m.append(b); }
+    view.replaceChildren(m);
+  }
+
+  function paintSlot(i) {
+    const title = S.slots[i], name = $("kkName" + i), front = $("kkFront" + i);
+    if (!name) return;
+    name.textContent = title || "방 고르기"; name.classList.toggle("empty", !title);
+    name.title = title ? title + " · 눌러서 다른 방 고르기" : "이 칸에 보여 줄 방 고르기";
+    const w = winOf(title); front.hidden = !w;
+    if (!S.available) return msg(i, S.reason || "카카오톡 보기를 사용할 수 없습니다");
+    if (S.listErr) return msg(i, S.listErr);
+    if (!S.running) return msg(i, "PC에서 카카오톡이 실행 중이 아닙니다");
+    if (!title) return msg(i, "이 칸에 보여 줄 채팅방을 고르세요", "방 고르기", () => openPicker(i));
+    if (!w) { resetView(i); return msg(i, "PC에서 이 방이 닫혀 있습니다", "PC에서 열기", () => openRoom(title, i)); }
+    if (w.minimized) { resetView(i); return msg(i, "PC에서 최소화되어 있어 화면을 딸 수 없습니다", "PC에서 복원", () => bringFront(i)); }
+    const v = S.view[i];
+    if (v?.url && v.id === w.id) {
+      const view = $("kkView" + i);
+      let img = view.querySelector("img");
+      if (!img) { img = el("img"); img.draggable = false; view.replaceChildren(img); view.dataset.msg = ""; }
+      img.alt = title + " 채팅창";
+      if (img.src !== v.url) img.src = v.url;
+    } else {
+      msg(i, "화면 받는 중…");
+    }
+  }
+
+  // ---------- 서버 ----------
+  async function loadList() {
+    const r = await api("/api/kakao");
+    if (!r.ok) { S.listErr = r.data.error || "불러오지 못했습니다"; return; }
+    S.listErr = "";
+    S.available = r.data.available !== false; S.running = !!r.data.running; S.reason = r.data.reason || "";
+    S.wins = r.data.windows || []; S.recent = r.data.recent || [];
+    autofill();
+    const open = S.wins.length;
+    $("kkNote").textContent = !S.available ? (S.reason || "") : !S.running ? "PC 카톡 꺼짐" : `PC에 열린 채팅창 ${open}개 · 그림을 누르면 창 전체/최근 대화 보기 전환`;
+    if (S.pickFor !== null) paintPicker();
+  }
+
+  async function fetchShot(i) {
+    const w = winOf(S.slots[i]); if (!w || w.minimized) return;
+    const view = $("kkView" + i); if (!view) return;
+    const prev = S.view[i]?.id === w.id ? S.view[i] : null;
+    const px = Math.round(view.clientWidth * (window.devicePixelRatio || 1));
+    const q = `?w=${px}` + (prev?.sig != null ? `&since=${prev.sig}` : "");
+    const my = ++S.seq[i];
+    const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 8000);
+    try {
+      const r = await fetch(`/api/kakao/shot/${w.id}${q}`, { headers: token() ? { "X-API-Token": token() } : {}, cache: "no-store", signal: ctl.signal });
+      if (my !== S.seq[i] || S.slots[i] !== w.title) return;   // 더 새 요청이 있거나 칸의 방이 바뀌었으면 버림
+      if (r.status === 204) { if (prev) prev.at = Date.now(); return; }
+      if (r.status === 200) {
+        const blob = await r.blob();
+        if (my !== S.seq[i] || S.slots[i] !== w.title) return;
+        const old = S.view[i]; if (old?.url) URL.revokeObjectURL(old.url);
+        S.view[i] = { id: w.id, sig: +r.headers.get("X-Shot-Sig"), url: URL.createObjectURL(blob), at: Date.now() };
+        paintSlot(i);
+        return;
+      }
+      if (r.status === 401) { msg(i, "토큰이 필요합니다 · 왼쪽 아래 '토큰 입력 필요'를 눌러 입력하세요"); $("tokenFab").hidden = false; return; }
+      if (r.status === 404 || r.status === 409) { S.tick = 0; return; }  // 닫힘·최소화 → 다음 주기에 목록부터 다시
+      let d = {}; try { d = await r.json(); } catch (_) {}
+      msg(i, d.error || "화면을 받지 못했습니다");
+    } catch (_) {
+      /* 일시적인 연결 끊김: 다음 주기에 다시 */
+    } finally { clearTimeout(t); }
+  }
+
+  async function refreshShots() { await Promise.all(Array.from({ length: S.n }, (_, i) => fetchShot(i))); }
+
+  async function bringFront(i) {
+    const w = winOf(S.slots[i]); if (!w) return;
+    const r = await api("/api/kakao/focus", { id: w.id });
+    toast(r.ok ? "PC에서 이 채팅창을 앞으로 가져왔습니다" : (r.data.error || "가져오지 못했습니다"), !r.ok);
+    S.tick = 0; loop.now();
+  }
+
+  async function openRoom(name, slot) {
+    name = (name || "").trim(); if (!name || S.opening) return;
+    S.opening = true; paintPicker();
+    const r = await api("/api/kakao/open", { name });
+    S.opening = false;
+    if (!r.ok) { toast(r.data.error || "열지 못했습니다", true); paintPicker(); return; }
+    const target = slot ?? firstEmpty() ?? S.n - 1;
+    // 같은 방이 다른 칸에 있으면 그 칸은 비운다(한 방을 두 칸에 보여 주지 않음)
+    S.slots = S.slots.map((t, j) => (t === r.data.title && j !== target ? "" : t));
+    S.slots[target] = r.data.title; save(); resetView(target);
+    closePicker();
+    toast(r.data.already ? `'${r.data.title}' 방을 보여 줍니다` : `PC에서 '${r.data.title}' 방을 열었습니다`);
+    S.tick = 0; loop.now();
+  }
+
+  // ---------- 방 고르기 ----------
+  function openPicker(slot) {
+    S.pickFor = slot === null ? -1 : slot;
+    $("kkPick").hidden = false;
+    paintPicker(true);
+    loadList();
+  }
+  function closePicker() { S.pickFor = null; const p = $("kkPick"); if (p) { p.hidden = true; p.replaceChildren(); } }
+
+  function paintPicker(focus = false) {
+    const host = $("kkPick"); if (!host || S.pickFor === null) return;
+    const slot = S.pickFor >= 0 ? S.pickFor : null;
+    let panel = host.querySelector(".kk-panel");
+    if (!panel || +panel.dataset.slot !== S.pickFor) {   // 처음 한 번만 만든다: 입력 중인 글자·한글 조합을 지키려고 목록만 다시 그림
+      panel = el("div", "kk-panel"); panel.dataset.slot = S.pickFor;
+      const h = el("h3"); h.append(el("span", null, slot !== null ? `${slot + 1}번 칸에 보여 줄 방` : "PC에서 채팅방 열기"), el("span", "sp"));
+      const x = el("button", "kk-ib"); x.type = "button"; x.innerHTML = ICON_X; x.title = "닫기"; x.onclick = closePicker; h.append(x);
+      const form = el("form", "kk-form");
+      const input = el("input"); input.type = "search"; input.placeholder = "방 이름(일부만 써도 됨)"; input.maxLength = 80; input.enterKeyHint = "go";
+      const go = el("button", "kk-btn pri", "열기"); go.type = "submit"; go.id = "kkGo";
+      form.append(input, go);
+      form.onsubmit = (e) => { e.preventDefault(); openRoom(input.value, slot); };
+      const lists = el("div"); lists.id = "kkLists"; lists.style.cssText = "display:flex;flex-direction:column;gap:14px";
+      panel.append(h, form, lists,
+        el("div", "kk-warn", "방을 열면 PC 카톡에서 그 채팅창이 열리고, 열린 방의 메시지는 읽음으로 처리됩니다. 메시지 보내기 기능은 없습니다."));
+      host.replaceChildren(panel);
+      host.onclick = (e) => { if (e.target === host) closePicker(); };
+      if (focus && !matchMedia("(pointer: coarse)").matches) input.focus();  // 태블릿에서는 키보드를 바로 띄우지 않음
+    }
+    const go = $("kkGo"); go.textContent = S.opening ? "여는 중…" : "열기"; go.disabled = S.opening;
+
+    const chips = (list, cls, onPick) => {
+      const box = el("div", "kk-chips");
+      for (const it of list) {
+        const t = typeof it === "string" ? it : it.title;
+        const b = el("button", "kk-chip " + cls(it), t); b.type = "button"; b.title = t; b.disabled = S.opening;
+        b.onclick = () => onPick(it); box.append(b);
+      }
+      return box;
+    };
+    const cur = slot !== null ? S.slots[slot] : null;
+    const out = [el("div", "kk-sub", "PC에 열려 있는 채팅창")];
+    if (S.wins.length) out.push(chips(S.wins, w => "open" + (w.minimized ? " min" : "") + (w.title === cur ? " cur" : ""), (w) => {
+      if (slot === null) { openRoom(w.title, null); return; }
+      S.slots = S.slots.map((t, j) => (t === w.title && j !== slot ? "" : t));
+      S.slots[slot] = w.title; save(); resetView(slot); closePicker(); S.tick = 0; loop.now();
+    }));
+    else out.push(el("div", "kk-empty", S.running ? "열린 채팅창이 없습니다" : "PC에서 카카오톡이 실행 중이 아닙니다"));
+    const openTitles = new Set(S.wins.map(w => w.title));
+    const rec = S.recent.filter(t => !openTitles.has(t));
+    out.push(el("div", "kk-sub", "최근 방 · 누르면 PC에서 엽니다"));
+    out.push(rec.length ? chips(rec, () => "", (t) => openRoom(t, slot)) : el("div", "kk-empty", "아직 없습니다 · PC에서 열었던 방 이름이 여기에 쌓입니다(이 PC에만 저장)"));
+    const sig = JSON.stringify([S.wins.map(w => [w.title, w.minimized]), rec, cur, S.opening, S.running]);
+    const lists = $("kkLists");
+    if (lists.dataset.sig !== sig) { lists.dataset.sig = sig; lists.replaceChildren(...out); }
+  }
+
+  // ---------- 폴링 ----------
+  // 1.5초마다 화면(바뀐 칸만 그림이 옴), 3초마다 창 목록
+  const loop = DD.loop(async () => {
+    if (S.tick++ % 2 === 0 || !S.wins.length) await loadList();
+    for (let i = 0; i < S.n; i++) paintSlot(i);
+    await refreshShots();
+    return 1500;
+  }, 1500);
+
+  DD.register({ id: "kakao", title: "카카오톡", mount,
+    start() { S.tick = 0; loop.start(); },
+    stop() { loop.stop(); closePicker(); } });
+})();

@@ -368,7 +368,7 @@ DASHBOARD_CALENDAR_ICS_URL=https://...    # 구글 캘린더 설정 → '비공�
 
 ## 11. 스와이프 페이지 (v3)
 
-화면은 가로로 넘기는 네 페이지입니다. 좌우로 밀기, 키보드 ←/→, 아래 점 누르기로 이동하고, 마지막으로 보던 페이지를 기억합니다.
+화면은 가로로 넘기는 다섯 페이지입니다. 좌우로 밀기, 키보드 ←/→, 아래 점 누르기로 이동하고, 마지막으로 보던 페이지를 기억합니다.
 노트북(마우스)에서는 화면을 왼쪽·오른쪽으로 끌거나(버튼 위에서 시작해도 됨, 끈 뒤의 클릭은 무시), 화면 좌우 가장자리 가운데의 ‹ › 버튼을 누릅니다. 터치패드는 두 손가락 좌우 스크롤도 됩니다. 볼륨 슬라이더·입력란에서 시작한 끌기는 넘기지 않습니다.
 
 | 순서 | 페이지 | 내용 | 키·계정 없을 때 |
@@ -377,6 +377,7 @@ DASHBOARD_CALENDAR_ICS_URL=https://...    # 구글 캘린더 설정 → '비공�
 | 2 | 일정·할 일 | 구글 캘린더 주간 표(읽기 전용) + 구글 Tasks(추가·완료) | "구글 연결 필요" 안내 + 예시 데이터 |
 | 3 | Claude Code | 세션별 상태(작업 중·승인 대기·입력 대기·완료·종료), 완료 요약, 오늘 통계 | hooks를 붙이기 전에는 빈 화면과 설정 안내 |
 | 4 | 작업 재진입 | 오늘 앱 사용 타임라인, 자리 비움 후 "어디까지 했나" 카드 | 키 불필요. AI 요약만 선택 |
+| 5 | 카카오톡 | PC에 열린 카톡 채팅창 2·3·4분할 보기, 태블릿에서 방 골라 PC에서 열기(11-6절) | PC 카톡이 꺼져 있으면 안내만 |
 
 - 보이는 페이지만 서버를 폴링하고, 돌아오면 즉시 새로고침합니다.
 - 다른 페이지에 있을 때 시스템 경고나 Claude 승인 대기가 생기면 해당 점이 빨갛게 표시됩니다.
@@ -385,7 +386,7 @@ DASHBOARD_CALENDAR_ICS_URL=https://...    # 구글 캘린더 설정 → '비공�
   "pages": [{"id": "system", "enabled": true}, {"id": "schedule", "enabled": true},
             {"id": "claude", "enabled": true}, {"id": "reentry", "enabled": true}]
   ```
-- LAN 모드에서는 개인 정보가 담긴 GET(`/api/schedule`, `/api/tasks`, `/api/claude/sessions`, `/api/reentry`)도 토큰이 필요합니다. 태블릿은 처음 `?token=` 주소로 접속할 때 저장한 토큰을 자동으로 보냅니다.
+- LAN 모드에서는 개인 정보가 담긴 GET(`/api/schedule`, `/api/tasks`, `/api/claude/sessions`, `/api/reentry`, `/api/kakao`)도 토큰이 필요합니다. 태블릿은 처음 `?token=` 주소로 접속할 때 저장한 토큰을 자동으로 보냅니다.
 - 비밀 파일은 모두 `secrets/` 폴더에 두며, `secrets/`와 `data/`는 git에서 제외되어 있습니다.
 
 <a id="google-setup"></a>
@@ -505,6 +506,24 @@ Claude Code 훅은 PC 안(127.0.0.1)으로만 보냅니다. 활동 기록, Claud
 
 > **OneDrive 주의**: 저장소가 OneDrive 안에 있으면 `secrets/`(구글 `token.json`, `anthropic_api_key.txt`)도 내 OneDrive로 동기화됩니다. git에는 올라가지 않지만 클라우드에 두고 싶지 않다면 `google.secrets_dir`에 OneDrive 밖 절대 경로(예: `C:\\Users\\<나>\\AppData\\Local\\desk-dashboard\\secrets`)를 넣고 Anthropic 키는 `.env` 대신 사용자 환경 변수 `ANTHROPIC_API_KEY`로 두세요.
 
+### 11-6. 카카오톡 분할 보기 (5번 페이지)
+
+PC에 열어 둔 카카오톡 채팅창의 화면을 따서 태블릿에 2·3·4칸으로 보여 줍니다.
+
+- **보이는 방**: 칸 위의 방 이름을 누르면 고르는 창이 열립니다. *PC에 열려 있는 채팅창* 중에서 고르거나,
+  방 이름(일부만 써도 됨)을 검색하거나 *최근 방*을 누르면 PC 카톡에서 그 방을 열고 그 칸에 띄웁니다.
+  빈 칸은 아직 어느 칸에도 없는 열린 채팅창으로 자동으로 채워집니다. 칸 배치는 그 기기(브라우저)에 기억됩니다.
+- **화면 보기**: 기본은 칸 폭에 맞춰 아래쪽(최근 대화)부터 보입니다. 그림을 누르면 창 전체 보기와 바뀝니다.
+  칸 오른쪽 위 모니터 버튼은 PC 화면에서 그 채팅창을 다른 창들 위로 올립니다(최소화돼 있으면 복원).
+  Windows는 백그라운드 프로그램이 키보드 초점을 가져가는 것을 막기 때문에, 초점은 그대로 두고 작업 표시줄에서 깜빡이게 합니다.
+- **조건**: 채팅창은 PC에서 열려 있어야 합니다. 다른 창 뒤에 가려져 있어도 되지만 **최소화하면 화면을 딸 수 없습니다**.
+  화면은 1.5초마다 확인하고, 바뀌었을 때만 새 그림을 받습니다.
+- **읽음 처리**: 방을 열면 카톡이 그 방을 읽음으로 처리합니다(카톡 자체 동작). 열려 있는 창에 온 메시지도 카톡이 읽음 처리할 수 있습니다.
+- **하지 않는 것**: 메시지 입력·전송, 카톡 외 다른 프로그램 창 캡처(창마다 KakaoTalk.exe 채팅창인지 확인), 화면 저장.
+  그림은 메모리에만 있고 `no-store`로 보냅니다. *최근 방* 이름만 이 PC의 데이터 폴더(`kakao_recent.json`)에 남습니다.
+- **주의**: LAN은 HTTP라 채팅 화면이 같은 Wi-Fi에서 암호화 없이 오갑니다(토큰이 있어야 받을 수 있음). 집 네트워크에서만 쓰세요.
+  끄려면 `config.json`에 `"kakao": {"enabled": false}`.
+
 ## 8. API
 
 | 메서드 | 경로 | 본문 | 설명 |
@@ -534,6 +553,9 @@ Claude Code 훅은 PC 안(127.0.0.1)으로만 보냅니다. 활동 기록, Claud
 | GET | `/api/claude/sessions`, `/api/claude/sessions/{id}` | – | 세션 목록·상세 |
 | POST | `/api/claude/sessions/{id}/todo` | `{"index": 0, "done": true}` | 할 일 체크(로컬 저장) |
 | GET | `/api/reentry` | – | 오늘 타임라인·앱 사용량·재진입 카드 |
+| GET | `/api/kakao` | – | 열린 카톡 채팅창 목록·최근 방 이름 |
+| GET | `/api/kakao/shot/{id}?w=&since=` | – | 채팅창 화면 PNG(같으면 204, 최소화 409, 닫힘 404) |
+| POST | `/api/kakao/open` / `focus` | `{"name": "방 이름"}` / `{"id": n}` | PC 카톡에서 방 열기 / 창 앞으로 |
 | POST | `/api/reentry/pause` / `dismiss` / `focus` | `{"paused": true}` / `{"id": "<카드 id>"}` / `{"segment_id": n}` | 기록 일시정지, 카드 닫기, 창 앞으로 |
 
 LAN 모드에서 다른 기기의 모든 POST와 개인 정보 GET(일정·할 일·Claude 세션·재진입)은 `X-API-Token` 헤더가 필요합니다(이 PC의 localhost 요청은 면제).
@@ -571,7 +593,8 @@ $env:DASHBOARD_REAL_TESTS="1"; .\.venv\Scripts\python -m pytest -q tests/test_re
 | `ai_usage.providers.*` | 모두 `enabled: false` | 서비스별 AI 슬롯(6-1절) |
 | `widgets.weather`, `widgets.calendar` | 키·주소 없음 → 숨김 | 날씨·일정(6-2절) |
 | `widgets.forecast` | 좌표 없음 → 숨김 | 상단 띠 12시간 예보(6-2절) |
-| `pages` | 4페이지 모두 표시 | 페이지 순서·표시(11장) |
+| `pages` | 5페이지 모두 표시 | 페이지 순서·표시(11장) |
+| `kakao.enabled` | `true` | 카카오톡 분할 보기(11-6절) |
 | `google.*`, `schedule.hours` | 연결 안 됨, `[8, 24]` | 구글 연결(11-1절) |
 | `ai.model` | `claude-haiku-5-5` | 요약 모델(11-3절) |
 | `reentry.*` | 기록 켬, AI 요약 끔 | 작업 재진입(11-4절) |
