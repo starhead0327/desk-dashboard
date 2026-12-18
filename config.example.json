@@ -169,6 +169,10 @@
     {
       "id": "kakao",
       "enabled": true
+    },
+    {
+      "id": "pen",
+      "enabled": true
     }
   ],
   "google": {
@@ -209,5 +213,8 @@
   },
   "kakao": {
     "enabled": true
+  },
+  "pen": {
+    "enabled": false
   }
 }

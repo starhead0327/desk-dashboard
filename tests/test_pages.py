@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 def test_pages_default_order(client):
     d = client.get("/api/pages").json()
-    assert [p["id"] for p in d["pages"]] == ["system", "schedule", "claude", "reentry", "kakao"]
+    assert [p["id"] for p in d["pages"]] == ["system", "schedule", "claude", "reentry", "kakao", "pen"]
     assert all(p["enabled"] for p in d["pages"])
 
 

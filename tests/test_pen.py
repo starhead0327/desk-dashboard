@@ -1,0 +1,104 @@
+"""6번 페이지: 펜 패드(태블릿 펜 → PC 펜 입력). mock으로 상태 전환·보안·끊김 처리를 확인."""
+from fastapi.testclient import TestClient
+
+import server
+from controllers.pen_input import (F_BARREL, F_CONTACT, F_RANGE, FIRST_DOWN, FIRST_UP, PF_DOWN, PF_INCONTACT,
+                                   PF_INRANGE, PF_UP, PF_UPDATE, SECOND_DOWN, SECOND_UP, PenInput)
+
+LOCAL = ("127.0.0.1", 50000)
+
+
+def _app(**over):
+    cfg = server.load_config(None)
+    cfg.update({"mock": True, "lan_mode": False, **over})
+    return server.create_app(cfg)
+
+
+def test_off_by_default_and_only_pc_can_turn_on():
+    with TestClient(_app()) as c:   # 기본 TestClient 주소는 다른 기기로 본다
+        st = c.get("/api/pen").json()
+        assert st["ok"] and st["on"] is False and st["local"] is False and len(st["monitors"]) == 2
+        ev = {"ev": [[0.5, 0.5, 0, 0, 0, F_RANGE]]}
+        r = c.post("/api/pen/input", json=ev)
+        assert r.status_code == 403 and r.json()["off"] is True
+        assert c.post("/api/pen/power", json={"on": True}).status_code == 403   # 태블릿이 스스로 켤 수 없다
+    with TestClient(_app(), base_url="http://127.0.0.1:8000", client=LOCAL) as c:
+        assert c.get("/api/pen").json()["local"] is True
+        assert c.post("/api/pen/power", json={"on": True}).json()["on"] is True
+        assert c.post("/api/pen/input", json={"ev": [[0.5, 0.5, 0, 0, 0, F_RANGE]]}).json()["ok"]
+        assert c.post("/api/pen/power", json={"on": False}).json()["on"] is False
+
+
+def test_enabled_in_config_and_validation():
+    with TestClient(_app(pen={"enabled": True})) as c:
+        assert c.get("/api/pen").json()["on"] is True
+        assert c.post("/api/pen/input", json={"ev": [[0.1, 0.2, 0.5, 0, 0, F_RANGE | F_CONTACT]]}).json()["ok"]
+        assert c.post("/api/pen/input", json={"ev": [[0.1, 0.2, 0.5]]}).status_code == 422    # 값 6개
+        assert c.post("/api/pen/input", json={"ev": []}).status_code == 422
+        assert c.post("/api/pen/input", json={"ev": [[0, 0, 0, 0, 0, 1]] * 129}).status_code == 422
+        assert c.post("/api/pen/input", json={"mon": 99, "ev": [[0, 0, 0, 0, 0, 1]]}).status_code == 422
+        assert c.post("/api/pen/input", json={"ev": [["a", 0, 0, 0, 0, 1]]}).status_code == 422
+
+
+def test_lan_mode_needs_token():
+    with TestClient(_app(lan_mode=True, api_token="tok", pen={"enabled": True})) as c:
+        ev = {"ev": [[0.5, 0.5, 0, 0, 0, F_RANGE]]}
+        assert c.post("/api/pen/input", json=ev).status_code == 401
+        assert c.post("/api/pen/input", json=ev, headers={"X-API-Token": "tok"}).status_code == 200
+
+
+def _flags(p):
+    return [(f[0], f[7]) for f in p.frames]
+
+
+def test_stroke_sequence_and_mapping():
+    p = PenInput({"enabled": True}, mock=True)
+    # 2번 모니터(2560×1440, 왼쪽 1920)의 가운데 → 화면 좌표로
+    p.feed(1, [[0.5, 0.5, 0, 0, 0, F_RANGE]])
+    assert p.frames[-1][1:3] == (1920 + round(0.5 * 2559), round(0.5 * 1439))
+    p.feed(1, [[0.5, 0.5, 0.5, 10, -20, F_RANGE | F_CONTACT], [0.6, 0.5, 1.0, 10, -20, F_RANGE | F_CONTACT],
+               [0.6, 0.5, 0, 0, 0, F_RANGE], [0.6, 0.5, 0, 0, 0, 0]])
+    fl = _flags(p)
+    assert fl[0] == (PF_INRANGE | PF_UPDATE, 0)                                   # 호버
+    assert fl[1][0] & (PF_DOWN | PF_INCONTACT) == PF_DOWN | PF_INCONTACT and fl[1][1] == FIRST_DOWN
+    assert fl[2][0] & PF_INCONTACT and fl[2][0] & PF_UPDATE
+    assert fl[3] == (PF_INRANGE | PF_UP, FIRST_UP)                                # 뗌
+    assert fl[4] == (PF_UPDATE, 0)                                                # 범위 밖
+    assert p.frames[1][3] == 512 and p.frames[2][3] == 1024 and p.frames[1][4:6] == (10, -20)   # 필압·기울기
+
+
+def test_barrel_is_second_button_and_bad_values_dropped():
+    p = PenInput({"enabled": True}, mock=True)
+    p.feed(0, [[0.2, 0.2, 0.4, 0, 0, F_RANGE | F_CONTACT | F_BARREL], [0.2, 0.2, 0, 0, 0, F_RANGE]])
+    changes = [f[7] for f in p.frames]
+    assert SECOND_DOWN in changes and SECOND_UP in changes
+    n = len(p.frames)
+    p.feed(0, [[float("nan"), 0, 0, 0, 0, F_RANGE]])
+    assert len(p.frames) == n
+    p.feed(0, [[5, -3, 9, 400, -400, F_RANGE | F_CONTACT]])   # 범위 밖 값은 잘라서
+    x, y, pres, tx, ty = p.frames[-1][1:6]
+    assert (x, y, pres, tx, ty) == (1919, 0, 1024, 90, -90)
+
+
+def test_lost_connection_lifts_pen():
+    p = PenInput({"enabled": True}, mock=True)
+    p.feed(0, [[0.5, 0.5, 0.5, 0, 0, F_RANGE | F_CONTACT]])
+    p.tick(now=p._last + 0.1)
+    assert p._contact   # 아직 기다림
+    p.tick(now=p._last + p.CONTACT_TIMEOUT_S + 0.1)
+    assert not p._contact and not p._range
+    assert _flags(p)[-2:] == [(PF_INRANGE | PF_UP, FIRST_UP), (PF_UPDATE, 0)]
+
+
+def test_turning_off_lifts_pen():
+    p = PenInput({"enabled": True}, mock=True)
+    p.feed(0, [[0.5, 0.5, 0.5, 0, 0, F_RANGE | F_CONTACT]])
+    p.set_on(False)
+    assert not p._contact and _flags(p)[-1] == (PF_UPDATE, 0)
+    assert p.feed(0, [[0.5, 0.5, 0, 0, 0, F_RANGE]])["ok"] is False
+
+
+def test_page_in_default_order():
+    with TestClient(_app()) as c:
+        ids = [x["id"] for x in c.get("/api/pages").json()["pages"]]
+        assert ids[-1] == "pen"
