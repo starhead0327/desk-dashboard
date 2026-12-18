@@ -559,3 +559,19 @@ Claude Code hook → 대시보드는 127.0.0.1 안에서만 오간다. 활동 �
   `%LOCALAPPDATA%\Discord\Discord.exe`를 인자 없이 실행(이미 켜져 있으면 디스코드가 기존 창을 띄움), 없으면 예전 방식 `Update.exe --processStart Discord.exe`.
   아이콘은 Discord.exe에서. `task_manager` 동작 자체는 남겨 두어 원하면 config로 되돌릴 수 있다.
 - 리뷰 반영: 캡처 도구 아이콘을 찾을 때 열 수 없는 레지스트리 항목은 건너뛰고 다음 항목을 본다. 두 번 누름 버튼의 툴팁에 이름을 남긴다.
+
+## 17. 펜 패드: 태블릿을 와콤 펜 태블릿처럼 (2026-12-18)
+
+- 사용자 요청: "태블릿을 마치 와콤 타블렛처럼 쓰고 싶은거지". 직접 만들기 선택, 펜은 S펜이 있는 갤럭시 탭 S8 울트라로 쓸 예정.
+- 6번 페이지 `pen`. 태블릿: Pointer Events(펜만, 손가락은 선택) → 좌표 0–1 비율·필압·기울기·버튼 비트를 묶어 `/api/pen/input`으로
+  (앞 요청이 끝나면 바로 다음 묶음, 닿아 있는 동안 0.12초마다 유지 신호). websockets 패키지가 없어 새 의존성 없이 HTTP로 했다.
+- PC: `controllers/pen_input.py`, `CreateSyntheticPointerDevice(PT_PEN)` + `InjectSyntheticPointerInput`.
+  상태 전환: 호버(INRANGE|UPDATE) → 누름(INRANGE|INCONTACT|DOWN|FIRSTBUTTON, FIRSTBUTTON_DOWN) → 끌기(…|UPDATE) → 뗌(INRANGE|UP) → 범위 밖(UPDATE).
+  옆 버튼은 PEN_FLAG_BARREL + SECONDBUTTON_DOWN/UP(Windows가 오른쪽 버튼으로 바꿈).
+- **함정(이 PC에서 확인)**: 합성 포인터 좌표(`ptPixelLocation`)는 **가상 화면 왼쪽 위 기준**이다. InjectTouchInput(옛 API)은 화면 좌표라 그대로 됐지만
+  합성 API는 보조 모니터가 왼쪽(-2560)에 있으면 2560px 왼쪽으로 들어간다. 반환값은 TRUE라 실패가 드러나지 않는다.
+  → `SM_XVIRTUALSCREEN/SM_YVIRTUALSCREEN`를 빼서 넣는다. 시험 중 이 때문에 왼쪽 모니터의 크롬 창(아래쪽 y≈1170)에 짧은 펜 획이 여러 번 들어갔다(사용자에게 알림).
+  시험은 그 뒤로 화면 구석의 활성화되지 않는 시험 창에만, 그 창이 맨 위인지 확인하고 넣었다: 펜 종류 3, 필압 102→819, 기울기 15/-25, 옆 버튼 → SECONDBUTTON 확인.
+- 보안: 기본 꺼짐. `pen.enabled: true`이거나 PC(localhost) 화면의 '펜 입력 켜기'(`/api/pen/power`, localhost 전용)로만 켠다. 태블릿은 켤 수 없다.
+  LAN에서는 다른 변경 요청처럼 토큰 필요. 좌표는 비율만 받고 모니터 범위로 자른다. NaN 등은 버린다. 끊기면 0.6초 뒤 스스로 뗀다. 끄면 즉시 뗀다.
+- 세로 화면 공통 카드 최소 높이(190px)가 막대에 붙어 `.pn-bar { min-height: 0 }`.

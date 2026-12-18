@@ -1,0 +1,35 @@
+/* 6번 페이지: 펜 패드 */
+.pn { height: 100%; padding: var(--gap); display: flex; flex-direction: column; gap: var(--gap); }
+.pn-bar { display: flex; flex-direction: row; align-items: center; gap: 12px; padding: 8px 14px; flex-wrap: wrap; flex: none;
+  min-height: 0; }   /* 세로 화면 공통 카드 최소 높이(190px)를 쓰지 않음 */
+.pn-bar h2 { margin: 0; font-size: var(--fs-m); font-weight: 600; }
+.pn-bar .sp { flex: 1; }
+.pn-state { font-size: var(--fs-s); color: var(--muted); padding: 4px 12px; border-radius: 99px; background: #10141c; border: 1px solid var(--line);
+  max-width: 46ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pn-state.live { color: #7dd3fc; border-color: rgba(125,211,252,.45); }
+.pn-state.off { color: var(--muted); }
+.pn-state.bad { color: #fca5a5; border-color: rgba(252,165,165,.45); }
+.pn-seg { display: inline-flex; background: #10141c; border: 1px solid var(--line); border-radius: 12px; padding: 3px; gap: 3px; }
+.pn-seg[hidden] { display: none; }
+.pn-seg button { padding: 0 12px; height: 36px; border-radius: 9px; color: var(--muted); font-size: var(--fs-s); font-weight: 600; }
+.pn-seg button.on { background: var(--card2); color: var(--text); }
+.pn-chk { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-s); color: var(--muted); }
+.pn-chk input { width: 20px; height: 20px; }
+.pn-btn { height: 40px; padding: 0 16px; border-radius: 12px; background: var(--card2); color: var(--text); font-size: var(--fs-s); font-weight: 600; border: 1px solid var(--line); }
+.pn-btn.pri { background: #7dd3fc; color: #0b1220; border-color: #7dd3fc; }
+.pn-btn[hidden] { display: none; }
+
+/* 패드: 펜이 페이지를 밀거나 글자를 고르지 않게 브라우저 기본 동작을 모두 끈다(페이지 넘김은 위 막대에서) */
+.pn-pad { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center;
+  touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.pn-area { position: relative; background: #0d1118; border: 1px solid var(--line); border-radius: 10px; overflow: hidden;
+  background-image: linear-gradient(rgba(255,255,255,.035) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.035) 1px, transparent 1px);
+  background-size: 12.5% 12.5%; }
+.pn-area canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
+.pn-msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px; text-align: center;
+  color: var(--dim); font-size: var(--fs-s); line-height: 1.6; pointer-events: none; }
+.pn-msg.warn { color: var(--muted); }
+
+@media (orientation: portrait) {
+  .pn-state { max-width: 100%; }
+}

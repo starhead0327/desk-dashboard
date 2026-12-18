@@ -39,6 +39,7 @@ from collectors.kakao import KakaoService
 from collectors.process_rank import SORT_KEYS, top_apps
 from collectors.system_stats import MockProcessStore, SystemSampler
 from collectors.widgets import WidgetService
+from controllers.pen_input import PenInput
 from controllers.media import MediaController, _thumb_version as thumb_version
 from controllers.process_control import KillResult, ProcessController
 from controllers.quick_actions import DEFAULT_QUICK_ACTIONS, QuickActions
@@ -80,9 +81,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # v3 가로 페이지: 순서와 표시 여부. 목록에 없는 id는 무시된다.
     "pages": [{"id": "system", "enabled": True}, {"id": "schedule", "enabled": True},
               {"id": "claude", "enabled": True}, {"id": "reentry", "enabled": True},
-              {"id": "kakao", "enabled": True}],
+              {"id": "kakao", "enabled": True}, {"id": "pen", "enabled": True}],
     # 5번 페이지: 카카오톡 채팅창 2·3·4분할 보기(화면을 따서 보여 줌, 메모리에만). 최근 방 이름은 데이터 폴더에만
     "kakao": {"enabled": True},
+    # 6번 페이지: 펜 패드(태블릿 펜 → 이 PC의 펜 입력). 기본 꺼짐: true로 두거나 이 PC(localhost) 화면에서 켤 때만 입력한다
+    "pen": {"enabled": False},
     # v3 2번 페이지: 구글 캘린더(읽기 전용)·Tasks. 비밀값은 secrets/credentials.json, secrets/token.json(git 제외)
     "google": {"enabled": True, "secrets_dir": "secrets", "calendars": [], "calendar_cache_s": 300, "tasks_cache_s": 60},
     "schedule": {"hours": [8, 24]},
@@ -268,6 +271,16 @@ class KakaoFocusIn(BaseModel):
     id: int = Field(..., ge=1, lt=2 ** 63)
 
 
+class PenIn(BaseModel):
+    mon: int = Field(0, ge=0, le=15)
+    # [x, y, 필압, 기울기X, 기울기Y, 상태 비트] — x·y·필압 0–1, 기울기 -90–90, 상태 비트 0–15
+    ev: list[list[float]] = Field(..., min_length=1, max_length=128)
+
+
+class PenPowerIn(BaseModel):
+    on: bool
+
+
 class TodoIn(BaseModel):
     index: int = Field(..., ge=0, le=200)
     done: bool
@@ -328,6 +341,7 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
                                 finished_fn=claude.finished_between)
     kakao = KakaoService(cfg.get("kakao") or {}, mock=mock,
                          recent_path=data_dir / "kakao_recent.json" if data_dir else None)
+    pen = PenInput(cfg.get("pen") or {}, mock=mock)
     # 프로세스 아이콘 캐시(실행 파일에서 추출). mock 모드·비 Windows에서는 끄고 이름 첫 글자 배지로 표시
     icons = IconCache(data_dir / "icons" if data_dir else None, enabled=ICONS_SUPPORTED and not mock)
     for e in quick.errors:
@@ -340,6 +354,7 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
         audio.start()   # 오디오·미디어 상태를 미리 읽어 둔다(첫 요청이 기다리지 않게)
         media.start()
         recorder.start()  # 앞 창 기록(설정에서 끄거나 mock이면 아무것도 안 함)
+        pen.start()       # 펜 입력이 끊겼을 때 펜을 떼는 감시
         log.info("desk-dashboard 시작 (mock=%s, lan_mode=%s)", mock, cfg.get("lan_mode"))
         yield
         sampler.stop()
@@ -348,6 +363,7 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
         media.close()
         claude.close()
         recorder.close()
+        pen.close()
 
     app = FastAPI(title="desk-dashboard", lifespan=lifespan)
     app.state.cfg, app.state.sampler, app.state.audio, app.state.ai, app.state.procs = cfg, sampler, audio, ai, procs
@@ -355,6 +371,7 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
     app.state.media, app.state.quick, app.state.icons = media, quick, icons
     app.state.providers, app.state.widgets, app.state.ai_widget = providers, widgets, ai_widget
     app.state.google, app.state.claude, app.state.recorder = google, claude, recorder
+    app.state.pen = pen
     app.state.badge_hooks = []  # v3 페이지 모듈이 배지 요약에 값을 더한다(claude_waiting, reentry_card)
 
     def _token_required(request: Request) -> bool:
@@ -606,6 +623,30 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
         """열려 있는 카톡 채팅창만 PC 화면 앞으로(최소화돼 있으면 복원)."""
         r = kakao.focus(body.id)
         return JSONResponse({**r, "ok": bool(r.get("ok"))}, status_code=200 if r.get("ok") else 409)
+
+    # ---- 6번 페이지: 펜 패드(와콤 펜 태블릿처럼) ----
+    @app.get("/api/pen")
+    def pen_status(request: Request):
+        return {"ok": True, **pen.status(), "local": is_local_request(request)}
+
+    @app.post("/api/pen/input")
+    def pen_input(body: PenIn):
+        """태블릿 펜 움직임 묶음을 이 PC의 펜 입력으로 넣는다(켜져 있을 때만). 좌표는 0–1 비율만 받는다."""
+        for ev in body.ev:
+            if len(ev) != 6:
+                return JSONResponse({"ok": False, "error": "입력 형식이 맞지 않습니다"}, status_code=422)
+        if not pen.on:
+            return JSONResponse({"ok": False, "off": True, "error": "펜 입력이 꺼져 있습니다(PC에서 켜 주세요)"}, status_code=403)
+        r = pen.feed(body.mon, body.ev)
+        return JSONResponse(r, status_code=200 if r.get("ok") else 503)
+
+    @app.post("/api/pen/power")
+    def pen_power(request: Request, body: PenPowerIn):
+        """펜 입력 켜기·끄기. 다른 기기(태블릿)가 스스로 켜지 못하게 이 PC(localhost)에서 연 화면에서만."""
+        if not is_local_request(request):
+            return JSONResponse({"ok": False, "error": "이 PC에서 연 화면에서만 켜고 끌 수 있습니다."}, status_code=403)
+        pen.set_on(body.on)
+        return {"ok": True, **pen.status(), "local": True}
 
     @app.get("/api/health")
     def health():
