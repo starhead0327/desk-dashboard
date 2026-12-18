@@ -42,6 +42,7 @@
       S.zoom = +b.dataset.z; save();
       document.querySelectorAll(".kk-zoom button").forEach(x => x.classList.toggle("on", +x.dataset.z === S.zoom));
       for (let i = 0; i < S.n; i++) applyZoom(i);
+      loop.now();
     });
     $("kkOpenBtn").onclick = () => openPicker(firstEmpty());
     layout();
@@ -81,7 +82,8 @@
     view.classList.toggle("fit", !!S.fit[i]);
     view.classList.toggle("zoomed", zoomed);
     view.classList.toggle("noswipe", zoomed);   // 확대 중에는 이 칸에서 끌어도 페이지가 넘어가지 않게(위 막대에서 넘김)
-    const img = view.querySelector("img"); if (!img) return;
+    const img = view.querySelector("img");
+    if (!img) { view.classList.remove("zoomed", "noswipe"); return; }   // 안내 문구만 있을 때는 평소처럼 밀어서 넘김
     img.style.width = zoomed ? S.zoom * 100 + "%" : "";
     img.style.left = zoomed ? -(S.zoom - 1) * panOf(i) * 100 + "%" : "";
   }
@@ -89,11 +91,12 @@
     let d = null;
     view.addEventListener("pointerdown", (e) => {
       if (!view.querySelector("img") || e.button > 0) return;
-      d = { x: e.clientX, y: e.clientY, pan: panOf(i), moved: false };
+      d = { id: e.pointerId, x: e.clientX, y: e.clientY, pan: panOf(i), moved: false };
       if (view.classList.contains("zoomed")) view.setPointerCapture?.(e.pointerId);
     });
     view.addEventListener("pointermove", (e) => {
       if (!d || !view.classList.contains("zoomed")) return;
+      if (e.pointerId !== d.id || (e.pointerType === "mouse" && !(e.buttons & 1))) { d = null; return; }   // 남은 끌기 상태로 움직이지 않게
       const dx = e.clientX - d.x;
       if (!d.moved && Math.abs(dx) < 8) return;
       d.moved = true;
@@ -109,6 +112,7 @@
     };
     view.addEventListener("pointerup", end);
     view.addEventListener("pointercancel", end);
+    view.addEventListener("lostpointercapture", () => { if (d?.moved) save(); d = null; });
   }
 
   const winOf = (title) => title ? S.wins.find(w => w.title === title) || null : null;
@@ -129,6 +133,10 @@
     const v = S.view[i]; if (v?.url) URL.revokeObjectURL(v.url);
     S.view[i] = null; S.seq[i]++;
   }
+  function setSlot(i, title) {   // 칸에 다른 방을 넣으면 좌우 위치·전체 보기는 처음 상태로
+    if (S.slots[i] !== title) { S.pan[i] = null; S.fit[i] = false; }
+    S.slots[i] = title; save(); resetView(i);
+  }
 
   function msg(i, text, btnLabel, onBtn) {
     const view = $("kkView" + i); if (!view) return;
@@ -138,6 +146,7 @@
     const m = el("div", "kk-msg"); m.append(el("div", null, text));
     if (btnLabel) { const b = el("button", "kk-btn", btnLabel); b.type = "button"; b.onclick = onBtn; m.append(b); }
     view.replaceChildren(m);
+    view.classList.remove("zoomed", "noswipe");
   }
 
   function paintSlot(i) {
@@ -183,8 +192,10 @@
     const w = winOf(S.slots[i]); if (!w || w.minimized) return;
     const view = $("kkView" + i); if (!view) return;
     const prev = S.view[i]?.id === w.id ? S.view[i] : null;
-    const px = Math.round(view.clientWidth * (window.devicePixelRatio || 1));
-    const q = `?w=${px}` + (prev?.sig != null ? `&since=${prev.sig}` : "");
+    const z = S.zoom > 1 && !S.fit[i] ? S.zoom : 1;   // 확대한 만큼 큰 그림을 받아야 글씨가 흐리지 않다
+    const px = Math.round(view.clientWidth * z * (window.devicePixelRatio || 1));
+    const same = prev?.sig != null && prev.px >= px;   // 지난번보다 큰 그림이 필요하면 같은 화면이어도 다시 받음
+    const q = `?w=${px}` + (same ? `&since=${prev.sig}` : "");
     const my = ++S.seq[i];
     const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 8000);
     try {
@@ -195,7 +206,7 @@
         const blob = await r.blob();
         if (my !== S.seq[i] || S.slots[i] !== w.title) return;
         const old = S.view[i]; if (old?.url) URL.revokeObjectURL(old.url);
-        S.view[i] = { id: w.id, sig: +r.headers.get("X-Shot-Sig"), url: URL.createObjectURL(blob), at: Date.now() };
+        S.view[i] = { id: w.id, sig: +r.headers.get("X-Shot-Sig"), url: URL.createObjectURL(blob), at: Date.now(), px };
         paintSlot(i);
         return;
       }
@@ -226,7 +237,7 @@
     const target = slot ?? firstEmpty() ?? S.n - 1;
     // 같은 방이 다른 칸에 있으면 그 칸은 비운다(한 방을 두 칸에 보여 주지 않음)
     S.slots = S.slots.map((t, j) => (t === r.data.title && j !== target ? "" : t));
-    S.slots[target] = r.data.title; save(); resetView(target);
+    setSlot(target, r.data.title);
     closePicker();
     toast(r.data.already ? `'${r.data.title}' 방을 보여 줍니다` : `PC에서 '${r.data.title}' 방을 열었습니다`);
     S.tick = 0; loop.now();
@@ -277,7 +288,7 @@
     if (S.wins.length) out.push(chips(S.wins, w => "open" + (w.minimized ? " min" : "") + (w.title === cur ? " cur" : ""), (w) => {
       if (slot === null) { openRoom(w.title, null); return; }
       S.slots = S.slots.map((t, j) => (t === w.title && j !== slot ? "" : t));
-      S.slots[slot] = w.title; save(); resetView(slot); closePicker(); S.tick = 0; loop.now();
+      setSlot(slot, w.title); closePicker(); S.tick = 0; loop.now();
     }));
     else out.push(el("div", "kk-empty", S.running ? "열린 채팅창이 없습니다" : "PC에서 카카오톡이 실행 중이 아닙니다"));
     const openTitles = new Set(S.wins.map(w => w.title));
