@@ -60,8 +60,8 @@ USB(`adb reverse`) 접속도 지원합니다.
 
 | 카드 | 내용 |
 |---|---|
-| 상단 바 | 시각·날짜, 연결 상태·MOCK·LAN·토큰·경고 배지, 날씨·다음 일정(설정했을 때만), 배터리, 전체화면 |
-| 미디어 | 앨범 커버(왼쪽 크게 + 카드 배경에 흐리게), 곡·앱, 이전/재생·일시정지/다음. 커버가 없으면 재생 앱 아이콘 |
+| 상단 띠 | 왼쪽 큰 시계·날짜, 가운데 지금 날씨 + 12시간 예보(기온 곡선·아이콘·강수 확률 30% 이상, 칸을 누르면 그 시각 상세 6초), 오른쪽 연결 상태·MOCK·LAN·토큰·경고 배지, 다음 일정, 배터리, 전체화면. 세로 화면에서는 예보가 아래 줄로 내려감 |
+| 미디어 | 커버 자리를 모양별로 따로 잡음: 앨범 커버는 정사각형, 영상 썸네일(가로가 세로의 1.3배 넘음)은 16:9. 글자는 그 오른쪽 칸에만 있어 겹치지 않음. 곡·앱, 이전/재생·일시정지/다음. 커버가 없으면 재생 앱 아이콘 |
 | 빠른 실행 | 화면 잠금·모니터 끄기(×2: 두 번 눌러 실행), 작업 관리자, 파일 탐색기, 바탕화면 보기, 화면 캡처 |
 | AI 사용량 | 작업 표시줄 위젯(ai-usage-widget)이 있으면 Claude·ChatGPT·Antigravity 한도별 사용률 막대와 리셋까지 남은 시간. 없으면 세션/주간 링 게이지 |
 | 오디오(한 줄) | 음소거, 볼륨 슬라이더, −/+, 마이크 켜기·끄기, 출력 장치 칩(누르면 장치 목록) |
@@ -320,6 +320,14 @@ DASHBOARD_CALENDAR_ICS_URL=https://...    # 구글 캘린더 설정 → '비공�
 위치는 `config.json`의 `widgets.weather.city`(예: `"Seoul"`) 또는 `lat`/`lon`으로 지정합니다.
 날씨는 15분, 일정은 10분마다 별도 스레드가 갱신합니다. 반복 일정(RRULE)은 첫 회차만 보입니다.
 
+**12시간 예보(상단 띠)** 는 키가 필요 없는 [Open-Meteo](https://open-meteo.com)를 씁니다. `config.json`의 `widgets.forecast`에
+`place`(화면에 보일 이름)와 `lat`·`lon`을 넣으면 켜지고, 좌표가 없으면 숨깁니다. 30분(`refresh_minutes`, 최소 10분)마다 갱신합니다.
+예보가 보이면 오른쪽의 작은 OpenWeather 날씨 칩은 같은 정보라 숨깁니다.
+
+```json
+"widgets": { "forecast": { "enabled": true, "place": "서울", "lat": 37.5665, "lon": 126.978, "refresh_minutes": 30 } }
+```
+
 ## 7. 태블릿 제어
 
 | 기능 | 동작 | 폴백·제한 |
@@ -491,6 +499,7 @@ v3에서 새로 생긴 외부 전송은 아래뿐이며, 모두 사용자가 직
 | Google Tasks API | 같음 | 할 일 목록 조회, 내가 추가·완료한 할 일 |
 | Anthropic API | 키가 있고 Claude Code 응답이 끝났을 때 | 그 응답의 마지막 답변 텍스트(요약용) |
 | Anthropic API | 키가 있고 `reentry.ai_summary: true`일 때만 | 재진입 카드용 앱 이름·창 제목 |
+| Open-Meteo | `widgets.forecast`에 좌표가 있을 때, 30분마다 | 위도·경도만(키·계정 없음) |
 
 Claude Code 훅은 PC 안(127.0.0.1)으로만 보냅니다. 활동 기록, Claude 세션 기록, 요약 결과는 이 PC의 로컬 DB에만 저장됩니다(11-4절 '기록 위치').
 
@@ -561,6 +570,7 @@ $env:DASHBOARD_REAL_TESTS="1"; .\.venv\Scripts\python -m pytest -q tests/test_re
 | `quick_actions` | 6개(7절 표) | 빠른 실행 항목(7절) |
 | `ai_usage.providers.*` | 모두 `enabled: false` | 서비스별 AI 슬롯(6-1절) |
 | `widgets.weather`, `widgets.calendar` | 키·주소 없음 → 숨김 | 날씨·일정(6-2절) |
+| `widgets.forecast` | 좌표 없음 → 숨김 | 상단 띠 12시간 예보(6-2절) |
 | `pages` | 4페이지 모두 표시 | 페이지 순서·표시(11장) |
 | `google.*`, `schedule.hours` | 연결 안 됨, `[8, 24]` | 구글 연결(11-1절) |
 | `ai.model` | `claude-haiku-5-5` | 요약 모델(11-3절) |

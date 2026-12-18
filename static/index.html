@@ -32,8 +32,8 @@
   /* ---------- 배치: 2000×1200 가로에서 스크롤 없이 ---------- */
   .grid { height: 100vh; height: 100dvh; padding: var(--gap); display: grid; gap: var(--gap);
     grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(0, 1.42fr);
-    /* 아래 리소스 줄: 예전(1fr : 1.5fr)의 약 70% 높이 → 1.38fr : 1fr */
-    grid-template-rows: auto minmax(0, 1.38fr) auto minmax(0, 1fr);
+    /* 아래 리소스 줄은 화면 높이의 약 34%로 고정(예전의 약 70%), 상단 띠가 커진 만큼은 미디어 줄이 내준다 */
+    grid-template-rows: auto minmax(0, 1fr) auto minmax(0, clamp(180px, 34vh, 420px));
     grid-template-areas: "top top top top top" "media media quick ai proc" "audio audio audio ai proc" "sys sys sys sys proc"; }
   /* CPU·GPU·메모리·네트워크·디스크 다섯 칸을 앞 네 열 폭에 고르게 */
   .sysrow { grid-area: sys; display: grid; gap: var(--gap); grid-template-columns: repeat(5, minmax(0, 1fr)); min-width: 0; min-height: 0; }
@@ -56,15 +56,51 @@
   .sub { color: var(--muted); font-size: var(--fs-s); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
   /* ---------- 상단 바(시계·상태·배터리·전체화면) ---------- */
-  .topbar { grid-area: top; display: flex; align-items: center; gap: 10px; min-width: 0; height: clamp(40px, 5.2vh, 60px);
-    padding: 0 6px 0 16px; background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+  /* 상단 띠: 왼쪽 큰 시계 · 가운데 지금 날씨 + 12시간 예보 · 오른쪽 상태 두 줄 */
+  .topbar { grid-area: top; display: flex; align-items: stretch; gap: clamp(10px, 1.4vw, 22px); min-width: 0;
+    height: clamp(78px, 11vh, 136px); padding: clamp(5px, .8vh, 10px) 8px clamp(5px, .8vh, 10px) clamp(14px, 1.4vw, 24px);
+    background: var(--card); border: 1px solid var(--line); border-radius: 14px;
     color: var(--muted); font-size: var(--fs-s); white-space: nowrap; overflow: hidden; }
-  .topbar .time { font-size: clamp(20px, 3.1vh, 34px); font-weight: 500; color: var(--text); line-height: 1; letter-spacing: -.01em; }
-  .topbar .time small { font-size: .58em; color: var(--muted); margin-left: .12em; font-weight: 400; }
-  .topbar .date { font-size: var(--fs-m); color: #c9d1e0; }
-  .topbar .vsep { width: 1px; align-self: stretch; margin: 9px 4px; background: var(--line); flex: none; }
-  .topbar .sp { flex: 1; }
-  .topbar .iconbtn { width: clamp(32px, 4.2vh, 44px); height: clamp(32px, 4.2vh, 44px); border-radius: 10px; }
+  .tclock { display: flex; flex-direction: column; justify-content: center; flex: none; min-width: 0; }
+  .topbar .time { font-size: clamp(40px, 7.2vh, 92px); font-weight: 600; color: var(--text); line-height: .95; letter-spacing: -.025em; }
+  .topbar .time small { font-size: .42em; color: var(--muted); margin-left: .1em; font-weight: 500; letter-spacing: 0; }
+  .topbar .date { font-size: clamp(12px, 1.9vh, 22px); color: #c9d1e0; margin-top: clamp(2px, .5vh, 6px); }
+  .topbar .sp { flex: 1 1 0; min-width: 0; }
+  .topbar .iconbtn { width: clamp(30px, 3.8vh, 42px); height: clamp(30px, 3.8vh, 42px); border-radius: 10px; }
+  .tside { display: flex; flex-direction: column; justify-content: space-evenly; align-items: flex-end; gap: 4px; flex: none; min-width: 0; }
+  .tsrow { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .tconn { display: inline-flex; align-items: center; gap: 6px; }
+  /* 지금 날씨 */
+  .wx { display: flex; align-items: stretch; gap: clamp(8px, 1vw, 16px); flex: 1 1 auto; min-width: 0; max-width: 64vw;
+    padding-left: clamp(10px, 1.4vw, 22px); border-left: 1px solid var(--line); }
+  .wxmsg { align-items: center; color: var(--dim); font-size: var(--fs-s); }
+  .wxnow { display: grid; grid-template-columns: auto auto; grid-template-rows: auto auto; column-gap: 8px; align-content: center; align-items: center;
+    flex: none; text-align: left; color: var(--muted); border-radius: 12px; padding: 0 6px 0 2px; }
+  .wxnow .wi { grid-row: 1 / 3; width: clamp(30px, 5.4vh, 66px); height: clamp(30px, 5.4vh, 66px); }
+  .wxnow .wt { font-size: clamp(22px, 4.2vh, 50px); font-weight: 600; color: var(--text); line-height: 1; letter-spacing: -.02em; }
+  .wxnow .wd { font-size: var(--fs-xs); line-height: 1.35; }
+  .wxnow .wd b { color: #c9d1e0; font-weight: 600; }
+  .wxnow.peek { background: var(--card2); }
+  /* 12시간 예보: 아이콘 줄 · 기온 곡선(라벨은 짝수 시간과 최저·최고만) · 시각 줄. 강수 확률은 30% 이상만 아이콘 아래 표시 */
+  .wxstrip { flex: 1 1 0; min-width: 0; display: grid; grid-template-columns: repeat(var(--n, 13), minmax(0, 1fr));
+    grid-template-rows: auto minmax(0, 1fr) auto; column-gap: 0; position: relative; }
+  .wxc { grid-row: 1; display: flex; flex-direction: column; align-items: center; gap: 1px; border-radius: 8px 8px 0 0; padding-top: 1px; cursor: pointer; }
+  .wxc .wi { width: clamp(16px, 2.6vh, 30px); height: clamp(16px, 2.6vh, 30px); }
+  .wxc .pop { font-size: clamp(9px, 1.15vh, 12px); color: #7fb8ff; font-weight: 600; line-height: 1; min-height: 1em; }
+  .wxh { grid-row: 3; text-align: center; font-size: clamp(10px, 1.3vh, 13px); color: var(--dim); padding-bottom: 1px; cursor: pointer; }
+  .wxh.now { color: var(--text); font-weight: 700; }
+  .wxh.mid { color: #9fb4ff; }
+  .wxc.now, .wxh.now { background: rgba(255,255,255,.045); }
+  .wxh.now { border-radius: 0 0 8px 8px; }
+  .wxchart { grid-row: 2; grid-column: 1 / -1; position: relative; min-height: 0; }
+  .wxchart svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  .wxchart .ln { fill: none; stroke: #f0a23b; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+  .wxchart .ar { fill: url(#wxGrad); stroke: none; }
+  .wxchart .nowband { fill: rgba(255,255,255,.045); }
+  .wxpt { position: absolute; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: #f0a23b; box-shadow: 0 0 0 2px var(--card); }
+  .wxlbl { position: absolute; transform: translate(-50%, -100%); margin-top: -4px; font-size: clamp(10px, 1.35vh, 14px); font-weight: 600; color: var(--text); line-height: 1; }
+  .wxlbl.lo { color: #9fc5ff; } .wxlbl.hi { color: #ffc27a; }
+  .wxc.sel, .wxh.sel { background: rgba(240,162,59,.14); }
   .tchip { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 24vw; overflow: hidden; text-overflow: ellipsis; color: #c9d1e0; }
   .tchip .na { color: var(--dim); }
   .batt { display: inline-flex; align-items: center; gap: 5px; color: #c9d1e0; }
@@ -77,21 +113,26 @@
   .iconbtn svg { width: 21px; height: 21px; }
 
   /* ---------- 미디어(앨범 커버 + 흐린 배경) ---------- */
-  #media { grid-area: media; display: grid; grid-template-columns: minmax(0, auto) minmax(44%, 1fr); grid-template-rows: minmax(0, 1fr);
+  /* 미디어: 커버 칸 폭을 종류별로 정해 두고(정사각형 앨범 커버 ≤ 42%, 16:9 영상 썸네일 ≤ 54%) 나머지를 글씨 칸으로.
+     두 칸이 따로라 글씨가 커버를 덮을 수 없다 */
+  #media { grid-area: media; display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: minmax(0, 1fr);
     gap: clamp(10px, 1.3vw, 18px); isolation: isolate; container-type: size; }
   .mbg { position: absolute; inset: -40px; background-size: cover; background-position: center; z-index: -1;
     filter: blur(30px) saturate(1.25) brightness(.42); opacity: 0; transition: opacity .4s; pointer-events: none; }
   .mbg.on { opacity: 1; }
-  /* 정사각형: 카드 높이와 카드 폭의 절반 중 작은 쪽(행이 높아져도 제목 쪽을 침범하지 않게) */
-  .mcover { width: min(30vh, 18vw); height: min(30vh, 18vw);  /* 컨테이너 쿼리 단위를 모르는 옛 브라우저용 */
-    width: min(100cqh, 50cqw); height: min(100cqh, 50cqw); align-self: center; min-width: 0; border-radius: 14px; overflow: hidden; background: rgba(27,32,48,.8);
-    display: grid; place-items: center; box-shadow: 0 8px 26px rgba(0,0,0,.45); }
+  .mcover { width: min(26vh, 16vw); aspect-ratio: 1 / 1; height: auto; align-self: center; min-width: 0; border-radius: 14px; overflow: hidden;
+    background: rgba(27,32,48,.8); display: grid; place-items: center; box-shadow: 0 8px 26px rgba(0,0,0,.45); }
+  #media.wd .mcover { width: min(calc(26vh * 16 / 9), 26vw); aspect-ratio: 16 / 9; border-radius: 10px; }
+  @supports (width: 1cqw) {
+    .mcover { width: min(100cqh, 42cqw); }                              /* 앨범 커버: 정사각형 */
+    #media.wd .mcover { width: min(calc(100cqh * 16 / 9), 54cqw); }    /* 영상 썸네일: 16:9 */
+    @container (max-height: 230px) { .mtitle { -webkit-line-clamp: 2; } }
+  }
   .mcover img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  .mcover img.wide { object-fit: contain; }
   .mcover img.appico { width: 42%; height: 42%; object-fit: contain; }
   .mcover .aico.ini { --s: 38%; width: 38%; height: 38%; font-size: clamp(22px, 5vh, 54px); }
   .mcover > svg { width: 38%; height: 38%; color: var(--dim); }
-  .minfo { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+  .minfo { min-width: 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 4px; }
   .mtitle { font-size: var(--fs-m); font-weight: 600; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; margin-top: 2px; }
   #media .sub { color: #b4bdd0; }
   .mbtns { margin-top: auto; display: grid; grid-template-columns: 1fr 1.3fr 1fr; gap: 6px; }
@@ -365,6 +406,10 @@
     .sysrow { grid-template-columns: 1fr 1fr; } #disk { grid-column: span 2; min-height: 260px; }
     .card { min-height: 190px; } #proc { min-height: 70vh; } #audio { min-height: 0; flex-wrap: wrap; } #media { min-height: 240px; }
     .sheet, .sheet.wide { width: 94vw; }
+    /* 세로 화면: 폭이 모자라 12시간 예보는 상단 띠 아래 줄로 내린다 */
+    .topbar { flex-wrap: wrap; height: auto; row-gap: 8px; }
+    .topbar .wx { order: 3; flex: 1 1 100%; max-width: none; height: 120px; border-left: 0; padding: 8px 0 0; border-top: 1px solid var(--line); }
+    .topbar .wxmsg { height: auto; }
   }
   @media (forced-colors: active) { .spark .ln, .chart .ln { stroke: CanvasText; } }
 
@@ -402,22 +447,37 @@
 <section class="page" id="pg-system" data-page="system" aria-label="시스템">
 <main class="grid">
   <header class="topbar" id="topbar">
-    <span class="time num" id="time">--:--</span>
-    <span class="date" id="date"></span>
-    <span class="vsep"></span>
-    <span class="dot" id="connDot"></span><span id="connText">연결 중…</span>
-    <span class="badge warn" id="mockBadge" hidden>MOCK</span>
-    <button class="badge" id="lanBadge" hidden title="API 토큰 설정">LAN</button>
-    <button class="badge" id="pairBtn" hidden title="태블릿 카메라로 QR을 찍으면 토큰까지 한 번에 연결됩니다">태블릿 연결</button>
-    <button class="badge warn" id="tokenBadge" hidden>토큰 필요 · 입력</button>
-    <button class="badge bad" id="alertBadge" hidden></button>
+    <!-- 왼쪽: 큰 시계 -->
+    <div class="tclock">
+      <span class="time num" id="time">--:--</span>
+      <span class="date" id="date"></span>
+    </div>
+    <!-- 가운데: 지금 날씨 + 12시간 예보(Open-Meteo, widgets.forecast) -->
+    <div class="wx" id="wx" hidden>
+      <button class="wxnow" id="wxNow" type="button" aria-label="지금 날씨"></button>
+      <div class="wxstrip" id="wxStrip" role="list" aria-label="12시간 예보"></div>
+    </div>
+    <div class="wx wxmsg" id="wxMsg" hidden></div>
     <span class="sp"></span>
-    <span class="tchip" id="weather" hidden></span>
-    <span class="tchip" id="calendar" hidden></span>
-    <span class="batt num" id="battery" hidden></span>
-    <button class="iconbtn" id="fsBtn" aria-label="전체화면">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
-    </button>
+    <!-- 오른쪽: 상태 배지(위) · 일정·배터리·전체화면(아래) -->
+    <div class="tside">
+      <div class="tsrow">
+        <span class="tconn"><span class="dot" id="connDot"></span><span id="connText">연결 중…</span></span>
+        <span class="badge warn" id="mockBadge" hidden>MOCK</span>
+        <button class="badge" id="lanBadge" hidden title="API 토큰 설정">LAN</button>
+        <button class="badge" id="pairBtn" hidden title="태블릿 카메라로 QR을 찍으면 토큰까지 한 번에 연결됩니다">태블릿 연결</button>
+        <button class="badge warn" id="tokenBadge" hidden>토큰 필요 · 입력</button>
+        <button class="badge bad" id="alertBadge" hidden></button>
+      </div>
+      <div class="tsrow">
+        <span class="tchip" id="weather" hidden></span>
+        <span class="tchip" id="calendar" hidden></span>
+        <span class="batt num" id="battery" hidden></span>
+        <button class="iconbtn" id="fsBtn" aria-label="전체화면">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+        </button>
+      </div>
+    </div>
   </header>
 
   <section class="card" id="media">
@@ -710,9 +770,127 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
 
 const WX = { Clear: "☀️", Clouds: "☁️", Rain: "🌧️", Drizzle: "🌦️", Thunderstorm: "⛈️", Snow: "❄️", Mist: "🌫️", Fog: "🌫️", Haze: "🌫️" };
 // 날씨·다가오는 일정(config widgets)을 켜 두었으면 상단 바에 한 줄 칩으로
+// ---------- 상단 띠 날씨: 지금 + 12시간 예보 ----------
+// 선 아이콘(다른 아이콘과 같은 1.8 굵기). 색은 그림 종류(해·구름·비…)마다 고정, 글자는 글자색
+const WXC = { sun: "#f5b83d", moon: "#c9cfe0", cloud: "#9aa6bd", rain: "#5aa9ff", snow: "#e3ebff", bolt: "#f5d33d", fog: "#8b95aa" };
+const wxg = (color, d, w) => `<g stroke="${color}"${w ? ` stroke-width="${w}"` : ""}>${d}</g>`;
+const WX_SUN = '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>';
+const WX_MOON = '<path d="M19.5 14.2A7.5 7.5 0 1 1 9.8 4.5a6 6 0 0 0 9.7 9.7z"/>';
+const WX_CLOUD = '<path d="M7.5 19h9.5a4 4 0 0 0 .4-8 5.5 5.5 0 0 0-10.6 1.2A3.4 3.4 0 0 0 7.5 19z"/>';
+const WX_CLOUD_HI = '<path d="M7.5 15h9.5a3.8 3.8 0 0 0 .4-7.6 5.3 5.3 0 0 0-10.2 1.1A3.3 3.3 0 0 0 7.5 15z"/>';
+const WX_CLOUD_SM = '<path d="M9.5 20h8a3.4 3.4 0 0 0 .4-6.8 4.7 4.7 0 0 0-9 1A2.9 2.9 0 0 0 9.5 20z"/>';
+function wxIcon(kind, day = true) {
+  const parts = {
+    clear: day ? wxg(WXC.sun, WX_SUN) : wxg(WXC.moon, WX_MOON),
+    partly: (day ? wxg(WXC.sun, '<circle cx="8.5" cy="8.5" r="3"/><path d="M8.5 2.5v1.4M2.5 8.5h1.4M4.3 4.3l1 1M12.7 4.3l-1 1"/>')
+                 : wxg(WXC.moon, '<path d="M11.4 10.2A4 4 0 1 1 6.6 5.4a3.1 3.1 0 0 0 4.8 4.8z"/>')) + wxg(WXC.cloud, WX_CLOUD_SM),
+    cloudy: wxg(WXC.cloud, WX_CLOUD),
+    fog: wxg(WXC.fog, '<path d="M4 8h16M6 12h12M4 16h16M8 20h8"/>'),
+    drizzle: wxg(WXC.cloud, WX_CLOUD_HI) + wxg(WXC.rain, '<path d="M9 18v1M13 18.5v1M17 18v1"/>', 2.2),
+    rain: wxg(WXC.cloud, WX_CLOUD_HI) + wxg(WXC.rain, '<path d="M9 17.5l-1 3M13 17.5l-1 3M17 17.5l-1 3"/>'),
+    sleet: wxg(WXC.cloud, WX_CLOUD_HI) + wxg(WXC.rain, '<path d="M9 17.5l-1 3M15 17.5l-1 3"/>') + wxg(WXC.snow, '<path d="M12 19h.01M18 20.5h.01"/>', 2.6),
+    snow: wxg(WXC.cloud, WX_CLOUD_HI) + wxg(WXC.snow, '<path d="M8.5 18.5h.01M12.5 20.5h.01M16.5 18.5h.01M10.5 22h.01M14.5 22h.01"/>', 2.6),
+    thunder: wxg(WXC.cloud, WX_CLOUD_HI) + wxg(WXC.bolt, '<path d="M12.8 15.5l-2.3 3.6h3l-2.2 3.4"/>'),
+  };
+  return `<svg class="wi" viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${parts[kind] || parts.cloudy}</svg>`;
+}
+const tdeg = (v) => isNum(v) ? `${Math.round(v)}°` : "–";
+let wxPeekTimer = null, wxLast = null, wxFc = null;
+const escHTML = (v) => String(v ?? "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+function wxNowHTML(c, place, fc, hourLabel) {
+  const extra = hourLabel
+    ? `<b>${escHTML(hourLabel)} 예보</b> · ${escHTML(c.desc)}${isNum(c.pop) ? ` · 강수 ${c.pop}%` : ""}`
+    : `<b>${escHTML(place || "지금")}</b> · ${escHTML(c.desc)}<br>체감 ${tdeg(c.feels_like)} · 최저 ${tdeg(fc.temp_min)} 최고 ${tdeg(fc.temp_max)}`;
+  return wxIcon(c.icon, c.is_day) + `<span class="wt num">${tdeg(c.temp)}</span><span class="wd">${extra}</span>`;
+}
+function hoursFromNow(list) {
+  // ms(UTC epoch)로 비교: 그 시각 칸이 아직 끝나지 않았으면 남긴다. 태블릿과 예보 지역의 시간대가 달라도 맞다
+  const nowMs = Date.now();
+  return (list || []).filter(h => (isNum(h.ms) ? h.ms : new Date(h.t).getTime()) + 3600000 > nowMs).slice(0, 13);
+}
+// 미리보기를 닫을 때는 그때 가장 최근 예보로 되돌린다(미리보기 중에 새 예보가 와도 옛 값으로 돌아가지 않게)
+function wxRestore() {
+  clearTimeout(wxPeekTimer);
+  const now = $("wxNow"); now.classList.remove("peek");
+  if (wxFc) now.innerHTML = wxNowHTML(wxFc.current || {}, wxFc.place, wxFc);
+  $("wxStrip").querySelectorAll(".sel").forEach(e => e.classList.remove("sel"));
+}
+function renderForecast(fc) {
+  const wx = $("wx"), msg = $("wxMsg");
+  if (!fc) { wx.hidden = true; msg.hidden = true; return; }  // 설정 없음 → 자리 자체를 숨김
+  const hrs = fc.available ? hoursFromNow(fc.hours) : [];
+  const temps = hrs.map(h => h.temp).filter(isNum);
+  if (!fc.available || hrs.length < 2 || temps.length < 2) {
+    wx.hidden = true; msg.hidden = false;
+    msg.textContent = fc.available ? "예보를 기다리는 중" : (fc.error === "불러오는 중" ? "날씨 불러오는 중…" : "날씨를 불러오지 못했습니다 · 잠시 후 다시 시도");
+    return;
+  }
+  msg.hidden = true; wx.hidden = false;
+  const sig = JSON.stringify([fc.current, hrs, fc.place]);
+  if (sig === wxLast) return;
+  wxFc = fc;
+  const now = $("wxNow");
+  if (!now.classList.contains("peek")) now.innerHTML = wxNowHTML(fc.current || {}, fc.place, fc);
+  now.title = [fc.place, fc.current?.desc, "Open-Meteo 예보"].filter(Boolean).join(" · ");
+  now.onclick = wxRestore;
+
+  const strip = $("wxStrip"), n = hrs.length;
+  strip.style.setProperty("--n", n);
+  let lo = Math.min(...temps), hi = Math.max(...temps);
+  if (hi - lo < 4) { const mid = (hi + lo) / 2; lo = mid - 2; hi = mid + 2; }   // 거의 평평해도 곡선이 과장되지 않게
+  const loI = hrs.findIndex(h => h.temp === Math.min(...temps)), hiI = hrs.findIndex(h => h.temp === Math.max(...temps));
+  // 기온 → 세로 위치(%): 위쪽 34%는 숫자 라벨 자리, 아래 8%는 여백
+  const yOf = (t) => 34 + (1 - (t - lo) / (hi - lo)) * 58;
+  const xOf = (i) => (i + .5) / n * 100;
+  const kids = [];
+  const pick = (i) => { // 열을 누르면 그 시각 예보를 '지금' 자리에 6초 동안 보여 준다
+    const h = hrs[i];
+    strip.querySelectorAll(".sel").forEach(e => e.classList.remove("sel"));
+    strip.querySelectorAll(`[data-i="${i}"]`).forEach(e => e.classList.add("sel"));
+    now.classList.add("peek");
+    now.innerHTML = wxNowHTML({ ...h, temp: h.temp }, fc.place, fc, i === 0 ? "지금" : `${h.hour}시`);
+    clearTimeout(wxPeekTimer);
+    wxPeekTimer = setTimeout(wxRestore, 6000);
+  };
+  hrs.forEach((h, i) => {
+    const c = el("div", "wxc" + (i === 0 ? " now" : "")); c.dataset.i = i; c.setAttribute("role", "listitem");
+    c.innerHTML = wxIcon(h.icon, h.is_day);
+    c.appendChild(el("span", "pop num", isNum(h.pop) && h.pop >= 30 ? h.pop + "%" : ""));
+    c.style.gridColumn = String(i + 1);
+    const label = `${i === 0 ? "지금" : h.hour + "시"} · ${h.desc} · ${tdeg(h.temp)}${isNum(h.pop) ? " · 강수 " + h.pop + "%" : ""}`;
+    c.title = label; c.setAttribute("aria-label", label);
+    const hl = el("div", "wxh num" + (i === 0 ? " now" : h.hour === 0 ? " mid" : ""), i === 0 ? "지금" : h.hour === 0 ? "내일" : `${h.hour}시`);
+    hl.dataset.i = i; hl.style.gridColumn = String(i + 1); hl.title = label;
+    c.onclick = hl.onclick = () => pick(i);
+    kids.push(c, hl);
+  });
+  // 기온 곡선(면 + 선) — 축 하나, 계열 하나
+  const chart = el("div", "wxchart");
+  const pts = hrs.map((h, i) => isNum(h.temp) ? [xOf(i), yOf(h.temp)] : null).filter(Boolean);
+  const d = pts.map((p, i) => (i ? "L" : "M") + p[0].toFixed(2) + " " + p[1].toFixed(2)).join(" ");
+  const area = d + ` L${pts[pts.length - 1][0].toFixed(2)} 100 L${pts[0][0].toFixed(2)} 100 Z`;
+  chart.innerHTML = `<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+    <defs><linearGradient id="wxGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f0a23b" stop-opacity=".28"/><stop offset="1" stop-color="#f0a23b" stop-opacity="0"/></linearGradient></defs>
+    <rect class="nowband" x="0" y="0" width="${(100 / n).toFixed(3)}" height="100"/>
+    <path class="ar" d="${area}"/><path class="ln" d="${d}"/></svg>`;
+  hrs.forEach((h, i) => {
+    if (!isNum(h.temp)) return;
+    const pt = el("i", "wxpt"); pt.style.left = xOf(i) + "%"; pt.style.top = yOf(h.temp) + "%"; chart.appendChild(pt);
+    // 숫자는 고르게: 지금, 짝수 칸, 최저·최고만(모든 점에 숫자를 달지 않음)
+    if (i === 0 || i % 2 === 0 || i === loI || i === hiI) {
+      const lb = el("span", "wxlbl num" + (i === loI && loI !== 0 ? " lo" : i === hiI && hiI !== 0 ? " hi" : ""), tdeg(h.temp));
+      lb.style.left = xOf(i) + "%"; lb.style.top = yOf(h.temp) + "%"; chart.appendChild(lb);
+    }
+  });
+  strip.replaceChildren(...kids, chart);
+  wxLast = sig;   // 끝까지 그린 뒤에만 기억: 중간에 실패하면 다음 갱신 때 다시 그린다
+}
+
 function renderWidgets(w) {
+  safe(renderForecast, w?.forecast);
   const wt = w?.weather, cal = w?.calendar;
-  const wb = $("weather"); wb.hidden = !wt;
+  // 12시간 예보가 보이면 오른쪽 작은 날씨 칩은 같은 정보라 숨긴다
+  const wb = $("weather"); wb.hidden = !wt || !!w?.forecast?.available;
   if (wt) {
     if (!wt.available) { wb.replaceChildren(el("span", "na", "날씨 —")); wb.title = wt.error || "불러오는 중"; }
     else { wb.replaceChildren(el("span", null, WX[wt.main] || "🌡️"), el("b", "num", fmt(wt.temp, "°", 0)), el("span", null, wt.desc || "")); wb.title = [wt.desc, wt.city].filter(Boolean).join(" · "); }
@@ -844,13 +1022,18 @@ function renderCover(m) {
   const sig = !live ? "none" : m.thumb ? "t:" + m.thumb : `a:${m.app_icon || ""}:${m.app || ""}`;
   if (sig === coverSig) return; coverSig = sig;
   const setBg = (url) => { bg.style.backgroundImage = url ? `url("${url}")` : ""; bg.classList.toggle("on", !!url); };
+  const shape = (wide) => { $("media").classList.toggle("wd", wide); $("media").classList.toggle("sq", !wide); };
   if (live && m.thumb) {
     const url = "/api/media/thumbnail?v=" + encodeURIComponent(m.thumb);
     const img = el("img"); img.alt = "앨범 커버";
-    img.onload = () => img.classList.toggle("wide", img.naturalWidth > img.naturalHeight * 1.15);
-    img.onerror = () => { box.innerHTML = ICON_NOTE; setBg(null); };
-    img.src = url; box.replaceChildren(img); setBg(url);
-  } else if (live && m.app_icon) {
+    // 가로로 긴 그림(영상 썸네일)이면 16:9 칸, 아니면 정사각형 칸. 그림이 다 받아진 뒤에 칸을 바꾼다
+    img.onload = () => { if (coverSig === sig) { shape(img.naturalWidth > img.naturalHeight * 1.3); box.replaceChildren(img); setBg(url); } };
+    img.onerror = () => { if (coverSig === sig) { shape(false); box.innerHTML = ICON_NOTE; setBg(null); } };
+    img.src = url;
+    return;
+  }
+  shape(false);
+  if (live && m.app_icon) {
     const url = "/api/icon/" + encodeURIComponent(m.app_icon);
     const img = el("img", "appico"); img.alt = ""; img.src = url;
     img.onerror = () => { box.replaceChildren(iniBadge(m.app)); setBg(null); };

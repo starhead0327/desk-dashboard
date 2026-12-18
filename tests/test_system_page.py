@@ -111,6 +111,52 @@ def test_pair_not_in_lan_mode(cfg, fake_ips):
         assert c.get("/api/pair").status_code == 404
 
 
+# ---------------- 상단 띠 12시간 예보 (Open-Meteo) ----------------
+def test_parse_open_meteo_starts_at_current_hour():
+    from datetime import datetime, timezone
+    from collectors.widgets import parse_open_meteo
+    times = [f"2026-12-18T{h:02d}:00" for h in range(10, 24)] + [f"2026-12-19T{h:02d}:00" for h in range(0, 10)]
+    d = {"utc_offset_seconds": 9 * 3600,
+         "current": {"temperature_2m": 1.7, "apparent_temperature": -2.8, "weather_code": 61, "is_day": 0},
+         "hourly": {"time": times, "temperature_2m": [float(i) for i in range(len(times))],
+                    "precipitation_probability": [i * 5 for i in range(len(times))],
+                    "weather_code": [0] * len(times), "is_day": [1] * len(times), "precipitation": [0] * len(times)}}
+    now = datetime(2026, 12, 18, 7, 30, tzinfo=timezone.utc)  # 서울 16:30
+    out = parse_open_meteo(d, now=now, hours=13)
+    assert [h["hour"] for h in out["hours"]][:3] == [16, 17, 18] and len(out["hours"]) == 13
+    assert out["hours"][-1]["t"] == "2026-12-19T04:00"
+    assert out["current"]["desc"] == "약한 비" and out["current"]["icon"] == "rain" and out["current"]["is_day"] is False
+    assert out["temp_min"] == 6.0 and out["temp_max"] == 18.0
+    # ms는 절대 시각(UTC epoch): 서울 16:00 = UTC 07:00
+    assert out["hours"][0]["ms"] == int(datetime(2026, 12, 18, 7, tzinfo=timezone.utc).timestamp() * 1000)
+
+
+def test_parse_open_meteo_tolerates_bad_rows():
+    from datetime import datetime, timezone
+    from collectors.widgets import parse_open_meteo
+    d = {"utc_offset_seconds": 0, "hourly": {"time": [None, "x", "2026-12-18T08:00", "2026-12-18T20:00"],
+                                             "temperature_2m": [1, 2, 3, None], "is_day": [1, 1, None, None]}}
+    out = parse_open_meteo(d, now=datetime(2026, 12, 18, 7, 30, tzinfo=timezone.utc))
+    assert [h["hour"] for h in out["hours"]] == [8, 20]
+    assert out["hours"][0]["is_day"] is True and out["hours"][1]["is_day"] is False  # is_day 없으면 시각으로 추정
+
+
+def test_forecast_needs_coordinates():
+    from collectors.widgets import ForecastAdapter, WidgetService
+    assert not ForecastAdapter({}).configured
+    assert not ForecastAdapter({"lat": "abc", "lon": 1}).configured
+    assert ForecastAdapter({"lat": 37.5665, "lon": 126.978}).configured
+    for bad in (None, "", "abc"):  # 갱신 주기 값이 이상해도 서버 시작이 실패하지 않고 30분으로
+        assert ForecastAdapter({"refresh_minutes": bad}).interval_s == 1800
+    assert WidgetService({"forecast": {}}).get()["forecast"] is None  # 좌표 없음 → 상단 띠에서 자리 숨김
+
+
+def test_state_has_mock_forecast(client):
+    fc = client.get("/api/state").json()["widgets"]["forecast"]
+    assert fc["available"] is True and len(fc["hours"]) == 13 and fc["current"]["icon"]
+    assert all({"t", "ms", "hour", "temp", "pop", "icon", "is_day", "desc"} <= set(h) for h in fc["hours"])
+
+
 # ---------------- 네트워크·디스크 카드 분리 ----------------
 def test_state_has_net_and_disks(client):
     st = client.get("/api/state").json()
