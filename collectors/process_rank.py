@@ -184,3 +184,30 @@ def breakdown(kind: str, rows: list[dict], *, group: bool = True, limit: int = 1
     out["sum"] = round(sum(r["value"] for r in items), 1)
     out["process_count"] = sum(r.get("count", 1) for r in items)
     return out
+
+
+def top_apps(rows: list[dict], luids: Optional[Iterable[str]] = None, n_cpu: int = 2, n_ram: int = 3,
+             n_gpu: int = 2) -> dict[str, Any]:
+    """1번 페이지 카드용 상위 사용 앱(앱별로 묶은 값).
+
+    cpu: 최근 평균 CPU% 상위 n_cpu, ram: 메모리 상위 n_ram, gpu: 어댑터(luid)별 사용률 상위 n_gpu.
+    사용량이 0인 앱은 넣지 않는다(쉬는 GPU에 '0%' 앱 두 줄이 보이지 않게).
+    """
+    groups = group_by_app(rows)
+
+    def pick(key: Callable[[dict], float], n: int, digits: int = 1) -> list[dict]:
+        items = [(key(g), g) for g in groups]
+        items = [x for x in items if x[0] > 0]
+        items.sort(key=lambda x: x[0], reverse=True)
+        return [{"name": g["name"], "pid": g["pid"], "count": g["count"], "value": round(v, digits)}
+                for v, g in items[:n]]
+
+    out: dict[str, Any] = {
+        "cpu": pick(lambda g: g.get("cpu_avg") or 0.0, n_cpu),
+        "ram": pick(lambda g: g.get("mem_mb") or 0.0, n_ram, 0),
+        "gpu": {},
+    }
+    for luid in luids or []:
+        if luid:
+            out["gpu"][luid] = pick(lambda g, l=luid: (g.get("gpu_by") or {}).get(l, 0.0), n_gpu)
+    return out
