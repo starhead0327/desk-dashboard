@@ -150,6 +150,10 @@ class _Gdi:
             if self.ole.GetHGlobalFromStream(stream, ct.byref(hg)) != 0:
                 raise OSError("스트림 메모리를 읽지 못했습니다")
             ptr = self.k.GlobalLock(hg)
+            if not ptr or not size:
+                if ptr:
+                    self.k.GlobalUnlock(hg)
+                raise OSError("JPEG 결과가 비어 있습니다")
             try:
                 return ct.string_at(ptr, size)
             finally:
