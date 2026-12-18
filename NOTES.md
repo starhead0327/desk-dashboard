@@ -540,3 +540,13 @@ Claude Code hook → 대시보드는 127.0.0.1 안에서만 오간다. 활동 �
   안내 문구만 있는 칸은 확대 표시를 떼어 밀어서 넘기기 가능, 남은 끌기 상태로 마우스가 그림을 옮기던 것 방지(포인터 번호·버튼 확인),
   가로 화면 확대 칸은 touch-action: none(대각선으로 끌다 끊기지 않게, 세로 화면은 pan-y 유지),
   칸에 다른 방을 넣으면 좌우 위치·전체 보기 초기화, 스크롤 막대는 목록과 겹치는 것을 골라 제외.
+
+## 16. 빠른 실행: 화면 잠금·모니터 끄기 자리에 오버워치·리그 오브 레전드 (2026-12-18)
+
+- 내장 동작 `overwatch`(Battle.net.exe `--exec="launch Pro"`), `league_of_legends`(RiotClientServices.exe `--launch-product=league_of_legends --launch-patchline=live`) 추가.
+  빠른 실행은 여전히 코드에 있는 내장 동작만 실행하고, 경로는 API·config로 받지 않는다. 설치 위치는 레지스트리 제거 목록·Riot 설정 파일에서 찾는다.
+- 이 PC: Battle.net `C:\Program Files (x86)\Battle.net`, 오버워치 `D:\games\Overwatch`, Riot Client `C:\Riot Games\Riot Client`, 롤 `D:\Riot Games\League of Legends`.
+- 버튼 아이콘은 게임 실행 파일(Overwatch.exe, LeagueClient.exe)에서 뽑아 기존 아이콘 캐시로(`/api/icon/{key}`). 경로는 화면에 보내지 않는다.
+- 사용자 `config.json`(git 제외)의 `quick_actions` 앞 두 칸을 게임으로 바꿨다. 저장소 기본값(`화면 잠금`·`모니터 끄기`)은 그대로.
+- 긴 이름("리그 오브 레전드")이 한 글자만 다음 줄로 넘어가 낱말 단위 줄바꿈(keep-all).
+- 실제 게임 실행은 하지 않았다(누르면 런처가 뜸). 경로 탐지·아이콘 추출·화면 배치(3가지 크기 잘림 없음)만 확인.

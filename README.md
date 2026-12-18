@@ -346,6 +346,11 @@ DASHBOARD_CALENDAR_ICS_URL=https://...    # 구글 캘린더 설정 → '비공�
 | `file_explorer` | 파일 탐색기 | `explorer.exe` 새 창 | 아니요 |
 | `show_desktop` | 바탕화면 보기 | Win+D (한 번 더 누르면 창 복귀) | 아니요 |
 | `screen_snip` | 화면 캡처 | `ms-screenclip:`(캡처 도구) | 아니요 |
+| `overwatch` | 오버워치 | Battle.net으로 오버워치 실행(`--exec="launch Pro"`) | 아니요 |
+| `league_of_legends` | 리그 오브 레전드 | Riot Client로 롤 실행(`--launch-product=league_of_legends`) | 아니요 |
+
+게임 버튼의 설치 위치는 이 PC의 '프로그램 제거' 목록(레지스트리)과 `C:\ProgramData\Riot Games\RiotClientInstalls.json`에서 찾고,
+버튼 아이콘은 게임 실행 파일에서 뽑습니다(외부 로고 없음). 게임이 없으면 누를 때 'Battle.net/Riot Client를 찾지 못했습니다'가 뜹니다.
 
 ```json
 "quick_actions": [

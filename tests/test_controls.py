@@ -85,3 +85,14 @@ def test_control_failures_are_not_500(client):
     assert r.status_code == 200
     d = r.json()
     assert d["media"] is None and {"media", "volume"} <= d["errors"].keys()
+
+
+def test_game_quick_actions_are_builtins():
+    from controllers.quick_actions import BUILTINS, QuickActions
+    assert "overwatch" in BUILTINS and "league_of_legends" in BUILTINS
+    q = QuickActions([{"id": "ow", "label": "오버워치", "action": "overwatch"},
+                      {"id": "lol", "action": "league_of_legends"},
+                      {"id": "bad", "action": "C:\\\\evil.exe"}], mock=True)
+    assert [i["id"] for i in q.list()] == ["ow", "lol"] and q.errors   # 경로는 action으로 못 씀
+    assert q.list()[1]["label"] == "리그 오브 레전드" and q.list()[0]["confirm"] is False
+    assert q.run("ow")["ok"] and q.icon_sources() == {}   # mock: 실행·아이콘 추출 안 함
