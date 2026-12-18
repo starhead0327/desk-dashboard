@@ -350,7 +350,8 @@ DASHBOARD_CALENDAR_ICS_URL=https://...    # 구글 캘린더 설정 → '비공�
 | `league_of_legends` | 리그 오브 레전드 | Riot Client로 롤 실행(`--launch-product=league_of_legends`) | 아니요 |
 
 게임 버튼의 설치 위치는 이 PC의 '프로그램 제거' 목록(레지스트리)과 `C:\ProgramData\Riot Games\RiotClientInstalls.json`에서 찾고,
-버튼 아이콘은 게임 실행 파일에서 뽑습니다(외부 로고 없음). 게임이 없으면 누를 때 'Battle.net/Riot Client를 찾지 못했습니다'가 뜹니다.
+버튼 아이콘은 그 프로그램의 실행 파일(작업 관리자 `Taskmgr.exe`, 파일 탐색기 `explorer.exe`, 게임 실행 파일)이나
+캡처 도구 앱 패키지의 아이콘 그림에서 가져옵니다(외부 로고 없음). 실행 파일이 없는 '바탕화면 보기'는 화면에 그린 그림을 씁니다. 게임이 없으면 누를 때 'Battle.net/Riot Client를 찾지 못했습니다'가 뜹니다.
 
 ```json
 "quick_actions": [

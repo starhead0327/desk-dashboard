@@ -208,11 +208,13 @@
   #quick { grid-area: quick; gap: 6px; }
   .qa { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: minmax(0, 1fr); gap: 6px; }
   .qa button { position: relative; min-height: 0; border-radius: 12px; background: var(--card2); border: 1px solid var(--line); padding: 4px 6px;
-    font-size: var(--fs-s); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; text-align: center; line-height: 1.15; }
+    font-size: var(--fs-xs); color: var(--muted); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: clamp(3px, .6vh, 8px); text-align: center; line-height: 1.15; }
   .qa button:active { filter: brightness(1.25); }
-  .qa button svg { width: clamp(18px, 2.8vh, 28px); height: clamp(18px, 2.8vh, 28px); flex: none; }
+  /* 아이콘이 주인공: 크게, 이름은 작게 아래에 */
+  .qa button svg { width: clamp(26px, 4.6vh, 52px); height: clamp(26px, 4.6vh, 52px); flex: none; color: var(--text); }
   .qa button > span:not(.x2) { word-break: keep-all; line-height: 1.2; }   /* 긴 이름은 낱말 단위로 줄바꿈(한 글자만 넘어가지 않게) */
-  .qa button .qaico { width: clamp(22px, 3.4vh, 34px); height: clamp(22px, 3.4vh, 34px); flex: none; object-fit: contain; border-radius: 6px; }
+  .qa button .qaico { width: clamp(26px, 4.6vh, 52px); height: clamp(26px, 4.6vh, 52px); flex: none; object-fit: contain; border-radius: 8px; }
+  @media (max-height: 680px) { .qa button > span:not(.x2) { display: none; } }   /* 아주 낮은 화면은 아이콘만(이름은 길게 누르면 title로) */
   .qa button .x2 { position: absolute; top: 4px; right: 6px; font-size: 10px; font-weight: 700; color: var(--dim); }
   .qa button.arm { background: #3d3218; border-color: var(--warn); color: var(--warn); font-weight: 700; }
 
@@ -1076,7 +1078,10 @@ const QA_ICON = {
   monitor_off: SVG('<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4M3 3l18 14"/>'),
   task_manager: SVG('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M6 13h3l2-4 2 7 2-3h3"/>'),
   file_explorer: SVG('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'),
-  show_desktop: SVG('<rect x="2" y="3" width="20" height="13" rx="2"/><path d="M8 21h8M12 16v5M9 8l3 3 3-3"/>'),
+  // 실행 파일이 없는 동작: 다른 프로그램 아이콘과 어울리게 색을 채운 그림
+  show_desktop: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2.5" fill="#1f6fd1"/>'
+    + '<path d="M2 13.5l5.5-4.5 4.5 3.5 3-2.2 7 5.2v.5a2 2 0 0 1-2 2H4.5a2.5 2.5 0 0 1-2.5-2.5z" fill="#7fc3ff"/>'
+    + '<circle cx="16.5" cy="7.5" r="1.8" fill="#ffd45c"/><path d="M8 21h8M12 17v4" stroke="#c9d1e0" stroke-width="2" stroke-linecap="round" fill="none"/></svg>',
   screen_snip: SVG('<path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/>'),
 };
 let quickSig = "";
@@ -1084,6 +1089,7 @@ function renderQuick(list) {
   const sig = JSON.stringify(list || []);
   if (sig === quickSig) return; quickSig = sig;
   const box = $("quickGrid");
+  const hint = document.querySelector(".qhint"); if (hint) hint.hidden = !(list || []).some(q => q.confirm);   // 두 번 눌러야 하는 버튼이 있을 때만 안내
   if (!list?.length) { box.replaceChildren(el("span", "sub", "config.json quick_actions 없음")); return; }
   box.replaceChildren(...list.map(q => {
     const b = el("button"); b.innerHTML = QA_ICON[q.icon] || "";
@@ -1093,6 +1099,7 @@ function renderQuick(list) {
       b.replaceChildren(img);
     }
     const label = el("span", null, q.label); b.append(label);
+    b.title = q.label; b.setAttribute("aria-label", q.label);
     if (q.confirm) { b.append(el("span", "x2", "×2")); b.title = "3초 안에 한 번 더 눌러야 실행"; }
     let armTimer = null;
     const run = async () => {

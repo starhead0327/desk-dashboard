@@ -197,7 +197,12 @@ class IconCache:
         png = None
         try:
             path = pid if isinstance(pid, str) else self._path_of(pid)
-            png = self._extract(path) if path else None
+            if path and path.lower().endswith(".png"):   # 스토어 앱: 패키지에 든 아이콘 그림을 그대로(크기 제한·PNG 확인)
+                with open(path, "rb") as f:
+                    data = f.read(512 * 1024 + 1)
+                png = data if data[:8] == b"\x89PNG\r\n\x1a\n" and len(data) <= 512 * 1024 else None
+            else:
+                png = self._extract(path) if path else None
         except Exception as e:
             log.debug("아이콘 추출 실패 %s: %s", name, e)
         if png and self.cache_dir:
