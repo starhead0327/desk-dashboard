@@ -1,0 +1,21 @@
+/* 고장 점검 시트 */
+.sc-sum { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.sc-chip { padding: 4px 12px; border-radius: 99px; font-size: var(--fs-s); font-weight: 600; background: #2a2f3d; color: var(--muted); }
+.sc-chip.ok { background: #16301d; color: #7be08d; }
+.sc-chip.warn { background: #3d3218; color: var(--warn); }
+.sc-chip.fail { background: #3d1c1f; color: #ff9d9d; }
+.sc-list { display: flex; flex-direction: column; gap: 6px; }
+.sc-row { display: grid; grid-template-columns: 28px minmax(110px, 13em) 1fr auto; align-items: center; gap: 10px;
+  padding: 10px 12px; border-radius: 12px; background: var(--card2); font-size: var(--fs-s); }
+.sc-mark { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; background: #2a2f3d; color: var(--muted); }
+.sc-row.ok .sc-mark { background: #16301d; color: #7be08d; }
+.sc-row.warn .sc-mark { background: #3d3218; color: var(--warn); }
+.sc-row.fail .sc-mark { background: #3d1c1f; color: #ff9d9d; }
+.sc-name { font-weight: 700; color: var(--text); }
+.sc-detail { color: var(--muted); min-width: 0; }
+.sc-ms { color: var(--dim); font-size: var(--fs-xs); }
+.sc-row.skip { opacity: .7; }
+@media (max-width: 700px) {
+  .sc-row { grid-template-columns: 28px 1fr auto; }
+  .sc-detail { grid-column: 2 / -1; }
+}
