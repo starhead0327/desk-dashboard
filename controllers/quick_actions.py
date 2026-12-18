@@ -130,6 +130,37 @@ def _clean_env() -> dict:
     return {k: v for k, v in os.environ.items() if not _SECRET_ENV.search(k)}
 
 
+def _windows_file(*parts: str) -> Optional[str]:
+    return _existing(os.path.join(os.environ.get("SystemRoot") or r"C:\Windows", *parts))
+
+
+def snipping_tool_png() -> Optional[str]:
+    """캡처 도구(스토어 앱)의 아이콘 그림. WindowsApps 폴더는 목록을 볼 수 없어 레지스트리에 적힌 패키지 폴더로 찾는다."""
+    if not IS_WINDOWS:
+        return None
+    import winreg
+    sub = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages"
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, sub) as k:
+            for i in range(4096):
+                try:
+                    n = winreg.EnumKey(k, i)
+                except OSError:
+                    break
+                if not n.startswith("Microsoft.ScreenSketch_"):
+                    continue
+                with winreg.OpenKey(k, n) as pk:
+                    root, _ = winreg.QueryValueEx(pk, "PackageRootFolder")
+                for f in ("SnippingToolAppList.targetsize-64_altform-unplated.png", "SnippingToolAppList.targetsize-48.png",
+                          "SnippingToolAppList.scale-200.png"):
+                    p = _existing(os.path.join(str(root), "Assets", f))
+                    if p:
+                        return p
+    except OSError:
+        pass
+    return None
+
+
 def _spawn(exe: str, args: str) -> None:
     import subprocess
     DETACHED, NEW_GROUP = 0x00000008, 0x00000200   # 대시보드 서버가 꺼져도 게임은 계속 돌게
@@ -171,9 +202,13 @@ BUILTINS: dict[str, tuple[str, Callable[[], None], bool]] = {
 }
 
 # 버튼에 실행 파일 아이콘을 쓰는 동작: action → (아이콘 캐시 이름, 실행 파일 찾기)
+# (그 프로그램 자신의 아이콘을 쓰고, 실행 파일이 없는 동작(바탕화면 보기 등)은 화면의 기본 그림을 쓴다)
 ICON_EXE: dict[str, tuple[str, Callable[[], Optional[str]]]] = {
     "overwatch": ("overwatch.exe", overwatch_exe),
     "league_of_legends": ("leagueclient.exe", lol_exe),
+    "task_manager": ("taskmgr.exe", lambda: _windows_file("System32", "Taskmgr.exe")),
+    "file_explorer": ("explorer.exe", lambda: _windows_file("explorer.exe")),
+    "screen_snip": ("snippingtool.png", snipping_tool_png),
 }
 
 DEFAULT_QUICK_ACTIONS = [

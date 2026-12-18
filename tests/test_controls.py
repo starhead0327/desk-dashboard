@@ -105,3 +105,13 @@ def test_game_launch_env_has_no_secrets(monkeypatch):
     env = qa._clean_env()
     assert "ANTHROPIC_API_KEY" not in env and "OPENWEATHER_API_KEY" not in env and "DASHBOARD_API_TOKEN" not in env
     assert env.get("PATH_TEST_OK") == "1"
+
+
+def test_icon_from_png_file(tmp_path):
+    from collectors.app_icons import IconCache
+    png = b"\x89PNG\r\n\x1a\n" + b"\0" * 32
+    good = tmp_path / "a.png"; good.write_bytes(png)
+    bad = tmp_path / "b.png"; bad.write_bytes(b"not a png")
+    ic = IconCache(None, enabled=True)
+    assert ic.resolve_now("k1", "a.png", str(good)) == png      # 스토어 앱 아이콘 그림은 그대로
+    assert ic.resolve_now("k2", "b.png", str(bad)) is None       # PNG가 아니면 쓰지 않음
