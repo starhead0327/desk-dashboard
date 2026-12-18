@@ -271,3 +271,92 @@ USB(선택):
 - 배치 실측(넘침 0, 글자 잘림 0): 2000×1200, 1333×800, 1000×600. 칸 폭 280 px 이하에서는 리셋 문구를, 높이 680 px 이하에서는 "사용 안 함" 줄과 갱신 문구를 숨긴다.
 - 실제 파일로 확인: Claude(Max 5x) 5시간 2%·주간 12%, ChatGPT(Pro) 주간 2%, Antigravity(Google AI Pro) 4개 한도가 위젯 값과 일치.
 - 서비스 이름 앞에 로고(`static/logos/{claude,chatgpt,antigravity}.png`, ai-usage-widget `display/assets`에서 복사). ChatGPT 로고는 검은색이라 CSS `invert(1)`로 흰색 표시. 목록에 없는 서비스나 파일이 없으면 이름만 표시. 2000×1200·1333×800·1000×600에서 넘침 0.
+
+## 10. v3 스와이프 멀티 페이지 (2026-12-18)
+
+### 10-1. 추가·수정 파일
+
+| 파일 | 변경 |
+|---|---|
+| `static/index.html` | 1번 페이지를 `#pager` 안 `section`으로 감쌈(레이아웃·기능 변경 없음), 아래 점, `DD.register`/`DD.loop`, 1번 폴링을 보일 때만, GET에도 토큰, GET 401은 토큰 창 대신 페이지 안내 |
+| `static/pages/pager.js` (신규) | scroll-snap 스와이프, ←/→, 점, 빨간 점 배지, 마지막 페이지 기억, 보이는 페이지만 start/stop |
+| `static/pages/schedule.{js,css}` (신규) | 주간 표(오늘 열·현재 시각 선·종일 줄·캘린더 색·겹침 배치), 다음 일정 카운트다운, 상세 모달(읽기 전용), 이전/다음 주, 할 일(목록 선택·추가·완료·5초 되돌리기) |
+| `static/pages/claude.{js,css}` (신규) | 세션 카드, 대기 세션 상단·크게·깜빡임, 오늘 통계, 상세(요약·직접 할 일 체크) |
+| `static/pages/reentry.{js,css}` (신규) | 기록 상태·일시정지, 오늘 타임라인·앱 사용 목록, 재진입 카드(현재 페이지 위에 뜸) |
+| `collectors/google_workspace.py` (신규) | OAuth 토큰 로드·자동 갱신, 캘린더(읽기)·Tasks(목록·추가·완료만), 캐시, mock 폴백, `--google-login` |
+| `collectors/claude_sessions.py` (신규) | hook 이벤트 → 세션 상태 머신, SQLite, Stop 요약(턴마다 한 번, 백그라운드) |
+| `collectors/llm.py` (신규) | Anthropic SDK 호출(키: `ANTHROPIC_API_KEY` → `secrets/anthropic_api_key.txt`), 실패 시 None |
+| `collectors/activity.py` (신규) | 앞 창·자리 비움 기록(ctypes Win32), 제외 앱·시크릿 창 제목 제거, 일시정지, 보관 기간, 재진입 카드, 창 앞으로(pid·exe 확인, 실행 없음) |
+| `hooks/claude_hook.py`, `hooks/install.py` (신규) | stdin → 127.0.0.1 전달(2초 이내, 항상 exit 0, 출력 없음), settings.json 조각 출력(파일 쓰지 않음) |
+| `server.py` | 새 엔드포인트, 개인 정보 GET 토큰, 교차 출처 POST 차단, `data_dir`(OneDrive 밖), `--google-login` |
+| `collectors/system_stats.py` | `alerts()`(배지용 경량 조회) |
+| `config.example.json` | `pages`, `google`, `schedule`, `ai`, `reentry`, `data_dir` |
+| `.gitignore`, `requirements.txt` | `secrets/`, `data/`, `*.db*`, `token.json`, `credentials.json` / 구글·Anthropic SDK |
+| `tests/` | `test_pages`, `test_schedule_api`, `test_google_workspace`, `test_claude_api`, `test_claude_sessions`, `test_hooks`, `test_activity`, `test_reentry_api` 신규, `test_api` 보강 |
+
+테스트: **212 passed, 6 skipped**(실기 전용 6건은 `DASHBOARD_REAL_TESTS=1`일 때만).
+
+### 10-2. 실제로 확인한 것 / mock으로만 확인한 것
+
+| 기능 | 확인 | 내용 |
+|---|---|---|
+| 스와이프·키보드·점·마지막 페이지 | ✅ 브라우저(2000×1200) | `scrollLeft` 0.6·1.3폭에서 놓으면 가까운 페이지로 스냅·활성화. 입력칸 포커스 중 ←/→ 무시 |
+| 보이는 페이지만 폴링 | ✅ 브라우저 | 4번 페이지에 있는 동안 `/api/state`·`/api/tasks` 0회, 1번 복귀 400 ms 안에 `/api/state` |
+| 빨간 점 | ✅ mock | 다른 페이지에서 Claude 승인 대기 → 3번 점 빨강 |
+| 1번 페이지 | ✅ | 기존 레이아웃·기능 그대로(회귀 테스트 포함) |
+| 활동 기록 | ✅ 실기 | 실제 앞 창이 5초마다 기록됨(오늘 세그먼트 7개 확인), 토큰 없는 GET 401 |
+| OneDrive 밖 DB 이동 | ✅ 실기 | 재시작 시 `data/*.db` → `%LOCALAPPDATA%\desk-dashboard\data`로 이동, 기록 유지 |
+| Claude hook | ✅ 실기 스크립트 | 실제 `hooks/claude_hook.py`로 전송: exit 0, 출력 없음, 약 0.3초, 서버 꺼짐 시에도 1.8초 안에 exit 0, 깨진 입력 exit 0 |
+| `~/.claude/settings.json` | ✅ 변경 없음 | 수정 시각 그대로(12-17) |
+| CSRF 차단 | ✅ 실기 | 다른 Origin POST 403 |
+| 토큰 없는 태블릿 | ✅ 브라우저 | 2–4번 페이지에 "토큰이 필요합니다" 안내, 토큰 창 반복 열림 없음 |
+| 구글 캘린더·Tasks | mock만 | `secrets/credentials.json`이 없어 "구글 연결 필요" + 예시 데이터. 실제 API 호출 경로는 가짜 서비스 객체로 테스트(쓰기 메서드는 insert·patch 둘뿐) |
+| Claude 완료 요약(AI) | mock만 | Anthropic 키 없음 → 마지막 답변 잘라 보여 주기 폴백으로 동작 |
+| 재진입 AI 요약 | mock만 | 기본 꺼짐 + 키 없음 |
+| 재진입 카드·창 앞으로 | mock + 단위 테스트 | 실제 5분 자리 비움은 이번 세션에서 재현하지 않음 |
+| Google Tasks 테스트 항목 | 해당 없음 | 실제 계정이 연결되지 않아 만들지 않았고, 정리할 항목도 없음 |
+
+### 10-3. 설계 판단
+
+- **요약은 세션이 아니라 턴(요청 1회)마다 한 번**: 한 세션에서 여러 작업을 맡기므로 Stop마다 새 요약이 필요하다. 같은 (세션, 턴)의 Stop이 다시 와도 다시 부르지 않는다(SQLite 캐시, 재시작 후에도 유지).
+- **개인 정보 GET도 토큰**: LAN 모드에서 일정·할 일·창 제목·요청 문장은 같은 Wi-Fi의 누구나 읽으면 안 되므로 `/api/schedule`, `/api/tasks`, `/api/claude/sessions`, `/api/reentry`는 GET도 토큰을 요구한다. `/api/badges`는 숫자만 주고, 재진입 카드 내용은 토큰이 있을 때만 넣는다.
+- **교차 출처 POST 차단**: 로컬 모드(토큰 없음)에서 PC 브라우저로 연 다른 웹페이지가 단순 POST로 대시보드를 조작하거나 가짜 Claude 세션을 넣지 못하게, Origin이 다른 POST는 403. `/api/claude/events`는 추가로 `application/json`만 받고 Origin이 있으면 거부(hook은 Origin을 붙이지 않음).
+- **로컬 DB는 OneDrive 밖**: 저장소가 OneDrive 안이라 `data/`에 두면 창 제목·요청 문장이 클라우드로 동기화된다. "로컬에만 저장" 원칙에 맞게 기본 위치를 `%LOCALAPPDATA%`로 옮겼다(`data_dir`로 변경 가능). `secrets/`는 사양대로 저장소 안에 두되, README에 OneDrive 동기화 주의와 옮기는 방법을 적었다.
+- **시크릿 창 판정**: 브라우저가 창 제목에 붙이는 표시(InPrivate, 시크릿 모드, Incognito, Private Browsing 등)로만 판정한다. 제목에 표시가 없는 브라우저는 걸러지지 않으므로, 그런 브라우저는 `exclude_apps`에 넣어야 한다(README에 안내).
+- **새 세션은 '대기'가 아님**: SessionStart 직후는 상태가 "입력 대기"지만 빨간 점·깜빡이는 큰 카드는 승인 대기와 Notification으로 온 입력 대기에만 쓴다. 완료 뒤 idle 알림은 완료 상태를 유지한다.
+- **PostToolUse는 선택**: 승인 후 '작업 중' 복귀를 바로 보려면 `--with-tool-events`. 기본은 이벤트 5종만(도구마다 hook이 도는 부담을 피함). 기본 구성에서는 승인 뒤 다음 Stop·알림까지 '승인 대기'로 남을 수 있다.
+- **hook 설정 위치**: hook은 저장소의 `config.json`만 읽는다. 서버를 다른 설정 파일·포트로 띄우면 이벤트가 조용히 사라진다(README에 명시).
+- **표시 시간대 밖 일정**: 08–24시 밖에 통째로 있는 일정은 격자 경계에 잘못 그리지 않고 종일 줄에 "시각 제목" 칩으로 둔다.
+
+### 10-4. 별도 코드 검토에서 나온 문제와 수정
+
+| 문제 | 수정 |
+|---|---|
+| LAN 모드에서 토큰 없는 태블릿: 2–4번 페이지 GET 401마다 토큰 창이 다시 열려 다른 상세 창을 덮음 | GET 401은 페이지 안 안내만, 토큰 창은 POST 401에서만 |
+| mock 때 저장된 예시 목록 id가 남으면 구글 연결 뒤에도 가짜 할 일·가짜 추가 성공 | 연결 상태에서 mock id → 첫 구글 목록, mock id 쓰기 400, 할 일 패널 '예시' 배지 |
+| `/api/claude/events`가 이벤트 루프에서 sqlite commit(OneDrive 잠금 시 최대 5초 전체 정지 가능) | 스레드풀로 |
+| 창 제목·요청 문장 DB가 OneDrive로 동기화 | `%LOCALAPPDATA%`로 이동(위 10-3) |
+| 로컬 모드 CSRF로 가짜 세션·요약 비용 유발 가능, 기존 POST도 같은 문제 | 교차 출처 POST 403, 이벤트는 JSON·Origin 검사 |
+| 새로 연 세션이 바로 빨간 점·깜빡임 | 대기 판정 변경(위 10-3) |
+| 일시정지 직후 표본 1개 기록 가능 / `DD.loop` 진행 중 재시작 시 한 주기 대기 / 표시 시간대 밖 일정 위치 / hook stdin 1 MB 초과 시 이벤트 유실 | 기록 직전 일시정지 재확인 / 끝나자마자 즉시 갱신 / 종일 줄로 / 상한 32 MB |
+
+남은 알려진 제약: 구글 토큰 갱신이 네트워크로 오래 걸리면 그동안 구글 상태 조회가 기다린다(읽기 캐시가 있어 화면은 마지막 값을 유지). 할 일 되돌리기 직후 완료 쪽 응답이 늦게 오면 항목이 다음 갱신(30초)까지 안 보일 수 있다.
+
+### 10-5. 사용자가 할 일 (순서대로)
+
+1. **구글 연결**: README 11-1의 Google Cloud 설정 → `secrets/credentials.json` 저장 → `.\.venv\Scripts\python server.py --google-login`. 게시 상태가 '테스트'면 7일마다 다시 로그인.
+2. **Anthropic API 키**(선택): `ANTHROPIC_API_KEY` 환경 변수(또는 `.env`) 또는 `secrets/anthropic_api_key.txt`. 없으면 요약이 잘라 보여 주기로 동작.
+3. **Claude Code hooks**: `.\.venv\Scripts\python -m hooks.install --print` 출력을 `~/.claude/settings.json`의 `"hooks"`에 직접 붙여 넣고 Claude Code 재시작.
+4. **재진입 AI 요약**(선택, 기본 꺼짐): `config.json` `reentry.ai_summary: true`. 켜면 자리 비우기 전 앱 이름·창 제목이 Anthropic으로 전송됨.
+
+### 10-6. 새로 생긴 외부 전송 경로
+
+| 대상 | 조건 | 내용 |
+|---|---|---|
+| Google Calendar API (`googleapis.com`) | `secrets/token.json` 있을 때 | 캘린더 목록·일정 읽기 |
+| Google Tasks API | 같음 | 할 일 목록 읽기, 사용자가 누른 추가·완료 |
+| Google OAuth (`oauth2.googleapis.com`) | 같음 | 토큰 갱신 |
+| Anthropic API (`api.anthropic.com`) | 키가 있고 Claude Code 응답이 끝났을 때 | 마지막 답변 텍스트(최대 8000자) |
+| Anthropic API | 키 + `reentry.ai_summary: true`일 때만 | 앱 이름·창 제목 |
+
+Claude Code hook → 대시보드는 127.0.0.1 안에서만 오간다. 활동 기록·세션·요약은 로컬 DB에만 저장된다.

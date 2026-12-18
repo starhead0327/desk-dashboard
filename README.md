@@ -2,7 +2,7 @@
 
 책상 위 태블릿을 Windows PC의 **보조 모니터 겸 리모컨**으로 쓰는 다크모드 터치 대시보드입니다.
 PC에서 돌아가는 작은 웹 서버가 CPU·GPU·메모리·프로세스 상태를 모으고, 태블릿은 브라우저로 접속해 한 화면에서 보고 조작합니다.
-태블릿에 앱을 설치할 필요가 없고, 데이터는 집 안 네트워크 밖으로 나가지 않습니다.
+태블릿에 앱을 설치할 필요가 없고, 데이터는 집 안 네트워크 밖으로 나가지 않습니다(직접 연결한 구글·Anthropic 기능만 예외, [11-5](#11-5-외부로-나가는-데이터)).
 
 ## 소개
 
@@ -15,6 +15,7 @@ PC에서 돌아가는 작은 웹 서버가 CPU·GPU·메모리·프로세스 상
 - **태블릿 제어**: 볼륨, 마이크 음소거, 출력 장치 전환, 미디어 재생 제어, 전원 계획 전환, 화면 잠금을 터치로 합니다.
 - **경고**: 온도·메모리·디스크 공간·과부하 프로세스가 기준을 넘으면 카드 테두리와 배지로 알립니다.
 - **확장 슬롯**: AI 서비스 사용량, 날씨, 일정 카드를 설정했을 때만 표시합니다.
+- **스와이프 페이지(v3)**: 시스템 → 일정·할 일(구글 캘린더·Tasks) → Claude Code 작업 현황 → 작업 재진입. 좌우로 밀거나 ←/→ 키, 아래 점을 눌러 넘깁니다(11장).
 
 **동작 방식**
 
@@ -318,6 +319,143 @@ DASHBOARD_CALENDAR_ICS_URL=https://...    # 구글 캘린더 설정 → '비공�
   `lsass.exe`, `smss.exe`, `svchost.exe`, `dwm.exe`, `explorer.exe`, PID 0/4, 대시보드 서버 자신(및 venv 런처).
   `config.json`에서 차단 목록을 줄여도 이 필수 항목은 빠지지 않습니다.
 
+## 11. 스와이프 페이지 (v3)
+
+화면은 가로로 넘기는 네 페이지입니다. 좌우로 밀기, 키보드 ←/→, 아래 점 누르기로 이동하고, 마지막으로 보던 페이지를 기억합니다.
+
+| 순서 | 페이지 | 내용 | 키·계정 없을 때 |
+|---|---|---|---|
+| 1 | 시스템 | 기존 대시보드(변경 없음) | – |
+| 2 | 일정·할 일 | 구글 캘린더 주간 표(읽기 전용) + 구글 Tasks(추가·완료) | "구글 연결 필요" 안내 + 예시 데이터 |
+| 3 | Claude Code | 세션별 상태(작업 중·승인 대기·입력 대기·완료·종료), 완료 요약, 오늘 통계 | hooks를 붙이기 전에는 빈 화면과 설정 안내 |
+| 4 | 작업 재진입 | 오늘 앱 사용 타임라인, 자리 비움 후 "어디까지 했나" 카드 | 키 불필요. AI 요약만 선택 |
+
+- 보이는 페이지만 서버를 폴링하고, 돌아오면 즉시 새로고침합니다.
+- 다른 페이지에 있을 때 시스템 경고나 Claude 승인 대기가 생기면 해당 점이 빨갛게 표시됩니다.
+- 순서·표시 여부는 `config.json`의 `pages`로 바꿉니다. `enabled: false`면 숨깁니다.
+  ```json
+  "pages": [{"id": "system", "enabled": true}, {"id": "schedule", "enabled": true},
+            {"id": "claude", "enabled": true}, {"id": "reentry", "enabled": true}]
+  ```
+- LAN 모드에서는 개인 정보가 담긴 GET(`/api/schedule`, `/api/tasks`, `/api/claude/sessions`, `/api/reentry`)도 토큰이 필요합니다. 태블릿은 처음 `?token=` 주소로 접속할 때 저장한 토큰을 자동으로 보냅니다.
+- 비밀 파일은 모두 `secrets/` 폴더에 두며, `secrets/`와 `data/`는 git에서 제외되어 있습니다.
+
+<a id="google-setup"></a>
+### 11-1. 구글 캘린더·Tasks 연결 (Google Cloud 설정)
+
+연결하지 않아도 페이지는 예시 데이터로 동작합니다. 대시보드는 **캘린더 읽기**와 **할 일 읽기·추가·완료**만 합니다. 일정 수정·삭제와 할 일 삭제 기능은 없습니다.
+
+1. <https://console.cloud.google.com> 에 로그인해 위쪽 프로젝트 선택 → **새 프로젝트**(이름 예: `desk-dashboard`)를 만듭니다.
+2. **API 및 서비스 → 라이브러리**에서 `Google Calendar API`와 `Google Tasks API`를 각각 찾아 **사용**을 누릅니다.
+3. **Google Auth Platform**(예전 이름: OAuth 동의 화면) → **시작하기**
+   - 앱 이름(예: desk-dashboard), 사용자 지원 이메일 = 내 계정
+   - 대상(Audience): **외부(External)**
+   - 연락처 이메일 입력 → 동의 → **만들기**
+4. **대상(Audience) → 테스트 사용자 → 사용자 추가**에서 캘린더를 쓰는 내 구글 계정을 추가합니다.
+   - 게시 상태가 **테스트**이면 로그인 토큰이 **7일 뒤 만료**됩니다. 그때 화면에 "구글 인증 오류"가 뜨면 6단계를 다시 하면 됩니다.
+   - 매주 다시 로그인하기 싫다면 **앱 게시(프로덕션으로 푸시)**를 누릅니다. 심사 없이도 본인 계정은 쓸 수 있고, 로그인할 때 "확인되지 않은 앱" 경고가 한 번 나옵니다.
+5. **클라이언트 → 클라이언트 만들기** → 애플리케이션 유형 **데스크톱 앱** → 만들기 → **JSON 다운로드**.
+   내려받은 파일을 프로젝트 폴더의 **`secrets/credentials.json`**으로 저장합니다(폴더가 없으면 만드세요).
+6. PowerShell에서 한 번 로그인합니다.
+   ```powershell
+   .\.venv\Scripts\python server.py --google-login
+   ```
+   브라우저가 열리면 내 계정으로 로그인 → (경고가 나오면 **고급 → desk-dashboard(으)로 이동**) → 권한 허용.
+   `secrets/token.json`이 저장되고 명령이 끝납니다. 이후 토큰은 서버가 자동으로 갱신합니다.
+7. 서버가 이미 켜져 있어도 다음 새로고침(최대 1분)부터 실제 일정이 보입니다. 상단 안내가 사라지면 연결된 것입니다.
+
+요청 권한(scope): `calendar.readonly`, `tasks`. 캐시는 캘린더 5분, 할 일 1분이며 할 일을 추가·완료하면 바로 다시 읽습니다.
+
+| 설정 | 기본값 | 설명 |
+|---|---|---|
+| `google.enabled` | `true` | `false`면 항상 예시 데이터 |
+| `google.secrets_dir` | `secrets` | credentials.json·token.json 위치 |
+| `google.calendars` | `[]`(전부) | 표시할 캘린더 id 또는 이름 목록 |
+| `google.calendar_cache_s` / `tasks_cache_s` | `300` / `60` | 캐시(초) |
+| `schedule.hours` | `[8, 24]` | 주간 표에 보일 시간대 |
+
+### 11-2. Claude Code 작업 현황 연결 (hooks)
+
+Claude Code가 세션 시작·요청·알림·응답 완료·종료 때 `hooks/claude_hook.py`를 실행하면, 이 스크립트가 이벤트를 `http://127.0.0.1:8000/api/claude/events`로 넘깁니다.
+훅은 2초 안에 끝나고, 대시보드가 꺼져 있어도 아무것도 출력하지 않고 종료 코드 0으로 끝나므로 Claude Code 작업을 방해하지 않습니다.
+
+대시보드는 `~/.claude/settings.json`을 **직접 고치지 않습니다**. 아래 명령으로 붙여 넣을 조각을 출력해 직접 추가하세요(이 명령도 파일을 쓰지 않습니다).
+
+```powershell
+.\.venv\Scripts\python -m hooks.install --print
+.\.venv\Scripts\python -m hooks.install --print --with-tool-events   # 선택: 승인 후 '작업 중'으로 바로 돌아오게 PostToolUse 포함
+```
+
+출력 모양(경로는 내 PC 경로로 채워져 나옵니다):
+
+```json
+{
+  "hooks": {
+    "SessionStart": [{ "hooks": [{ "type": "command",
+        "command": "<저장소>/.venv/Scripts/python.exe",
+        "args": ["-I", "<저장소>/hooks/claude_hook.py"], "timeout": 5 }] }],
+    "UserPromptSubmit": [ …같은 형태… ],
+    "Notification": [{ "matcher": "permission_prompt|idle_prompt|elicitation_dialog", "hooks": [ … ] }],
+    "Stop": [ … ],
+    "SessionEnd": [ … ]
+  }
+}
+```
+
+붙이는 법: `~/.claude/settings.json`을 열어 `"hooks"` 키가 없으면 출력의 `"hooks"` 블록을 그대로 추가하고, 이미 있으면 이벤트별 배열에 항목을 덧붙입니다. Claude Code를 새로 시작하면 적용됩니다.
+
+- 이벤트 API는 **PC 자신(127.0.0.1)에서 온 요청만** 받습니다. 태블릿이나 다른 기기는 보낼 수 없습니다. LAN 모드면 훅이 저장소의 `config.json`에서 포트와 토큰을 읽어 함께 보냅니다. 서버를 `--config`·`--port`나 환경 변수로 다른 포트·토큰으로 띄우면 훅이 그 값을 모르니, 그때는 저장소 `config.json`의 값을 같게 맞추세요.
+- 새로 연 세션(아직 요청 전)은 일반 카드로 보이고, 승인 요청이나 입력 대기 알림이 왔을 때만 빨간 점과 깜빡이는 큰 카드가 됩니다.
+- 승인은 태블릿에서 하지 않습니다. 승인 대기 카드는 크게 깜빡이며 **표시만** 합니다.
+- 응답이 끝나면(Stop) 마지막 답변을 "3줄 요약 + 직접 해야 할 일"로 정리합니다. Anthropic 키가 없으면 답변 앞부분을 잘라 보여 줍니다. 같은 응답은 한 번만 요약하고 로컬 DB(`claude_sessions.db`, 위치는 11-4절 '기록 위치')에 저장합니다.
+
+### 11-3. Anthropic API 키 (선택: Claude 완료 요약, 재진입 AI 요약)
+
+키가 없어도 모든 기능이 동작하며, 요약만 "잘라서 보여 주기"로 바뀝니다. 키는 다음 중 한 곳에 둡니다(앞쪽 우선).
+
+1. 환경 변수 또는 프로젝트의 `.env`: `ANTHROPIC_API_KEY=sk-ant-...`
+2. 파일 `secrets/anthropic_api_key.txt` (키 한 줄)
+
+모델은 `config.json`의 `ai.model`(기본 `claude-haiku-5-5`)입니다. 키는 로그나 화면에 출력하지 않습니다.
+
+### 11-4. 작업 재진입 (활동 기록)
+
+서버가 5초마다 **맨 앞 창의 프로그램 이름과 창 제목**을 기록하고, 입력이 없으면 자리 비움으로 봅니다. 5분 이상 자리를 비웠다 돌아오면 지금 보고 있는 페이지 위에 재진입 카드가 뜹니다.
+카드에는 떠나기 전 30분 동안 많이 쓴 앱·창 3개, 마지막 창, 자리 비운 사이 끝난 Claude 작업이 나오고, **이 창으로** 버튼은 이미 열려 있는 그 창을 앞으로 가져오기만 합니다(프로그램을 새로 실행하지 않음).
+
+- 기록은 이 PC의 `activity.db`에만 저장되고 `reentry.retention_days`(기본 7일)가 지나면 지웁니다.
+- **기록 위치**: 기본은 저장소의 `data/`(git 제외)입니다. 단, 저장소가 **OneDrive 폴더 안**이면 창 제목·요청 문장이 클라우드로 동기화되지 않도록 `%LOCALAPPDATA%\desk-dashboard\data`를 쓰고, 예전 `data/`의 DB가 있으면 처음 시작할 때 그쪽으로 옮깁니다. `config.json`의 `data_dir`로 직접 정할 수도 있습니다. 서버 시작 로그의 `로컬 기록 위치:` 줄에서 확인할 수 있습니다.
+- 페이지의 **기록 일시정지** 버튼으로 언제든 멈출 수 있습니다(재시작해도 유지).
+- `reentry.exclude_apps`에 넣은 프로그램은 **이름만** 남고 제목은 저장하지 않습니다. 기본값: 카카오톡, 비밀번호 관리자.
+- 브라우저의 시크릿·InPrivate 창은 창 제목에 붙는 표시(InPrivate, Incognito, 시크릿 등)로 알아보고 제목을 저장하지 않습니다. 제목에 표시를 붙이지 않는 브라우저는 알아볼 수 없으니, 그런 브라우저로 비공개 작업을 한다면 그 exe를 `exclude_apps`에 넣으세요.
+- `reentry.ai_summary`(기본 **false**)를 `true`로 켜면, 카드에 1–2문장 요약을 붙이기 위해 **앱 이름과 창 제목을 Anthropic API로 보냅니다**. 창 제목에는 문서 이름, 메일 제목, 웹 페이지 제목이 들어갈 수 있으니 이 점을 이해한 경우에만 켜세요. 페이지 아래쪽 설정 문구에도 현재 상태가 표시됩니다.
+
+| 설정 | 기본값 | 설명 |
+|---|---|---|
+| `reentry.enabled` | `true` | 기록 자체를 끔 |
+| `reentry.interval_s` / `idle_s` | `5` / `60` | 기록 주기, 이 시간 이상 입력이 없으면 자리 비움 |
+| `reentry.retention_days` | `7` | 보관 기간 |
+| `reentry.card` / `away_minutes` | `true` / `5` | 재진입 카드 표시, 카드가 뜨는 최소 자리 비움(분) |
+| `reentry.lookback_minutes` | `30` | 카드에서 돌아볼 구간 |
+| `reentry.card_window_minutes` | `60` | 돌아온 뒤 카드를 유지하는 시간 |
+| `reentry.ai_summary` | `false` | 켜면 앱 이름·창 제목만 Anthropic으로 전송 |
+| `reentry.exclude_apps` | 카카오톡, 비밀번호 관리자 | 제목을 남기지 않을 프로그램(exe 이름) |
+
+### 11-5. 외부로 나가는 데이터
+
+v3에서 새로 생긴 외부 전송은 아래뿐이며, 모두 사용자가 직접 설정했을 때만 일어납니다.
+
+| 대상 | 언제 | 보내는 것 |
+|---|---|---|
+| Google Calendar API | `secrets/token.json`이 있을 때 | 내 캘린더 목록·일정 조회(읽기만) |
+| Google Tasks API | 같음 | 할 일 목록 조회, 내가 추가·완료한 할 일 |
+| Anthropic API | 키가 있고 Claude Code 응답이 끝났을 때 | 그 응답의 마지막 답변 텍스트(요약용) |
+| Anthropic API | 키가 있고 `reentry.ai_summary: true`일 때만 | 재진입 카드용 앱 이름·창 제목 |
+
+Claude Code 훅은 PC 안(127.0.0.1)으로만 보냅니다. 활동 기록, Claude 세션 기록, 요약 결과는 이 PC의 로컬 DB에만 저장됩니다(11-4절 '기록 위치').
+
+> **OneDrive 주의**: 저장소가 OneDrive 안에 있으면 `secrets/`(구글 `token.json`, `anthropic_api_key.txt`)도 내 OneDrive로 동기화됩니다. git에는 올라가지 않지만 클라우드에 두고 싶지 않다면 `google.secrets_dir`에 OneDrive 밖 절대 경로(예: `C:\\Users\\<나>\\AppData\\Local\\desk-dashboard\\secrets`)를 넣고 Anthropic 키는 `.env` 대신 사용자 환경 변수 `ANTHROPIC_API_KEY`로 두세요.
+
 ## 8. API
 
 | 메서드 | 경로 | 본문 | 설명 |
@@ -334,8 +472,19 @@ DASHBOARD_CALENDAR_ICS_URL=https://...    # 구글 캘린더 설정 → '비공�
 | GET | `/api/process/{pid}` | – | 프로세스 상세 + `killable`, `block_reason` |
 | POST | `/api/process/kill` | `{"pid": 1234, "name": "notepad.exe", "confirm": true}` | 종료 |
 | GET | `/api/health` | – | 헬스 체크 |
+| GET | `/api/pages` | – | 페이지 순서·표시 여부 |
+| GET | `/api/badges` | – | 페이지 점 배지(시스템 경고, Claude 승인 대기, 재진입 카드) |
+| GET | `/api/schedule?week=0` | – | 주간 일정(구글 또는 예시). `week`는 이번 주 기준 주 오프셋(-52–52) |
+| GET | `/api/tasks?list_id=<id>` | – | 할 일 목록 |
+| POST | `/api/tasks` | `{"list_id": "<id>", "title": "...", "due": "YYYY-MM-DD"}` | 할 일 추가(due 선택) |
+| POST | `/api/tasks/done` | `{"list_id": "<id>", "task_id": "...", "done": true/false}` | 완료·되돌리기(삭제 없음) |
+| POST | `/api/claude/events` | Claude Code hook JSON | 127.0.0.1에서만, `application/json`, 브라우저(Origin) 요청 거부 |
+| GET | `/api/claude/sessions`, `/api/claude/sessions/{id}` | – | 세션 목록·상세 |
+| POST | `/api/claude/sessions/{id}/todo` | `{"index": 0, "done": true}` | 할 일 체크(로컬 저장) |
+| GET | `/api/reentry` | – | 오늘 타임라인·앱 사용량·재진입 카드 |
+| POST | `/api/reentry/pause` / `dismiss` / `focus` | `{"paused": true}` / `{"id": "<카드 id>"}` / `{"segment_id": n}` | 기록 일시정지, 카드 닫기, 창 앞으로 |
 
-LAN 모드에서 모든 POST는 `X-API-Token` 헤더가 필요합니다.
+LAN 모드에서 모든 POST와 개인 정보 GET(일정·할 일·Claude 세션·재진입)은 `X-API-Token` 헤더가 필요합니다.
 오류 응답: 400(확인 누락·형식) / 401(LAN 토큰) / 403(차단·권한) / 404(없음·미등록 id) / 409(이름 불일치) / 422(값 범위) / 503(장치 없음). 500으로 죽지 않습니다.
 
 ## 9. 테스트
@@ -367,3 +516,8 @@ $env:DASHBOARD_REAL_TESTS="1"; .\.venv\Scripts\python -m pytest -q tests/test_re
 | `quick_actions` | 화면 잠금, 모니터 끄기 | 빠른 실행 항목(7절) |
 | `ai_usage.providers.*` | 모두 `enabled: false` | 서비스별 AI 슬롯(6-1절) |
 | `widgets.weather`, `widgets.calendar` | 키·주소 없음 → 숨김 | 날씨·일정(6-2절) |
+| `pages` | 4페이지 모두 표시 | 페이지 순서·표시(11장) |
+| `google.*`, `schedule.hours` | 연결 안 됨, `[8, 24]` | 구글 연결(11-1절) |
+| `ai.model` | `claude-haiku-5-5` | 요약 모델(11-3절) |
+| `reentry.*` | 기록 켬, AI 요약 끔 | 작업 재진입(11-4절) |
+| `data_dir` | `""`(자동) | 활동·Claude 세션 DB 폴더(11-4절 '기록 위치') |
