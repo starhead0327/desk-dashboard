@@ -9,14 +9,15 @@
     mon: Number.isInteger(saved.mon) ? saved.mon : 0,
     touch: !!saved.touch,          // 손가락도 입력(펜이 없는 태블릿용, 필압 없음)
     scr: saved.scr !== false,      // PC 화면을 배경으로 보기(기본 켬)
-    frame: { url: "", sig: null, gen: 0, fails: 0 },
+    fast: !!saved.fast,            // 화면 '빠름'(절반 해상도·빠른 축소) / '선명'(원래 해상도)
+    frame: { url: "", sig: null, gen: 0, fails: 0, shown: [] },
     st: null,                      // /api/pen 상태
     active: false,
     q: [], inflight: false, rtt: 0, lastPush: 0, last: null, lastReal: 0,
     pid: null, con: false, rng: false, off: false, err: "",
     ink: [], raf: 0, hover: null, hb: 0,
   };
-  const save = () => localStorage.setItem(KEY, JSON.stringify({ mon: S.mon, touch: S.touch, scr: S.scr }));
+  const save = () => localStorage.setItem(KEY, JSON.stringify({ mon: S.mon, touch: S.touch, scr: S.scr, fast: S.fast }));
   const sleep = (ms) => new Promise(r => setTimeout(r, ms));
   const F_RANGE = 1, F_CONTACT = 2, F_BARREL = 4, F_ERASER = 8;
 
@@ -28,6 +29,8 @@
           <span class="pn-state" id="pnState">확인 중…</span>
           <div class="pn-seg" id="pnMon" role="group" aria-label="모니터"></div>
           <label class="pn-chk"><input type="checkbox" id="pnScr"> PC 화면 보기</label>
+          <div class="pn-seg" id="pnRes" role="group" aria-label="화면 품질"><button type="button" data-fast="0">선명</button><button type="button" data-fast="1">빠름</button></div>
+          <span class="pn-fps" id="pnFps"></span>
           <label class="pn-chk"><input type="checkbox" id="pnTouch"> 손가락도 입력</label>
           <span class="sp"></span>
           <button type="button" class="pn-btn" id="pnFull">전체 화면</button>
@@ -41,6 +44,7 @@
     $("pnTouch").onchange = (e) => { S.touch = e.target.checked; save(); };
     $("pnScr").checked = S.scr;
     $("pnScr").onchange = (e) => { S.scr = e.target.checked; save(); if (!S.scr) clearFrame(); paint(); };
+    sec.querySelectorAll("#pnRes button").forEach(b => b.onclick = () => { S.fast = b.dataset.fast === "1"; save(); S.frame.sig = null; paint(); });
     $("pnFull").onclick = toggleFull;
     $("pnPower").onclick = power;
     const pad = $("pnPad");
@@ -204,6 +208,8 @@
       }));
       fitArea();
     }
+    document.querySelectorAll("#pnRes button").forEach(b => b.classList.toggle("on", (b.dataset.fast === "1") === S.fast));
+    const res = $("pnRes"); if (res) res.hidden = !S.scr;
     const pw = $("pnPower");
     if (pw) {
       pw.hidden = !(st?.local && st?.supported);
@@ -244,15 +250,15 @@
     const mon = S.mon, gen = S.frame.gen;
     // 받는 사이에 모니터를 바꾸거나 페이지를 떠나거나 화면 보기를 껐으면 그 그림은 버린다(다른 모니터 그림이 잠깐 보이지 않게)
     const stale = () => gen !== S.frame.gen || mon !== S.mon || !S.scr || !S.active;
-    const m = curMon(), dpr = window.devicePixelRatio || 1;
+    const m = curMon(), dpr = S.fast ? 1 : (window.devicePixelRatio || 1);   // 빠름: 태블릿 화면 크기 그대로(절반 해상도)
     const w = Math.max(160, Math.min(m.width || 2560, Math.round(area.clientWidth * dpr)));
-    const q = `?mon=${mon}&w=${w}` + (S.frame.sig != null ? `&since=${S.frame.sig}` : "");
+    const q = `?mon=${mon}&w=${w}&q=${S.fast ? 60 : 70}${S.fast ? "&fast=1" : ""}` + (S.frame.sig != null ? `&since=${S.frame.sig}` : "");
     const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 5000);
     let url = "";
     try {
       const r = await fetch("/api/pen/screen" + q, { headers: token() ? { "X-API-Token": token() } : {}, cache: "no-store", signal: ctl.signal });
       if (stale()) return;
-      if (r.status === 204) { S.frame.fails = 0; return; }
+      if (r.status === 204) { S.frame.fails = 0; S.frame.shown.push(performance.now()); return "same"; }   // 바뀐 게 없어도 최신 확인
       if (!r.ok) { S.frame.fails++; return; }
       const sig = r.headers.get("X-Shot-Sig");
       const blob = await r.blob();
@@ -266,9 +272,17 @@
       S.frame.url = url; url = "";
       if (old) URL.revokeObjectURL(old);
       S.frame.sig = sig != null ? +sig : null; S.frame.fails = 0;
+      S.frame.shown.push(performance.now());
       if ($("pnMsg")?.textContent) paint();
     } catch (_) { S.frame.fails++; }
     finally { clearTimeout(t); if (url) URL.revokeObjectURL(url); }   // 쓰지 않은 그림 주소는 해제
+  }
+  function paintFps() {
+    const now = performance.now(), f = S.frame.shown;
+    while (f.length && now - f[0] > 2000) f.shift();
+    const e = $("pnFps"); if (!e) return;
+    const on = S.scr && S.st?.on && S.frame.url;
+    e.textContent = on ? `화면 갱신 ${Math.round(f.length / 2)}회/초` : "";
   }
   async function frameLoop(gen) {
     while (S.active && S.frame.gen === gen) {
@@ -276,10 +290,12 @@
         if (S.frame.url && !S.st?.on) clearFrame();   // 펜 입력이 꺼지면 마지막 PC 화면도 지운다
         await sleep(400); continue;
       }
+      // 앞 장이 끝나면 바로 다음 장(최대 초당 약 12장). 화면이 그대로면(204) 조금 쉬어 PC 부담을 줄인다.
       const t0 = performance.now();
-      await fetchFrame();
-      const wait = S.frame.fails ? Math.min(3000, 400 * S.frame.fails) : Math.max(40, 220 - (performance.now() - t0));
-      await sleep(wait);
+      const res = await fetchFrame();
+      paintFps();
+      const wait = S.frame.fails ? Math.min(3000, 400 * S.frame.fails) : Math.max(res === "same" ? 120 : 0, 80 - (performance.now() - t0));
+      if (wait > 0) await sleep(wait);
     }
   }
 

@@ -13,6 +13,7 @@
 .pn-seg[hidden] { display: none; }
 .pn-seg button { padding: 0 12px; height: 36px; border-radius: 9px; color: var(--muted); font-size: var(--fs-s); font-weight: 600; }
 .pn-seg button.on { background: var(--card2); color: var(--text); }
+.pn-fps { font-size: var(--fs-xs); color: var(--dim); min-width: 6ch; font-variant-numeric: tabular-nums; }
 .pn-chk { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-s); color: var(--muted); }
 .pn-chk input { width: 20px; height: 20px; }
 .pn-btn { height: 40px; padding: 0 16px; border-radius: 12px; background: var(--card2); color: var(--text); font-size: var(--fs-s); font-weight: 600; border: 1px solid var(--line); }

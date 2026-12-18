@@ -130,3 +130,10 @@ def test_screen_needs_token_in_lan_mode():
         assert c.get("/api/pen/screen").status_code == 401
         assert c.get("/api/pen").status_code == 401
         assert c.get("/api/pen/screen", headers={"X-API-Token": "tok"}).status_code == 200
+
+
+def test_screen_fast_and_quality_params():
+    with TestClient(_app(pen={"enabled": True})) as c:
+        assert c.get("/api/pen/screen?w=1360&q=60&fast=1").status_code == 200
+        assert c.get("/api/pen/screen?q=10").status_code == 422
+        assert c.get("/api/pen/screen?q=99").status_code == 422
