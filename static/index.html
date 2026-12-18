@@ -1089,7 +1089,7 @@ function renderQuick(list) {
     const b = el("button"); b.innerHTML = QA_ICON[q.icon] || "";
     if (q.app_icon) {   // 게임 등: 이 PC의 실행 파일에서 뽑은 아이콘
       const img = el("img", "qaico"); img.alt = ""; img.src = "/api/icon/" + encodeURIComponent(q.app_icon);
-      img.onerror = () => img.remove();
+      img.onerror = () => { const t = document.createElement("template"); t.innerHTML = QA_ICON[q.icon] || ""; img.replaceWith(...t.content.childNodes); };   // 못 불러오면 기본 그림
       b.replaceChildren(img);
     }
     const label = el("span", null, q.label); b.append(label);
