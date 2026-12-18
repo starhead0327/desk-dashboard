@@ -64,8 +64,10 @@
     $("ccDone").textContent = d.today?.done ?? 0;
     $("ccAvg").textContent = isNum(d.today?.avg_s) ? dur(d.today.avg_s) : "–";
     const list = d.sessions || [];
-    const waiting = list.filter(s => s.state === "approval" || s.state === "input");
-    const rest = list.filter(s => !(s.state === "approval" || s.state === "input"));
+    // 크게 깜빡이는 카드는 응답이 필요한 세션만(승인 대기, 알림으로 온 입력 대기). 새로 연 세션은 일반 카드
+    const isWait = (s) => s.waiting ?? (s.state === "approval" || s.state === "input");
+    const waiting = list.filter(isWait);
+    const rest = list.filter(s => !isWait(s));
     $("ccWait").replaceChildren(...waiting.map(s => card(s, true)));
     const grid = $("ccGrid");
     if (!list.length) {
@@ -79,6 +81,7 @@
   async function load() {
     const r = await api("/api/claude/sessions");
     if (r.ok) { S.data = r.data; render(); }
+    else if (!S.data) $("ccGrid").replaceChildren(el("div", "cc-empty", r.data.error || "세션을 불러오지 못했습니다"));
     if (S.openId && drawer?.type === "claude") refreshOpen();
   }
 

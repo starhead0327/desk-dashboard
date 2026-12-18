@@ -122,7 +122,8 @@ def test_sort_order_and_hiding(make, clock):
     svc.wait_summaries()
     ids = [s["id"] for s in svc.list()["sessions"]]
     assert ids == ["a2", "a", "i", "w", "d", "e"]
-    assert svc.list()["waiting"] == 3
+    assert svc.list()["waiting"] == 2  # 승인 대기 2개. SessionStart만 받은 "i"는 입력 대기지만 '대기'로 세지 않음
+    assert svc.waiting_count() == 2
     clock.t += 13 * 3600  # 완료는 12시간 뒤 숨김, 종료는 아직
     ids = [s["id"] for s in svc.list()["sessions"]]
     assert "d" not in ids and "e" in ids

@@ -30,7 +30,7 @@
           <div class="wk" id="schGrid"></div>
         </section>
         <section class="card" id="schTasks">
-          <div class="sch-head"><h2>할 일</h2><span class="sp"></span><select class="tk-sel" id="tkSel" aria-label="할 일 목록"></select></div>
+          <div class="sch-head"><h2>할 일</h2><span class="badge warn" id="tkMock" hidden>예시</span><span class="sp"></span><select class="tk-sel" id="tkSel" aria-label="할 일 목록"></select></div>
           <form class="tk-add" id="tkForm" autocomplete="off">
             <input id="tkTitle" type="text" maxlength="500" placeholder="새 할 일" enterkeyhint="done" aria-label="새 할 일 제목">
             <button type="submit" id="tkAddBtn">추가</button>
@@ -95,8 +95,22 @@
     // 종일 일정 줄
     kids.push(el("div", "wk-adl", "종일"));
     const allDay = (d.events || []).filter(e => e.all_day);
+    // 표시 시간대(schedule.hours) 밖에 통째로 있는 일정은 격자 경계에 잘못 그리지 않고 종일 줄에 시각과 함께 둔다
+    const inDay = (e, day) => {
+      const d0 = day.getTime(), s = new Date(e.start).getTime(), en = new Date(e.end || e.start).getTime();
+      if (!(s < d0 + 86400000 && (en > d0 || (en === s && s >= d0)))) return null;
+      const sm = (Math.max(s, d0) - d0) / 60000, em = (Math.min(en, d0 + 86400000) - d0) / 60000;
+      return { s, en, sm, em, outside: em <= h0 * 60 || sm >= h1 * 60 };
+    };
     days.forEach(day => {
       const cell = el("div", "wk-ad"), key = ymd(day);
+      for (const e of d.events || []) {
+        if (e.all_day) continue;
+        const r = inDay(e, day); if (!r || !r.outside) continue;
+        const c = el("button", "adchip", `${hm(new Date(e.start))} ${e.title || "(제목 없음)"}`); c.type = "button";
+        c.style.setProperty("--c", color(e.color || cal[e.calendar_id]?.color));
+        c.onclick = () => openEvent(e, cal); cell.append(c);
+      }
       for (const e of allDay) {
         // 서버가 종일 일정의 끝 날짜를 '마지막 날 포함'으로 바꿔 준다(구글 원본은 다음 날 배제)
         const s = e.start.slice(0, 10), en = (e.end || e.start).slice(0, 10);
@@ -115,14 +129,13 @@
     days.forEach(day => {
       const col = el("div", "wk-col" + (ymd(day) === today ? " today" : ""));
       for (let h = h0 + 1; h < h1; h++) { const l = el("div", "wk-line"); l.style.top = ((h - h0) * 60 / span * 100) + "%"; col.append(l); }
-      const d0 = day.getTime(), d1 = d0 + 86400000, evs = [];
+      const evs = [];
       for (const e of d.events || []) {
         if (e.all_day) continue;
-        const s = new Date(e.start).getTime(), en = new Date(e.end || e.start).getTime();
-        if (!(s < d1 && en > d0)) continue;
-        const sm = Math.max(h0 * 60, Math.min(h1 * 60 - 15, (Math.max(s, d0) - d0) / 60000));
-        const em = Math.max(sm + 15, Math.min(h1 * 60, (Math.min(en, d1) - d0) / 60000));
-        evs.push({ ev: e, s: sm, e: em, endRaw: en });
+        const r = inDay(e, day); if (!r || r.outside) continue;
+        const sm = Math.max(h0 * 60, Math.min(h1 * 60 - 15, r.sm));
+        const em = Math.max(sm + 15, Math.min(h1 * 60, r.em));
+        evs.push({ ev: e, s: sm, e: em, endRaw: r.en });
       }
       for (const v of layoutDay(evs)) {
         const ev = v.ev, b = el("button", "ev" + (v.endRaw < now.getTime() ? " past" : "")); b.type = "button";
@@ -183,6 +196,7 @@
     const r = await api("/api/tasks" + (S.listId ? "?list_id=" + encodeURIComponent(S.listId) : ""));
     if (!r.ok) { if (!S.tasks) $("tkList").replaceChildren(el("div", "tk-empty", r.data.error || "할 일을 불러오지 못했습니다")); return; }
     S.tasks = r.data;
+    $("tkMock").hidden = r.data.source !== "mock";
     if (r.data.list_id && r.data.list_id !== S.listId) { S.listId = r.data.list_id; localStorage.setItem("dd_tasklist", S.listId); }
     const sel = $("tkSel"), lists = r.data.lists || [];
     const sig = JSON.stringify(lists);

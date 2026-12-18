@@ -14,7 +14,7 @@ import os
 import sys
 
 HTTP_TIMEOUT_S = 1.5
-MAX_STDIN_BYTES = 1_000_000
+MAX_STDIN_BYTES = 32_000_000  # 아주 긴 프롬프트도 JSON이 잘리지 않게(필드는 아래에서 자름)
 TEXT_LIMITS = {"prompt": 2000, "message": 2000, "title": 200, "last_assistant_message": 8000}
 # 대시보드로 넘기는 필드(그 외 필드는 버린다)
 FORWARD_KEYS = ("session_id", "transcript_path", "cwd", "hook_event_name", "prompt", "message", "title",

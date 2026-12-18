@@ -199,3 +199,35 @@ def test_process_detail_has_history(client):
     pid = client.get("/api/state").json()["processes"][0]["pid"]
     d = client.get(f"/api/process/{pid}").json()
     assert d["ok"] and isinstance(d["history"]["cpu"], list)
+
+
+def test_cross_origin_post_rejected(client):
+    """다른 사이트에서 보낸 변경 요청(CSRF)은 로컬 모드에서도 403. 같은 출처·Origin 없는 요청은 통과."""
+    r = client.post("/api/volume", json={"level": 30}, headers={"Origin": "https://evil.example"})
+    assert r.status_code == 403
+    r = client.post("/api/volume", json={"level": 30}, headers={"Origin": "http://testserver"})
+    assert r.status_code == 200
+    assert client.post("/api/volume", json={"level": 31}).status_code == 200
+
+
+def test_data_dir_moves_out_of_onedrive(tmp_path, monkeypatch):
+    """저장소가 OneDrive 안이면 활동·세션 DB를 %LOCALAPPDATA%로 옮겨 클라우드 동기화를 피한다."""
+    import server
+    od, local = tmp_path / "OneDrive", tmp_path / "Local"
+    repo = od / "repo"
+    (repo / "data").mkdir(parents=True)
+    (repo / "data" / "activity.db").write_bytes(b"A")
+    (repo / "data" / "activity.db-wal").write_bytes(b"W")
+    monkeypatch.setenv("OneDrive", str(od))
+    monkeypatch.delenv("OneDriveConsumer", raising=False)
+    monkeypatch.delenv("OneDriveCommercial", raising=False)
+    monkeypatch.setenv("LOCALAPPDATA", str(local))
+    d = server.resolve_data_dir("", repo)
+    assert d == local / "desk-dashboard" / "data"
+    assert (d / "activity.db").read_bytes() == b"A" and (d / "activity.db-wal").read_bytes() == b"W"
+    assert not (repo / "data" / "activity.db").exists()
+    # 설정값이 있으면 그대로(상대 경로는 저장소 기준), OneDrive 밖 저장소는 data/
+    assert server.resolve_data_dir("mydata", repo) == repo / "mydata"
+    other = tmp_path / "plain"
+    other.mkdir()
+    assert server.resolve_data_dir(None, other) == other / "data"

@@ -156,6 +156,7 @@
   "ai": {
     "model": "claude-haiku-5-5"
   },
+  "data_dir": "",
   "reentry": {
     "enabled": true,
     "interval_s": 5,

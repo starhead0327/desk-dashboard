@@ -2,7 +2,8 @@
 
 상태(state): "working"(작업 중) / "approval"(승인 대기) / "input"(입력 대기) / "done"(완료) / "ended"(종료)
 
-- SessionStart → "input"(이미 있는 세션의 compact 재시작은 상태 유지)
+- SessionStart → "input"(이미 있는 세션의 compact 재시작은 상태 유지). 단, 알림 없이 새로 연 세션은 "대기"로 세지 않는다
+  (waiting = 승인 대기, 또는 Notification으로 들어온 입력 대기. 새 창·/clear 직후 빨간 점·깜빡임 방지)
 - UserPromptSubmit → "working", 요청 첫 줄 저장, turn +1, 오늘 작업 수 +1
 - Notification: permission_prompt → "approval", idle_prompt·elicitation_dialog → "input"
   (단 이미 "done"이면 idle_prompt로 바꾸지 않는다: 완료 카드가 1분 뒤 입력 대기로 바뀌어 깜빡이지 않도록)
@@ -33,6 +34,11 @@ from collectors import llm
 log = logging.getLogger("desk-dashboard.claude")
 
 STATES = ("working", "approval", "input", "done", "ended")
+def _is_waiting(state: str, notification: Optional[str]) -> bool:
+    """사용자 응답이 필요한 세션인가: 승인 대기, 또는 알림으로 들어온 입력 대기(새로 연 세션은 제외)."""
+    return state == "approval" or (state == "input" and bool(notification))
+
+
 STATE_ORDER = {"approval": 0, "input": 1, "working": 2, "done": 3, "ended": 4}
 EVENTS = ("SessionStart", "UserPromptSubmit", "Notification", "Stop", "SessionEnd", "PostToolUse")
 SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_.:\-]{1,128}$")
@@ -300,7 +306,11 @@ class ClaudeSessions:
             elif name == "Notification":
                 ntype = event.get("notification_type")
                 msg = event.get("message") if isinstance(event.get("message"), str) else None
-                upd["notification"] = msg[:500] if msg else None
+                if ntype in ("permission_prompt", "idle_prompt", "elicitation_dialog"):
+                    # 대기 알림만 notification에 남긴다(다른 알림이 새 세션을 '대기'로 만들지 않게).
+                    # notification이 있는 입력 대기만 '대기'로 센다 → 메시지가 비어도 기본 문구를 둔다.
+                    upd["notification"] = (msg[:500] if msg else None) or (
+                        None if ntype == "permission_prompt" else "입력을 기다립니다")
                 if ntype == "permission_prompt":
                     state = "approval"
                 elif ntype in ("idle_prompt", "elicitation_dialog"):
@@ -409,7 +419,7 @@ class ClaudeSessions:
             "started_at": started, "updated_at": updated, "elapsed_s": max(0.0, end - started),
             "last_prompt": row["last_prompt"], "task_started_at": task_started, "task_s": task_s,
             "turn": int(row["turn"] or 0), "summary": summary, "todos_done": todos_done,
-            "notification": row["notification"],
+            "notification": row["notification"], "waiting": _is_waiting(state, row["notification"]),
         }
 
     def _visible(self, row: sqlite3.Row, now: float) -> bool:
@@ -427,7 +437,7 @@ class ClaudeSessions:
             rows.sort(key=lambda r: (STATE_ORDER.get(r["state"], 9), -float(r["updated_at"])))
             sessions = [self._session_dict(r, now) for r in rows]
             today = self._today(now)
-        waiting = sum(1 for s in sessions if s["state"] in ("approval", "input"))
+        waiting = sum(1 for s in sessions if s["waiting"])
         return {"sessions": sessions, "today": today, "waiting": waiting, "mock": self.mock}
 
     def _today(self, now: float) -> dict:
@@ -479,7 +489,8 @@ class ClaudeSessions:
         now = self.now_fn()
         with self._lock:
             row = self._db.execute(
-                "SELECT COUNT(*) FROM sessions WHERE state IN ('approval','input') AND updated_at>=?",
+                "SELECT COUNT(*) FROM sessions WHERE (state='approval' OR (state='input' AND notification IS NOT NULL)) "
+                "AND updated_at>=?",
                 (now - HIDE_STALE_S,)).fetchone()
         return int(row[0])
 
