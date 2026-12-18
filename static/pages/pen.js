@@ -241,28 +241,41 @@
   }
   async function fetchFrame() {
     const area = $("pnArea"), img = $("pnImg"); if (!area || !img) return;
+    const mon = S.mon, gen = S.frame.gen;
+    // 받는 사이에 모니터를 바꾸거나 페이지를 떠나거나 화면 보기를 껐으면 그 그림은 버린다(다른 모니터 그림이 잠깐 보이지 않게)
+    const stale = () => gen !== S.frame.gen || mon !== S.mon || !S.scr || !S.active;
     const m = curMon(), dpr = window.devicePixelRatio || 1;
     const w = Math.max(160, Math.min(m.width || 2560, Math.round(area.clientWidth * dpr)));
-    const q = `?mon=${S.mon}&w=${w}` + (S.frame.sig != null ? `&since=${S.frame.sig}` : "");
+    const q = `?mon=${mon}&w=${w}` + (S.frame.sig != null ? `&since=${S.frame.sig}` : "");
     const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 5000);
+    let url = "";
     try {
       const r = await fetch("/api/pen/screen" + q, { headers: token() ? { "X-API-Token": token() } : {}, cache: "no-store", signal: ctl.signal });
+      if (stale()) return;
       if (r.status === 204) { S.frame.fails = 0; return; }
       if (!r.ok) { S.frame.fails++; return; }
       const sig = r.headers.get("X-Shot-Sig");
-      const url = URL.createObjectURL(await r.blob());
-      if (!S.scr) { URL.revokeObjectURL(url); return; }
+      const blob = await r.blob();
+      if (stale()) return;
+      url = URL.createObjectURL(blob);
+      const pre = new Image(); pre.src = url;
+      await pre.decode();   // 다 풀린 뒤에 바꿔 끼우면 옛 주소를 바로 해제해도 깜빡이지 않는다
+      if (stale()) return;
       const old = S.frame.url;
-      img.onload = () => { if (old) URL.revokeObjectURL(old); };
       img.src = url; img.hidden = false;
-      S.frame.url = url; S.frame.sig = sig != null ? +sig : null; S.frame.fails = 0;
+      S.frame.url = url; url = "";
+      if (old) URL.revokeObjectURL(old);
+      S.frame.sig = sig != null ? +sig : null; S.frame.fails = 0;
       if ($("pnMsg")?.textContent) paint();
     } catch (_) { S.frame.fails++; }
-    finally { clearTimeout(t); }
+    finally { clearTimeout(t); if (url) URL.revokeObjectURL(url); }   // 쓰지 않은 그림 주소는 해제
   }
   async function frameLoop(gen) {
     while (S.active && S.frame.gen === gen) {
-      if (!S.scr || !S.st?.on || document.hidden) { await sleep(400); continue; }
+      if (!S.scr || !S.st?.on || document.hidden) {
+        if (S.frame.url && !S.st?.on) clearFrame();   // 펜 입력이 꺼지면 마지막 PC 화면도 지운다
+        await sleep(400); continue;
+      }
       const t0 = performance.now();
       await fetchFrame();
       const wait = S.frame.fails ? Math.min(3000, 400 * S.frame.fails) : Math.max(40, 220 - (performance.now() - t0));
@@ -288,5 +301,5 @@
 
   DD.register({ id: "pen", title: "펜 패드", mount,
     start() { document.body.classList.add("pen-on"); S.active = true; S.hb = setInterval(heartbeat, 60); loop.start(); frameLoop(++S.frame.gen); },
-    stop() { document.body.classList.remove("pen-on"); leave(); S.active = false; S.frame.gen++; clearInterval(S.hb); loop.stop(); } });
+    stop() { document.body.classList.remove("pen-on"); leave(); S.active = false; S.frame.gen++; clearFrame(); clearInterval(S.hb); loop.stop(); } });
 })();
