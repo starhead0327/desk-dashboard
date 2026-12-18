@@ -347,6 +347,18 @@
   .dots button.alert i { background: var(--crit); box-shadow: 0 0 6px var(--crit); }
   .dots button:focus-visible { outline: 2px solid var(--s-cpu); outline-offset: -2px; border-radius: 6px; }
   @media (orientation: portrait) { .page { overflow-y: auto; } }
+  /* 마우스로 끌어 넘기는 동안: 스냅을 잠시 끄고 글자 선택 막기 */
+  .pager.dragging { scroll-snap-type: none; scroll-behavior: auto; cursor: grabbing; user-select: none; }
+  /* 노트북(마우스) 전용 좌우 넘김 버튼: 화면 가장자리 가운데, 평소엔 흐리게 */
+  .pgnav { display: none; }
+  @media (hover: hover) and (pointer: fine) {
+    .pgnav:not([hidden]) { display: flex; position: fixed; top: 50%; transform: translateY(-50%); z-index: 6; width: 26px; height: 72px;
+      align-items: center; justify-content: center; border-radius: 10px; background: rgba(30, 35, 48, .55); color: var(--muted);
+      opacity: .45; transition: opacity .15s, background .15s; }
+    .pgnav:hover { opacity: 1; background: rgba(42, 48, 64, .95); color: var(--text, #e8ecf3); }
+    .pgnav svg { width: 18px; height: 18px; }
+    .pgnav.prev { left: 2px; } .pgnav.next { right: 2px; }
+  }
 </style>
 <link rel="stylesheet" href="/static/pages/schedule.css">
 <link rel="stylesheet" href="/static/pages/claude.css">
@@ -461,6 +473,8 @@
 </section>
 </div>
 <nav class="dots" id="dots" aria-label="페이지"></nav>
+<button class="pgnav prev" id="pgPrev" type="button" aria-label="이전 페이지" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>
+<button class="pgnav next" id="pgNext" type="button" aria-label="다음 페이지" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></button>
 
 <div class="connbanner" id="connBanner" hidden role="alert"><span id="connBannerText">PC와 연결이 끊겼습니다</span><button id="retryBtn">지금 재시도</button></div>
 <div class="overlay" id="overlay"><div class="sheet" id="sheet"></div></div>
