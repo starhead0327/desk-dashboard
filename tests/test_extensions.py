@@ -64,7 +64,7 @@ def test_widgets_hidden_without_keys(monkeypatch):
     monkeypatch.delenv("OPENWEATHER_API_KEY", raising=False)
     monkeypatch.delenv("DASHBOARD_CALENDAR_ICS_URL", raising=False)
     w = WidgetService(server.load_config()["widgets"], mock=False)
-    assert w.get() == {"weather": None, "calendar": None}
+    assert w.get() == {"weather": None, "calendar": None, "forecast": None}
     w.start()
     assert w._thread is None  # 아무것도 설정 안 됐으면 네트워크 스레드도 없음
     w2 = WidgetService({"weather": {"api_key": "k"}}, mock=False)  # 키만 있고 위치가 없으면 비활성

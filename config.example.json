@@ -140,6 +140,13 @@
       "days": 2,
       "limit": 4,
       "refresh_minutes": 10
+    },
+    "forecast": {
+      "enabled": true,
+      "place": "",
+      "lat": null,
+      "lon": null,
+      "refresh_minutes": 30
     }
   },
   "pages": [

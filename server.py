@@ -72,7 +72,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
                  # 작업 표시줄 위젯(ai-usage-widget)의 usage.json. path가 비면 %LOCALAPPDATA%\ai-usage-widget\usage.json
                  "widget": {"enabled": True, "path": None, "outdated_minutes": 15}},
     "widgets": {"weather": {"enabled": True, "api_key": "", "city": "", "lat": None, "lon": None, "refresh_minutes": 15},
-                "calendar": {"enabled": True, "ics_url": "", "days": 2, "limit": 4, "refresh_minutes": 10}},
+                "calendar": {"enabled": True, "ics_url": "", "days": 2, "limit": 4, "refresh_minutes": 10},
+                # 12시간 예보(Open-Meteo, 키 없음). lat/lon이 없으면 꺼진다. 보내는 값은 위도·경도뿐
+                "forecast": {"enabled": True, "place": "", "lat": None, "lon": None, "refresh_minutes": 30}},
     "quick_actions": copy.deepcopy(DEFAULT_QUICK_ACTIONS),
     # v3 가로 페이지: 순서와 표시 여부. 목록에 없는 id는 무시된다.
     "pages": [{"id": "system", "enabled": True}, {"id": "schedule", "enabled": True},
