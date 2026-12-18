@@ -20,7 +20,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Optional
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from fastapi import FastAPI, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -372,6 +372,9 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
         resp = await call_next(request)
         if request.url.path.startswith("/static/"):
             resp.headers["Cache-Control"] = "no-cache"
+        # 다른 사이트가 대시보드를 iframe에 넣어 버튼을 누르게 하는 클릭재킹 차단(같은 출처 iframe은 허용)
+        resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+        resp.headers.setdefault("Content-Security-Policy", "frame-ancestors 'self'")
         return resp
 
     @app.exception_handler(Exception)
@@ -553,6 +556,29 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
     def auth(request: Request):
         """토큰 입력 창의 확인용: 이 요청에 토큰이 필요한지, 보낸 토큰이 맞는지(토큰 값은 돌려주지 않음)."""
         return {"ok": True, "token_required": _token_required(request), "token_ok": _token_ok(request)}
+
+    @app.get("/api/pair")
+    def pair(request: Request):
+        """태블릿 연결용 QR: 현재 LAN 주소 + 토큰을 담은 URL. 이 PC(localhost)에서 연 화면에만 준다.
+
+        토큰이 들어 있으므로 LAN에서 온 요청은 토큰이 맞아도 거부한다(다른 기기로 토큰이 퍼지지 않게).
+        """
+        if not is_local_request(request):
+            return JSONResponse({"ok": False, "error": "이 PC에서 연 화면에서만 볼 수 있습니다."}, status_code=403)
+        if not cfg.get("lan_mode") or not token:
+            return JSONResponse({"ok": False, "error": "LAN 모드가 아니라 태블릿 연결 주소가 없습니다."}, status_code=404)
+        import lan
+        import qr
+        ips = [d["ip"] for d in lan.lan_ipv4s() if d["private"] and not d["virtual"]]
+        if not ips:
+            return JSONResponse({"ok": False, "error": "이 PC의 LAN 주소를 찾지 못했습니다(네트워크 연결 확인)."},
+                                status_code=503)
+        port = request.url.port or 80
+        base = f"http://{ips[0]}:{port}"
+        url = f"{base}/?token={quote(token, safe='')}"  # +·&·# 등이 든 토큰도 태블릿에서 그대로 복원되게
+        return JSONResponse({"ok": True, "address": base, "url": url, "svg": qr.svg(url),
+                             "others": [f"http://{ip}:{port}" for ip in ips[1:]]},
+                            headers={"Cache-Control": "no-store"})
 
     def _media_app_icon(m: Optional[dict]) -> None:
         """썸네일이 없을 때 쓸 앱 아이콘: 미디어 세션 앱 이름(예: Chrome)과 같은 이름의 실행 중 프로세스에서."""
