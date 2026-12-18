@@ -133,6 +133,10 @@ def test_media_thumbnail_mock(client):
     m3 = client.post("/api/media", json={"action": "next"}).json()
     assert m3["thumb"] is None and "app_icon" not in m3
     assert client.get("/api/media/thumbnail").status_code == 404
+    client.post("/api/media", json={"action": "next"})  # 다시 첫 곡(커버 있음)
+    assert client.get(f"/api/media/thumbnail?v={m['thumb']}").status_code == 200
+    # 옛 버전 주소로는 지금 곡의 그림을 주지 않는다(브라우저 캐시 오염 방지)
+    assert client.get(f"/api/media/thumbnail?v={m2['thumb']}").status_code == 404
     assert "app_icon" in client.get("/api/state").json()["media"]
 
 

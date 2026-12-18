@@ -24,6 +24,7 @@ ACTIONS = ("play_pause", "next", "prev")
 VK = {"play_pause": 0xB3, "next": 0xB0, "prev": 0xB1}  # VK_MEDIA_PLAY_PAUSE / NEXT_TRACK / PREV_TRACK
 STATUS = {0: "closed", 1: "opened", 2: "changing", 3: "stopped", 4: "playing", 5: "paused"}
 MAX_THUMB_BYTES = 4 * 1024 * 1024
+THUMB_SETTLE_S = 8.0  # 곡이 바뀐 뒤 이 시간 동안은 매번 커버를 다시 읽는다(앱이 제목보다 커버를 늦게 바꿈)
 
 
 def _thumb_version(data: bytes) -> str:
@@ -111,6 +112,7 @@ class WinrtMedia:
         self._mgr = None
         self._thumb_sig: Optional[tuple] = None
         self._thumb: Optional[tuple[bytes, str]] = None
+        self._thumb_settle_until = 0.0
 
     async def _read_thumb(self, props) -> Optional[tuple[bytes, str]]:
         ref = props.thumbnail
@@ -147,14 +149,17 @@ class WinrtMedia:
         ctl = info.controls
         app = _app_label(ses.source_app_user_model_id)
         sig = (app, props.title, props.artist)
-        # 곡이 바뀌었거나 아직 커버를 못 읽었을 때만 다시 읽는다(브라우저는 제목보다 커버를 늦게 줄 때가 있음)
-        if sig != self._thumb_sig or self._thumb is None:
+        # 곡이 바뀐 직후 몇 초, 또는 아직 커버가 없을 때만 다시 읽는다.
+        # Chrome·Spotify는 제목을 먼저 바꾸고 커버를 늦게 바꿔서, 바뀐 순간 읽은 그림은 이전 곡 것일 수 있다.
+        now = time.monotonic()
+        if sig != self._thumb_sig:
+            self._thumb_sig, self._thumb_settle_until = sig, now + THUMB_SETTLE_S
+        if self._thumb is None or now < self._thumb_settle_until:
             try:
                 self._thumb = await self._read_thumb(props)
             except Exception as e:
                 log.debug("썸네일 읽기 실패: %s", e)
                 self._thumb = None
-            self._thumb_sig = sig
         return {"available": True, "source": "winrt", "has_session": True,
                 "title": props.title or None, "artist": props.artist or None,
                 "app": app,
