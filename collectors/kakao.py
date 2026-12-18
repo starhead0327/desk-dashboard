@@ -198,12 +198,18 @@ class _Win:
         self.u.GetWindowRect(h, self.ct.byref(wr))
         self.u.GetWindowRect(lst, self.ct.byref(lr))
         x1 = lr.right
-        sc = self.u.FindWindowExW(lst, None, SCROLL_CLASS, None) or self.u.FindWindowExW(h, None, SCROLL_CLASS, None)
-        if sc and self.u.IsWindowVisible(sc):
-            sr = self.wt.RECT()
-            self.u.GetWindowRect(sc, self.ct.byref(sr))
-            if lr.left < sr.left < lr.right and sr.top < lr.bottom and sr.bottom > lr.top:
-                x1 = sr.left
+        for parent in (lst, h):   # 목록 안 또는 채팅창 바로 아래의 스크롤 막대 중 목록 오른쪽에 겹치는 것
+            sc = None
+            for _ in range(8):
+                sc = self.u.FindWindowExW(parent, sc, SCROLL_CLASS, None)
+                if not sc:
+                    break
+                if not self.u.IsWindowVisible(sc):
+                    continue
+                sr = self.wt.RECT()
+                self.u.GetWindowRect(sc, self.ct.byref(sr))
+                if lr.left < sr.left < lr.right and sr.top < lr.bottom and sr.bottom > lr.top:
+                    x1 = min(x1, sr.left)
         return (lr.left - wr.left, lr.top - wr.top, x1 - wr.left, lr.bottom - wr.top)
 
     def capture(self, h, content_only: bool = True) -> Optional[tuple[int, int, bytes]]:
