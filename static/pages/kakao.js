@@ -8,13 +8,16 @@
     n: [2, 3, 4].includes(saved.n) ? saved.n : 2,
     slots: Array.isArray(saved.slots) ? saved.slots.slice(0, 4) : [],   // 칸별 방 이름(창 번호는 다시 열면 바뀌므로 이름으로 기억). "" = 사용자가 비운 칸(자동 채우기 안 함)
     fit: Array.isArray(saved.fit) ? saved.fit.slice(0, 4) : [],         // 칸별 '창 전체 보기'
+    zoom: [1, 1.35, 1.7].includes(saved.zoom) ? saved.zoom : 1,         // 글씨 크기(그림 확대 배율)
+    pan: Array.isArray(saved.pan) ? saved.pan.slice(0, 4) : [],         // 칸별 좌우 위치(0 = 왼쪽 끝, 1 = 오른쪽 끝)
     wins: [], recent: [], running: true, available: true, reason: "",
     view: [],                // 칸별 {id, sig, url, at, state}
     pickFor: null, opening: false, tick: 0, listErr: "",
     seq: [0, 0, 0, 0],       // 칸별 요청 번호: 늦게 온 옛 응답이 새 그림을 덮지 않게
   };
   while (S.slots.length < 4) S.slots.push(null);
-  const save = () => localStorage.setItem(KEY, JSON.stringify({ n: S.n, slots: S.slots, fit: S.fit }));
+  const save = () => localStorage.setItem(KEY, JSON.stringify({ n: S.n, slots: S.slots, fit: S.fit, zoom: S.zoom, pan: S.pan }));
+  const ZOOMS = [[1, "보통"], [1.35, "크게"], [1.7, "아주 크게"]];
   const ICON_FRONT = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3"/></svg>`;
   const ICON_X = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>`;
 
@@ -26,6 +29,7 @@
           <div class="kk-seg" role="group" aria-label="분할">
             <button type="button" data-n="2">2분할</button><button type="button" data-n="3">3분할</button><button type="button" data-n="4">4분할</button>
           </div>
+          <div class="kk-seg kk-zoom" role="group" aria-label="글씨 크기">${ZOOMS.map(([z, t]) => `<button type="button" data-z="${z}">${t}</button>`).join("")}</div>
           <span class="kk-note" id="kkNote"></span>
           <span class="sp"></span>
           <button type="button" class="kk-btn pri" id="kkOpenBtn">방 열기</button>
@@ -33,14 +37,20 @@
         <div class="kk-grid" id="kkGrid"></div>
         <div class="kk-pick" id="kkPick" hidden></div>
       </div>`;
-    sec.querySelectorAll(".kk-seg button").forEach(b => b.onclick = () => { S.n = +b.dataset.n; save(); layout(); loop.now(); });
+    sec.querySelectorAll(".kk-seg button[data-n]").forEach(b => b.onclick = () => { S.n = +b.dataset.n; save(); layout(); loop.now(); });
+    sec.querySelectorAll(".kk-zoom button").forEach(b => b.onclick = () => {
+      S.zoom = +b.dataset.z; save();
+      document.querySelectorAll(".kk-zoom button").forEach(x => x.classList.toggle("on", +x.dataset.z === S.zoom));
+      for (let i = 0; i < S.n; i++) applyZoom(i);
+    });
     $("kkOpenBtn").onclick = () => openPicker(firstEmpty());
     layout();
   }
 
   // ---------- 칸 배치 ----------
   function layout() {
-    document.querySelectorAll(".kk-seg button").forEach(b => b.classList.toggle("on", +b.dataset.n === S.n));
+    document.querySelectorAll(".kk-seg button[data-n]").forEach(b => b.classList.toggle("on", +b.dataset.n === S.n));
+    document.querySelectorAll(".kk-zoom button").forEach(b => b.classList.toggle("on", +b.dataset.z === S.zoom));
     const grid = $("kkGrid"); if (!grid) return;
     grid.className = "kk-grid n" + S.n;
     const kids = [];
@@ -55,12 +65,50 @@
       clr.onclick = () => { S.slots[i] = ""; save(); resetView(i); paintSlot(i); };
       h.append(name, front, clr);
       const view = el("div", "kk-view" + (S.fit[i] ? " fit" : "")); view.id = "kkView" + i;
-      view.onclick = (e) => { if (e.target.tagName !== "IMG") return; S.fit[i] = !S.fit[i]; save(); view.classList.toggle("fit", !!S.fit[i]); };
+      bindView(view, i);
       slot.append(h, view);
       kids.push(slot);
     }
     grid.replaceChildren(...kids);
     for (let i = 0; i < S.n; i++) paintSlot(i);
+  }
+
+  // ---------- 글씨 크기: 그림을 키우고, 잘린 좌우는 손가락(마우스)으로 끌어서 본다 ----------
+  const panOf = (i) => (isNum(S.pan[i]) ? S.pan[i] : 0.5);
+  function applyZoom(i) {
+    const view = $("kkView" + i); if (!view) return;
+    const zoomed = S.zoom > 1 && !S.fit[i];
+    view.classList.toggle("fit", !!S.fit[i]);
+    view.classList.toggle("zoomed", zoomed);
+    view.classList.toggle("noswipe", zoomed);   // 확대 중에는 이 칸에서 끌어도 페이지가 넘어가지 않게(위 막대에서 넘김)
+    const img = view.querySelector("img"); if (!img) return;
+    img.style.width = zoomed ? S.zoom * 100 + "%" : "";
+    img.style.left = zoomed ? -(S.zoom - 1) * panOf(i) * 100 + "%" : "";
+  }
+  function bindView(view, i) {
+    let d = null;
+    view.addEventListener("pointerdown", (e) => {
+      if (!view.querySelector("img") || e.button > 0) return;
+      d = { x: e.clientX, y: e.clientY, pan: panOf(i), moved: false };
+      if (view.classList.contains("zoomed")) view.setPointerCapture?.(e.pointerId);
+    });
+    view.addEventListener("pointermove", (e) => {
+      if (!d || !view.classList.contains("zoomed")) return;
+      const dx = e.clientX - d.x;
+      if (!d.moved && Math.abs(dx) < 8) return;
+      d.moved = true;
+      S.pan[i] = Math.max(0, Math.min(1, d.pan - dx / (view.clientWidth * (S.zoom - 1))));
+      applyZoom(i);
+    });
+    const end = (e) => {
+      if (!d) return;
+      const tap = !d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 8 && e.type === "pointerup";
+      if (d.moved) save();
+      d = null;
+      if (tap) { S.fit[i] = !S.fit[i]; save(); applyZoom(i); }   // 살짝 누르면 창 전체 보기와 바뀜
+    };
+    view.addEventListener("pointerup", end);
+    view.addEventListener("pointercancel", end);
   }
 
   const winOf = (title) => title ? S.wins.find(w => w.title === title) || null : null;
@@ -111,6 +159,7 @@
       if (!img) { img = el("img"); img.draggable = false; view.replaceChildren(img); view.dataset.msg = ""; }
       img.alt = title + " 채팅창";
       if (img.src !== v.url) img.src = v.url;
+      applyZoom(i);
     } else {
       msg(i, "화면 받는 중…");
     }
@@ -125,7 +174,8 @@
     S.wins = r.data.windows || []; S.recent = r.data.recent || [];
     autofill();
     const open = S.wins.length;
-    $("kkNote").textContent = !S.available ? (S.reason || "") : !S.running ? "PC 카톡 꺼짐" : `PC에 열린 채팅창 ${open}개 · 그림을 누르면 창 전체/최근 대화 보기 전환`;
+    $("kkNote").textContent = !S.available ? (S.reason || "") : !S.running ? "PC 카톡 꺼짐"
+      : `열린 채팅창 ${open}개 · 누르면 전체/최근 대화` + (S.zoom > 1 ? " · 좌우로 끌어 옮기기" : "");
     if (S.pickFor !== null) paintPicker();
   }
 
