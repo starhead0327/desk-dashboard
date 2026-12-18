@@ -584,3 +584,9 @@ Claude Code hook → 대시보드는 127.0.0.1 안에서만 오간다. 활동 �
   주의: 이 PC는 127.0.0.1/localhost로 65KB 넘는 응답이 약 300ms 더 걸린다(LAN IP로는 130KB 9ms). PC 화면에서 재면 느려 보이니 LAN IP로 잴 것. `Server-Timing: grab;dur=` 헤더로 따기 시간 확인.
   커서는 찍히지 않으므로 펜 끝 위치는 태블릿이 흰 점(어두운 테두리)으로 즉시 그린다. 펜 패드에서는 떠 있는 재진입 카드(`.rc-float`)를 숨김.
   검증은 화면 내용을 보지 않고 크기·JPEG 머리·SOF 해상도·시간만 숫자로 확인.
+- **집 네트워크에서만**(평가 뒤 사용자: "모두 진행시켜"): 늘 켜 둠 + 토큰 하나 = 같은 Wi-Fi의 누구나 화면 보기·펜 입력이 되는 문제를 줄이려고.
+  집 구분은 GetBestRoute(1.1.1.1)의 다음 홉 → SendARP로 공유기 MAC → `sha256("desk-dashboard:"+MAC)[:16]`(`collectors/netinfo.network_signature`, 이 PC 약 10ms).
+  SSID는 유선이면 없고 네트워크 프로필 이름은 바꾸기 쉬워 MAC을 골랐다. MAC은 흉내 낼 수 있으니 '토큰 + 집 공유기' 두 겹으로 보는 정도.
+  확인은 따로 도는 스레드에서 15초마다(ARP가 늦어도 펜 떼기 감시가 밀리지 않게). 집 아님 → 즉시 끄고 뗌. 집 복귀 → enabled이고 PC에서 끄지 않았으면 켬.
+  집이 아닐 때 PC의 '켜기'도 409로 거절(엄격). 서명은 API 응답에 내보내지 않는다(`at_home`·`network_known`만).
+  설정 저장은 `_config_path`(main에서 mock이 아닐 때만) → mock 실행이 config.example.json을 고치지 않게.

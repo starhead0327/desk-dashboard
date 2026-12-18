@@ -86,7 +86,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # 5번 페이지: 카카오톡 채팅창 2·3·4분할 보기(화면을 따서 보여 줌, 메모리에만). 최근 방 이름은 데이터 폴더에만
     "kakao": {"enabled": True},
     # 6번 페이지: 펜 패드(태블릿 펜 → 이 PC의 펜 입력). 기본 꺼짐: true로 두거나 이 PC(localhost) 화면에서 켤 때만 입력한다
-    "pen": {"enabled": False},
+    # 펜 입력: home_only면 집 네트워크(home_networks: 공유기 MAC 해시, 화면에서 등록)에서만 켜진다
+    "pen": {"enabled": False, "home_only": True, "home_networks": []},
     # v3 2번 페이지: 구글 캘린더(읽기 전용)·Tasks. 비밀값은 secrets/credentials.json, secrets/token.json(git 제외)
     "google": {"enabled": True, "secrets_dir": "secrets", "calendars": [], "calendar_cache_s": 300, "tasks_cache_s": 60},
     "schedule": {"hours": [8, 24]},
@@ -262,6 +263,10 @@ class CardIn(BaseModel):
 
 class FocusIn(BaseModel):
     segment_id: int = Field(..., ge=1)
+
+
+class PenHomeIn(BaseModel):
+    action: str = Field(pattern="^(add|clear)$")
 
 
 class KakaoOpenIn(BaseModel):
@@ -665,8 +670,46 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
         """펜 입력 켜기·끄기. 다른 기기(태블릿)가 스스로 켜지 못하게 이 PC(localhost)에서 연 화면에서만."""
         if not is_local_request(request):
             return JSONResponse({"ok": False, "error": "이 PC에서 연 화면에서만 켜고 끌 수 있습니다."}, status_code=403)
-        pen.set_on(body.on)
+        err = pen.set_on(body.on)
+        if err:
+            return JSONResponse({"ok": False, "error": err, **pen.status(), "local": True}, status_code=409)
         return {"ok": True, **pen.status(), "local": True}
+
+    @app.post("/api/pen/home")
+    def pen_home(request: Request, body: PenHomeIn):
+        """지금 네트워크를 집으로 등록(add)하거나 등록을 모두 지운다(clear). 이 PC(localhost)에서만.
+        설정 파일 pen.home_networks에 공유기 MAC의 해시만 저장한다(MAC·네트워크 이름은 저장하지 않음)."""
+        if not is_local_request(request):
+            return JSONResponse({"ok": False, "error": "이 PC에서 연 화면에서만 바꿀 수 있습니다."}, status_code=403)
+        r = pen.add_home() if body.action == "add" else pen.clear_home()
+        if not r.get("ok"):
+            return JSONResponse({"ok": False, "error": r.get("error"), **pen.status(), "local": True}, status_code=409)
+        cfg.setdefault("pen", {})["home_networks"] = r["home_networks"]
+        saved = _save_config_key(("pen", "home_networks"), r["home_networks"])
+        return {"ok": True, "saved": saved, **pen.status(), "local": True}
+
+    def _save_config_key(keys: tuple, value: Any) -> bool:
+        """설정 파일의 값 하나만 바꿔 저장한다(다른 값·토큰은 그대로). 경로를 모르면(mock 실행 등) 저장하지 않는다."""
+        path = cfg.get("_config_path")
+        if not path:
+            return False
+        import lan
+        try:
+            p = Path(path)
+            data = json.loads(p.read_text(encoding="utf-8-sig")) if p.exists() else {}
+            if not isinstance(data, dict):
+                raise ValueError("설정 최상위가 객체가 아님")
+            node = data
+            for k in keys[:-1]:
+                if not isinstance(node.get(k), dict):
+                    node[k] = {}
+                node = node[k]
+            node[keys[-1]] = value
+            lan._write_json_atomic(p, data)
+            return True
+        except Exception as e:
+            log.warning("설정 저장 실패(%s): %s", path, e)
+            return False
 
     @app.get("/api/health")
     def health():
@@ -900,6 +943,8 @@ def main():
         cfg["lan_mode"] = True
     if args.local:
         cfg["lan_mode"] = False
+    if not cfg.get("mock"):
+        cfg["_config_path"] = str(config_path)   # 화면에서 바꾼 설정(집 네트워크 등)을 저장할 곳. mock은 저장 안 함
     new_token = lan.ensure_api_token(cfg, config_path)  # LAN 모드 + 토큰 없음 → 생성 후 config.json에 저장
     host = args.host or (cfg["lan_host"] if cfg.get("lan_mode") else cfg["host"])
     port = args.port or int(cfg["port"])

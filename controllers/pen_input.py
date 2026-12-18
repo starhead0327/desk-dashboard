@@ -6,6 +6,8 @@
 - 기본 꺼짐: config pen.enabled가 true이거나 이 PC(localhost) 화면에서 켰을 때만 입력한다.
 - 펜이 닿은 채로 입력이 끊기면(와이파이 끊김·탭 닫힘) CONTACT_TIMEOUT_S 뒤 스스로 펜을 뗀다(끌기가 끝없이 이어지지 않게).
 - 관리자 권한으로 실행된 창에는 Windows가 입력을 막는다(UIPI).
+- 집 네트워크에서만(home_only, 기본 켬): 공유기(기본 게이트웨이) MAC의 해시가 등록한 집 네트워크와 같을 때만 켠다.
+  NET_CHECK_S마다 확인해, 집이 아니면 즉시 끄고 집으로 돌아오면(설정 enabled이고 사용자가 끄지 않았으면) 다시 켠다.
 """
 from __future__ import annotations
 
@@ -15,7 +17,7 @@ import sys
 import threading
 import time
 from contextlib import contextmanager
-from typing import Optional
+from typing import Callable, Optional
 
 log = logging.getLogger(__name__)
 IS_WINDOWS = sys.platform == "win32"
@@ -165,12 +167,25 @@ class PenInput:
     CONTACT_TIMEOUT_S = 0.6   # 펜이 닿은 채 이만큼 소식이 없으면 뗀다(태블릿은 닿아 있는 동안 0.12초마다 신호를 보냄)
     RANGE_TIMEOUT_S = 2.0     # 펜을 띄운 채(호버) 소식이 없으면 범위 밖으로
     MON_CACHE_S = 5.0
+    NET_CHECK_S = 15.0        # 집 네트워크인지 다시 보는 간격
 
-    def __init__(self, cfg: Optional[dict] = None, mock: bool = False):
+    def __init__(self, cfg: Optional[dict] = None, mock: bool = False,
+                 net_fn: Optional[Callable[[], Optional[str]]] = None):
         cfg = cfg or {}
         self.mock = mock
         self.config_enabled = bool(cfg.get("enabled", False))
-        self.on = self.config_enabled
+        self.home_only = bool(cfg.get("home_only", True))
+        self.home_networks: list[str] = [str(x) for x in (cfg.get("home_networks") or []) if x and isinstance(x, str)]
+        if net_fn is None:
+            if mock:
+                net_fn = lambda: "gw-mock-home"   # noqa: E731 (mock: 늘 같은 네트워크)
+            else:
+                from collectors.netinfo import network_signature as net_fn
+        self._net_fn = net_fn
+        self.network: Optional[str] = None   # 지금 네트워크 서명(밖으로 내보내지 않음)
+        self.at_home: Optional[bool] = None  # None: 아직 모름
+        self._user_off = False               # PC에서 직접 끈 뒤에는 집에 돌아와도 저절로 켜지 않는다
+        self.on = self.config_enabled and not self.home_only   # 집 네트워크 확인 뒤에 켠다(check_network)
         self.supported = mock or IS_WINDOWS
         self.error = "" if self.supported else "Windows에서만 쓸 수 있습니다"
         self._win: Optional[_Win] = None
@@ -187,11 +202,14 @@ class PenInput:
         self._closed = False
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
+        self._net_thread: Optional[threading.Thread] = None
         if not mock and IS_WINDOWS:
             try:
                 self._win = _Win()
             except Exception as e:   # 아주 오래된 Windows(1809 이전)에는 함수가 없다
                 self.supported, self.error = False, f"이 Windows에서는 펜 입력을 넣을 수 없습니다({e})"
+        if self.home_only and self.supported:
+            self.check_network()   # 첫 확인은 바로(공유기 MAC은 보통 ARP 캐시에 있어 수 ms)
 
     # ---------- 수명 ----------
     def start(self) -> None:
@@ -199,6 +217,10 @@ class PenInput:
             return
         self._thread = threading.Thread(target=self._watchdog, name="pen-watchdog", daemon=True)
         self._thread.start()
+        if self.home_only:
+            # 네트워크 확인은 따로 돈다(ARP가 늦어도 펜 떼기 감시가 밀리지 않게)
+            self._net_thread = threading.Thread(target=self._net_watch, name="pen-net", daemon=True)
+            self._net_thread.start()
 
     def close(self) -> None:
         self._stop.set()
@@ -216,6 +238,54 @@ class PenInput:
     def _watchdog(self) -> None:
         while not self._stop.wait(0.1):
             self.tick()
+
+    def _net_watch(self) -> None:
+        while not self._stop.wait(self.NET_CHECK_S):
+            self.check_network()
+
+    # ---------- 집 네트워크 ----------
+    def check_network(self) -> Optional[bool]:
+        """지금 네트워크가 집인지 확인하고, 집 전용이면 켜고 끈다. 반환: 집이면 True."""
+        try:
+            sig = self._net_fn()
+        except Exception as e:
+            log.debug("네트워크 확인 실패: %s", e)
+            sig = None
+        with self._lock:
+            if self._closed:
+                return None
+            home = bool(sig) and sig in self.home_networks
+            changed = home != self.at_home
+            self.network, self.at_home = sig, home
+            if not self.home_only:
+                return home
+            if not home and self.on:
+                log.info("집 네트워크가 아니어서 펜 입력을 껐습니다")
+                self._release_aware()
+                self.on = False
+            elif home and changed and self.config_enabled and not self._user_off and not self.on:
+                log.info("집 네트워크라 펜 입력을 켰습니다")
+                self.on = True
+            return home
+
+    def add_home(self) -> dict:
+        """지금 네트워크를 집으로 등록한다. 반환: {ok, home_networks 또는 error}."""
+        self.check_network()
+        with self._lock:
+            if not self.network:
+                return {"ok": False, "error": "지금 네트워크를 알아내지 못했습니다(공유기에 연결되어 있는지 확인하세요)"}
+            if self.network not in self.home_networks:
+                self.home_networks.append(self.network)
+            self.home_networks = self.home_networks[-8:]
+            nets = list(self.home_networks)
+        self.check_network()   # 등록했으니 집 → 설정대로 켠다
+        return {"ok": True, "home_networks": nets}
+
+    def clear_home(self) -> dict:
+        with self._lock:
+            self.home_networks = []
+        self.check_network()   # 집 전용이면 꺼진다
+        return {"ok": True, "home_networks": []}
 
     def tick(self, now: Optional[float] = None) -> None:
         now = time.monotonic() if now is None else now
@@ -252,17 +322,27 @@ class PenInput:
     def status(self) -> dict:
         last = self.stats["last_at"]
         return {"supported": self.supported, "on": bool(self.on and self.supported), "config_enabled": self.config_enabled,
+                "home_only": self.home_only, "at_home": self.at_home, "home_registered": bool(self.home_networks),
+                "network_known": bool(self.network),
                 "monitors": [{"i": i, "width": m["width"], "height": m["height"], "primary": m["primary"]}
                              for i, m in enumerate(self.monitors())],
                 "receiving": bool(last and time.time() - last < 2),
                 "contact": self._contact, "error": self.error,
                 "stats": {k: self.stats[k] for k in ("batches", "events", "failed")}}
 
-    def set_on(self, on: bool) -> None:
+    def set_on(self, on: bool) -> Optional[str]:
+        """PC에서 직접 켜고 끈다. 집 전용인데 집 네트워크가 아니면 켜지 않고 이유를 돌려준다."""
+        if on and self.home_only:
+            self.check_network()
         with self._lock:
+            if on and self.home_only and not self.at_home:
+                return ("집 네트워크로 등록되지 않은 네트워크라 켤 수 없습니다. 지금 네트워크가 집이면 '이 네트워크를 집으로 등록'을 누르세요."
+                        if self.network else "지금 네트워크를 알아내지 못해 켤 수 없습니다(공유기에 연결되어 있는지 확인하세요).")
             if not on:
                 self._release_aware()
             self.on = bool(on)
+            self._user_off = not on
+            return None
 
     # ---------- 입력 ----------
     def feed(self, mon: int, events: list) -> dict:

@@ -1,7 +1,8 @@
 // 6번 페이지: 펜 패드 — 태블릿 펜을 PC의 펜 입력으로(와콤 펜 태블릿처럼 PC 모니터를 보며 그린다)
 // 패드 전체가 고른 모니터 전체에 대응한다(절대 좌표). 필압·기울기·옆 버튼을 보낸다. 손바닥(손가락 터치)은 무시.
 // 보내는 방식: 움직임을 모았다가 요청 하나씩(앞 요청이 끝나면 바로 다음 묶음). 펜이 닿아 있는 동안은 0.12초마다 신호.
-// 배경: 고른 모니터의 화면을 초당 약 4–5장 받아 깐다(바뀐 게 없으면 서버가 204). 그림은 메모리(blob URL)에만.
+// 배경: 고른 모니터의 화면을 받자마자 다음 장을 받아 깐다(바뀐 게 없으면 서버가 204). 그림은 메모리(blob URL)에만.
+// 펜 입력은 PC가 집 네트워크(공유기로 구분)에 있을 때만 켜진다. 등록은 PC 화면에서만.
 (function () {
   const KEY = "dd_pen";
   const saved = (() => { try { return JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (_) { return {}; } })();
@@ -34,6 +35,7 @@
           <label class="pn-chk"><input type="checkbox" id="pnTouch"> 손가락도 입력</label>
           <span class="sp"></span>
           <button type="button" class="pn-btn" id="pnFull">전체 화면</button>
+          <button type="button" class="pn-btn pri" id="pnHome" hidden>이 네트워크를 집으로 등록</button>
           <button type="button" class="pn-btn pri" id="pnPower" hidden></button>
         </section>
         <div class="pn-pad noswipe" id="pnPad">
@@ -47,6 +49,7 @@
     sec.querySelectorAll("#pnRes button").forEach(b => b.onclick = () => { S.fast = b.dataset.fast === "1"; save(); S.frame.sig = null; paint(); });
     $("pnFull").onclick = toggleFull;
     $("pnPower").onclick = power;
+    $("pnHome").onclick = registerHome;
     const pad = $("pnPad");
     pad.addEventListener("pointerdown", onDown);
     pad.addEventListener("pointermove", onMove);
@@ -185,12 +188,13 @@
     let t, cls = "";
     if (!st) { t = "서버 확인 중…"; }
     else if (!st.supported) { t = st.error || "이 PC에서는 쓸 수 없습니다"; cls = "bad"; }
-    else if (!st.on) { t = "꺼짐"; cls = "off"; }
+    else if (!st.on) { t = away(st) ? "꺼짐 · 집 네트워크 아님" : "꺼짐"; cls = "off"; }
     else if (S.err) { t = S.err; cls = "bad"; }
     else if (S.con || S.rng) { t = `PC에 전달 중 · ${S.rtt}ms`; cls = "live"; }
     else t = "켜짐 · 펜을 대 보세요";
     el2.textContent = t; el2.className = "pn-state " + cls;
   }
+  const away = (st) => !!(st && st.home_only && st.at_home === false);
   function paint() {
     const st = S.st;
     paintState();
@@ -212,14 +216,21 @@
     const res = $("pnRes"); if (res) res.hidden = !S.scr;
     const pw = $("pnPower");
     if (pw) {
-      pw.hidden = !(st?.local && st?.supported);
+      pw.hidden = !(st?.local && st?.supported) || (away(st) && !st.on);
       pw.textContent = st?.on ? "펜 입력 끄기" : "펜 입력 켜기";
       pw.classList.toggle("pri", !st?.on);
     }
+    const hb = $("pnHome");
+    if (hb) hb.hidden = !(st?.local && st?.supported && away(st) && st.network_known);
     const msg = $("pnMsg");
     if (msg) {
       let t = "";
       if (st && !st.supported) t = st.error || "이 PC에서는 쓸 수 없습니다";
+      else if (st && !st.on && away(st)) t = st.local
+        ? (st.network_known
+          ? "펜 입력은 집 네트워크로 등록한 곳에서만 켜집니다. 지금 네트워크가 집이면 위의 '이 네트워크를 집으로 등록'을 누르세요."
+          : "지금 네트워크를 알아내지 못했습니다(공유기에 연결되어 있지 않거나 VPN 사용 중). 펜 입력은 집 네트워크에서만 켜집니다.")
+        : "펜 입력은 집 네트워크에서만 켜집니다. 지금 PC가 집 네트워크가 아니어서 꺼 두었습니다.";
       else if (st && !st.on) t = st.local
         ? "펜 입력이 꺼져 있습니다. 위의 '펜 입력 켜기'를 누르면 태블릿에서 이 PC에 펜으로 입력할 수 있습니다."
         : "펜 입력이 꺼져 있습니다. PC에서 대시보드(localhost:8000)의 펜 패드 페이지에서 켜거나, config.json에 \"pen\": {\"enabled\": true}를 넣으세요.";
@@ -232,6 +243,11 @@
     const r = await api("/api/pen/power", { on: !S.st?.on });
     if (r.ok) { S.st = r.data; S.off = !r.data.on; S.q = []; S.err = ""; paint(); }
     else toast(r.data.error || "바꾸지 못했습니다", true);
+  }
+  async function registerHome() {
+    const r = await api("/api/pen/home", { action: "add" });
+    if (r.ok) { S.st = r.data; S.off = !r.data.on; S.q = []; S.err = ""; paint(); toast(r.data.saved === false ? "집으로 등록했습니다(이번 실행에서만)" : "이 네트워크를 집으로 등록했습니다"); }
+    else toast(r.data.error || "등록하지 못했습니다", true);
   }
   function toggleFull() {
     if (document.fullscreenElement) document.exitFullscreen?.();

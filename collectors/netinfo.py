@@ -121,3 +121,47 @@ def read_network() -> dict:
         link = float(st.speed) if st and st.speed and st.speed > 0 else None
     return {"connected": True, "type": kind, "name": iface, "adapter": info.get("description") or None,
             "link_mbps": link, "iface": iface}
+
+
+# ---------------- 집 네트워크 구분(펜 입력용) ----------------
+if IS_WINDOWS:
+    class _FwdRow(ctypes.Structure):   # MIB_IPFORWARDROW
+        _fields_ = [(n, ctypes.c_ulong) for n in (
+            "dest", "mask", "policy", "next_hop", "if_index", "type", "proto", "age", "next_hop_as",
+            "metric1", "metric2", "metric3", "metric4", "metric5")]
+
+
+def _ipv4_dword(ip: str) -> int:
+    """IPAddr(네트워크 바이트 순서 그대로 담은 DWORD)."""
+    return int.from_bytes(socket.inet_aton(ip), "little")
+
+
+def gateway_mac() -> Optional[str]:
+    """인터넷 방향 기본 게이트웨이(공유기)의 MAC 주소 'aa:bb:..'. 모르면 None.
+
+    GetBestRoute로 다음 홉 IPv4를 얻고 SendARP로 MAC을 읽는다(보통 ARP 캐시에 있어 바로 끝남).
+    게이트웨이 없이 바로 붙은 경로(다음 홉 0)나 VPN처럼 ARP가 없는 연결은 None.
+    """
+    if not IS_WINDOWS:
+        return None
+    ip = ctypes.windll.iphlpapi
+    row = _FwdRow()
+    if ip.GetBestRoute(_ipv4_dword("1.1.1.1"), 0, ctypes.byref(row)) != 0 or not row.next_hop:
+        return None
+    buf = (ctypes.c_ubyte * 8)()
+    n = ctypes.c_ulong(8)
+    if ip.SendARP(row.next_hop, 0, buf, ctypes.byref(n)) != 0 or n.value != 6:
+        return None
+    mac = bytes(buf[:6])
+    if not any(mac) or mac == b"\xff" * 6:
+        return None
+    return ":".join(f"{b:02x}" for b in mac)
+
+
+def network_signature() -> Optional[str]:
+    """지금 연결된 네트워크를 가리키는 짧은 값(공유기 MAC의 해시). 설정에는 MAC 대신 이 값만 남긴다."""
+    import hashlib
+    mac = gateway_mac()
+    if not mac:
+        return None
+    return "gw-" + hashlib.sha256(("desk-dashboard:" + mac).encode()).hexdigest()[:16]
