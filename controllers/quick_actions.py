@@ -149,8 +149,11 @@ def snipping_tool_png() -> Optional[str]:
                     break
                 if not n.startswith("Microsoft.ScreenSketch_"):
                     continue
-                with winreg.OpenKey(k, n) as pk:
-                    root, _ = winreg.QueryValueEx(pk, "PackageRootFolder")
+                try:
+                    with winreg.OpenKey(k, n) as pk:
+                        root, _ = winreg.QueryValueEx(pk, "PackageRootFolder")
+                except OSError:
+                    continue   # 열 수 없거나 폴더 값이 없는 항목은 건너뛰고 다음 항목을 본다
                 for f in ("SnippingToolAppList.targetsize-64_altform-unplated.png", "SnippingToolAppList.targetsize-48.png",
                           "SnippingToolAppList.scale-200.png"):
                     p = _existing(os.path.join(str(root), "Assets", f))
