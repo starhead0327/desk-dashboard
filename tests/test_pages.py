@@ -30,6 +30,8 @@ def test_static_revalidate_and_pager_script(client):
     assert r.status_code == 200 and r.headers["cache-control"] == "no-cache"
     html = client.get("/").text
     assert 'id="pager"' in html and 'id="pg-system"' in html and "/static/pages/pager.js" in html
-    # 1번 페이지 카드는 그대로 있어야 한다
-    for card in ("clock", "media", "ai", "audio", "ctrl", "cpu", "gpu", "ram", "io", "proc"):
+    # 1번 페이지: 상단 바 + 카드(시계 카드·전원 계획은 v4 개편에서 상단 바·빠른 실행으로 바뀜)
+    for card in ("topbar", "media", "quick", "ai", "audio", "cpu", "gpu", "ram", "io", "proc"):
         assert f'id="{card}"' in html
+    for gone in ('id="clock"', 'id="ctrl"', "/api/power"):
+        assert gone not in html
