@@ -19,7 +19,7 @@ import time
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Annotated, Any, Callable, Optional
 from urllib.parse import quote, urlsplit
 
 from fastapi import FastAPI, Query, Request
@@ -274,7 +274,7 @@ class KakaoFocusIn(BaseModel):
 class PenIn(BaseModel):
     mon: int = Field(0, ge=0, le=15)
     # [x, y, 필압, 기울기X, 기울기Y, 상태 비트] — x·y·필압 0–1, 기울기 -90–90, 상태 비트 0–15
-    ev: list[list[float]] = Field(..., min_length=1, max_length=128)
+    ev: list[Annotated[list[float], Field(min_length=6, max_length=6)]] = Field(..., min_length=1, max_length=128)
 
 
 class PenPowerIn(BaseModel):
@@ -632,9 +632,6 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
     @app.post("/api/pen/input")
     def pen_input(body: PenIn):
         """태블릿 펜 움직임 묶음을 이 PC의 펜 입력으로 넣는다(켜져 있을 때만). 좌표는 0–1 비율만 받는다."""
-        for ev in body.ev:
-            if len(ev) != 6:
-                return JSONResponse({"ok": False, "error": "입력 형식이 맞지 않습니다"}, status_code=422)
         if not pen.on:
             return JSONResponse({"ok": False, "off": True, "error": "펜 입력이 꺼져 있습니다(PC에서 켜 주세요)"}, status_code=403)
         r = pen.feed(body.mon, body.ev)

@@ -42,6 +42,7 @@
     pad.addEventListener("pointerup", onUp);
     pad.addEventListener("pointercancel", onUp);
     pad.addEventListener("pointerleave", onLeave);
+    pad.addEventListener("lostpointercapture", (e) => { if (e.pointerId === S.pid && S.con) onUp(e); });   // up 없이 캡처만 잃어도 떼기
     pad.addEventListener("contextmenu", (e) => e.preventDefault());
     new ResizeObserver(fitArea).observe(pad);
     document.addEventListener("fullscreenchange", () => { $("pnFull").textContent = document.fullscreenElement ? "전체 화면 끝" : "전체 화면"; });
@@ -79,6 +80,7 @@
     return (S.rng ? F_RANGE : 0) | (S.con ? F_CONTACT : 0) | (b & 2 ? F_BARREL : 0) | (b & 32 || e.button === 5 ? F_ERASER : 0);
   }
   function push(ev) {
+    if (S.off) return;   // 꺼져 있는 동안의 움직임은 쌓지 않는다(다시 켤 때 옛 획이 PC에 재생되지 않게)
     S.q.push(ev); S.last = ev; S.lastPush = performance.now();
     if (S.q.length > 512) S.q.splice(0, S.q.length - 512);   // 연결이 막혀 쌓이면 오래된 것부터 버림
     flush();
@@ -211,7 +213,7 @@
   }
   async function power() {
     const r = await api("/api/pen/power", { on: !S.st?.on });
-    if (r.ok) { S.st = r.data; S.off = !r.data.on; S.err = ""; paint(); }
+    if (r.ok) { S.st = r.data; S.off = !r.data.on; S.q = []; S.err = ""; paint(); }
     else toast(r.data.error || "바꾸지 못했습니다", true);
   }
   function toggleFull() {
@@ -224,7 +226,8 @@
     if (r.ok) {
       const was = S.st?.on;
       S.st = r.data;
-      if (r.data.on) S.off = false;
+      if (r.data.on && S.off) { S.off = false; S.q = []; }
+      else if (!r.data.on) { S.off = true; S.q = []; }
       if (S.mon >= (r.data.monitors || []).length) S.mon = 0;
       if (was !== r.data.on) S.err = "";
       paint();

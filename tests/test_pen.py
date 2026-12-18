@@ -34,6 +34,7 @@ def test_enabled_in_config_and_validation():
         assert c.get("/api/pen").json()["on"] is True
         assert c.post("/api/pen/input", json={"ev": [[0.1, 0.2, 0.5, 0, 0, F_RANGE | F_CONTACT]]}).json()["ok"]
         assert c.post("/api/pen/input", json={"ev": [[0.1, 0.2, 0.5]]}).status_code == 422    # 값 6개
+        assert c.post("/api/pen/input", json={"ev": [[0.1] * 7]}).status_code == 422
         assert c.post("/api/pen/input", json={"ev": []}).status_code == 422
         assert c.post("/api/pen/input", json={"ev": [[0, 0, 0, 0, 0, 1]] * 129}).status_code == 422
         assert c.post("/api/pen/input", json={"mon": 99, "ev": [[0, 0, 0, 0, 0, 1]]}).status_code == 422
@@ -102,3 +103,11 @@ def test_page_in_default_order():
     with TestClient(_app()) as c:
         ids = [x["id"] for x in c.get("/api/pages").json()["pages"]]
         assert ids[-1] == "pen"
+
+
+def test_closed_rejects_input():
+    p = PenInput({"enabled": True}, mock=True)
+    p.feed(0, [[0.5, 0.5, 0.5, 0, 0, F_RANGE | F_CONTACT]])
+    p.close()
+    assert not p._contact and p.on is False
+    assert p.feed(0, [[0.5, 0.5, 0.5, 0, 0, F_RANGE | F_CONTACT]])["ok"] is False
