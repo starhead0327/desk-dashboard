@@ -235,9 +235,31 @@ class FakeWin:
     def no_transitions(self, h, on):
         self.calls.append(("anim_off" if on else "anim_on", h))
 
-    def capture(self, h, content_only=True):
+    def capture(self, h, content_only=True, with_input=False):
         assert self.st[h]["kakao"] and not self.st[h]["iconic"]   # 카톡 창만, 최소화 아닌 상태에서만 그린다
+        self.with_input = with_input
+        self.last_box = (10, 90, 410, 820 if with_input else 700)   # 대화 목록(키보드 연결 중엔 입력칸까지)
         return 4, 4, b"\x10\x20\x30\xff" * 16
+
+    # 태블릿 조작
+    def child_at(self, h, sx, sy):
+        return h * 100 + 1     # 대화 목록 자식 창
+
+    def post_click(self, target, sx, sy):
+        self.calls.append(("click", target, sx, sy))
+        return True
+
+    def post_wheel(self, target, sx, sy, n):
+        self.calls.append(("wheel", target, sx, sy, n))
+        return True
+
+    def child(self, parent, cls, after=None):
+        return parent * 100 + 2 if cls == "RICHEDIT50W" else None
+
+    def force_foreground(self, h, focus=None):
+        self.calls.append(("fg", h, focus))
+        self.fg = h
+        return True
 
     def bring_front(self, h):
         self.fg = h
@@ -537,3 +559,109 @@ def test_open_keeps_pc_behavior_when_setting_off(tmp_path, monkeypatch):
     _open_env(s, fw, monkeypatch)
     assert s.open("방40")["ok"]
     assert fw.st[40]["rect"] == [300, 100, 720, 820] and fw.fg == 40   # 설정을 끄면 카톡이 띄운 그대로
+
+
+
+# ---------------- 태블릿에서 조작: 누르기·스크롤·PC 키보드 ----------------
+def test_click_maps_tablet_point_to_window(tmp_path):
+    s, fw = _svc(tmp_path)
+    assert s.shot(20)["status"] == "ok"
+    assert s.control(20, "click", 0.5, 0.5)["ok"]
+    # 창 (600, 100) + 그림 위치(10, 90) + 그림 크기(400×610)의 가운데
+    assert fw.calls[-1] == ("click", 2001, 600 + 10 + 200, 100 + 90 + 305)
+    assert s.control(20, "wheel", 0.0, 1.0, 3)["ok"]
+    assert fw.calls[-1] == ("wheel", 2001, 610, 100 + 90 + 609, 3)
+
+
+def test_control_refuses_bad_targets(tmp_path):
+    s, fw = _svc(tmp_path)
+    assert not s.control(20, "click", 0.5, 0.5)["ok"]               # 아직 화면을 받지 않음(위치를 모름)
+    s.shot(20)
+    assert not s.control(20, "click", 1.2, 0.5)["ok"]               # 그림 밖
+    assert not s.control(20, "type", 0.5, 0.5)["ok"]                # 누르기·휠만
+    assert not s.control(30, "click", 0.5, 0.5)["ok"]               # 카톡 창이 아님
+    assert not s.control(10, "click", 0.5, 0.5)["ok"]               # 최소화
+    assert not any(c[0] in ("click", "wheel") for c in fw.calls)
+    off, fw2 = _svc(tmp_path, allow_control=False)
+    off.shot(20)
+    r = off.control(20, "click", 0.5, 0.5)
+    assert not r["ok"] and "allow_control" in r["error"] and not off.keyboard(20, True)["ok"]
+
+
+def test_keyboard_connect_keeps_parked_window_offscreen(tmp_path, monkeypatch):
+    monkeypatch.setattr("collectors.kakao.time.sleep", lambda s: None)
+    s, fw = _svc(tmp_path)
+    s.shot(10)                                   # 최소화된 창 → 화면 밖
+    s._parked_done[10] = 0.0
+    r = s.keyboard(10, True)
+    assert r["ok"] and fw.calls[-1] == ("fg", 10, 1002) and fw.fg == 10   # 입력칸에 초점
+    s._watch_tick()
+    assert fw.st[10]["rect"][0] >= FakeWin.VS[2]   # 키보드가 연결돼 있는 동안 화면 밖 그대로(PC 화면에 띄우지 않음)
+    assert next(w for w in s.windows()["windows"] if w["id"] == 10)["keyboard"]
+    s._cache.clear()
+    s.shot(10)
+    assert fw.with_input                           # 친 글자가 보이게 입력칸까지
+    fw.fg = 30                                     # PC에서 다른 창을 누름 → 연결이 끊긴다
+    s._watch_tick()
+    assert s._kb == 10                             # 연결 직후(1.5초)는 앞 창이 바뀌는 중일 수 있어 그대로
+    s._kb_at = 0.0
+    s._watch_tick()
+    assert s._kb is None and fw.st[10]["rect"][0] >= FakeWin.VS[2]
+
+
+def test_keyboard_disconnect_returns_focus(tmp_path, monkeypatch):
+    monkeypatch.setattr("collectors.kakao.time.sleep", lambda s: None)
+    s, fw = _svc(tmp_path)
+    s.shot(20)
+    assert s.keyboard(20, True)["ok"] and fw.fg == 20
+    assert s.keyboard(20, False)["ok"]
+    assert fw.calls[-1] == ("fg", 30, None) and s._kb is None      # 연결 전에 쓰던 창으로
+
+
+def test_kakao_control_api(client):
+    assert client.post("/api/kakao/input", json={"id": 1001, "kind": "click", "u": 0.5, "v": 0.5}).status_code == 200
+    assert client.post("/api/kakao/input", json={"id": 1001, "kind": "wheel", "u": 0.5, "v": 0.5, "n": -3}).status_code == 200
+    assert client.post("/api/kakao/input", json={"id": 1001, "kind": "key", "u": 0.5, "v": 0.5}).status_code == 422
+    assert client.post("/api/kakao/input", json={"id": 1001, "kind": "click", "u": 2, "v": 0.5}).status_code == 422
+    assert client.post("/api/kakao/input", json={"id": 1001, "kind": "wheel", "u": 0.5, "v": 0.5, "n": 50}).status_code == 422
+    assert client.post("/api/kakao/input", json={"id": 999, "kind": "click", "u": 0.5, "v": 0.5}).status_code == 409
+    assert client.post("/api/kakao/keyboard", json={"id": 1001, "on": True}).json()["keyboard"] is True
+    d = client.get("/api/kakao").json()
+    assert d["control"] and next(w for w in d["windows"] if w["id"] == 1001)["keyboard"]
+    assert client.post("/api/kakao/keyboard", json={"id": 1001, "on": False}).json()["keyboard"] is False
+
+
+
+def test_keyboard_disconnects_when_tablet_stops_looking(tmp_path, monkeypatch):
+    monkeypatch.setattr("collectors.kakao.time.sleep", lambda s: None)
+    s, fw = _svc(tmp_path)
+    s.shot(10)
+    s._parked_done[10] = 0.0
+    assert s.keyboard(10, True)["ok"] and fw.fg == 10
+    s._kb_at = s._kb_seen = 0.0                    # 태블릿이 30초 넘게 그 방을 보지 않음
+    s._watch_tick()
+    assert s._kb is None and fw.fg == 30           # 연결 전에 쓰던 창으로 키보드를 돌려줌
+    assert fw.st[10]["rect"][0] >= FakeWin.VS[2]
+
+
+def test_keyboard_timeout_shows_window_if_focus_cannot_return(tmp_path, monkeypatch):
+    monkeypatch.setattr("collectors.kakao.time.sleep", lambda s: None)
+    s, fw = _svc(tmp_path)
+    s.shot(10)
+    assert s.keyboard(10, True)["ok"]
+    orig = fw.force_foreground
+    fw.force_foreground = lambda h, focus=None: False   # 키보드를 돌려주지 못함
+    s._kb_at = s._kb_seen = 0.0
+    s._watch_tick()
+    assert s._kb is None and fw.st[10]["rect"] == [100, 100, 520, 820]   # 보이지 않는 창에 키보드가 남지 않게 PC 화면에 보이게
+    fw.force_foreground = orig
+
+
+def test_click_with_stale_picture_is_refused(tmp_path):
+    s, fw = _svc(tmp_path)
+    r = s.shot(20)
+    assert r["box"] == (10, 90, 410, 700)
+    assert s.control(20, "click", 0.5, 0.5, box=[10, 90, 410, 700])["ok"]
+    r = s.control(20, "click", 0.5, 0.5, box=[10, 90, 410, 820])           # 다른 기기에서 키보드를 연결해 그림이 바뀜
+    assert not r["ok"] and r.get("stale")
+    assert s.control(20, "wheel", 0.5, 0.5, 1, box=[10, 90, 410, 820])["ok"]   # 휠은 위치가 조금 달라도 괜찮다

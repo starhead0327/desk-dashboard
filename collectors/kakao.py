@@ -37,6 +37,8 @@ PW_RENDERFULLCONTENT = 2
 MAX_SIDE = 2400          # 이상한 크기의 창은 캡처하지 않는다(메모리 보호)
 MIN_INTERVAL_S = 0.8     # 같은 창을 여러 기기가 동시에 요청해도 이보다 자주 그리지 않는다
 RECENT_MAX = 30
+KB_IDLE_S = 30.0         # 태블릿이 이만큼 그 방을 보지 않으면 PC 키보드 연결을 저절로 끊는다
+KB_GRACE_S = 1.5         # 연결 직후 앞 창이 바뀌는 중이라 끊긴 것으로 오판하지 않게
 # 화면 밖 주차(최소화된 창도 보이게)
 SW_SHOWNORMAL, SW_SHOWMAXIMIZED, SW_SHOWNOACTIVATE, SW_SHOWMINNOACTIVE = 1, 3, 4, 7
 WPF_RESTORETOMAXIMIZED, WPF_ASYNCWINDOWPLACEMENT = 0x2, 0x4
@@ -140,6 +142,12 @@ class _Win:
             ("SetWindowPos", [H, H, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.UINT], wt.BOOL),
             ("FlashWindow", [H, wt.BOOL], wt.BOOL),
             ("ShowWindowAsync", [H, ctypes.c_int], wt.BOOL),
+            ("ScreenToClient", [H, ctypes.POINTER(wt.POINT)], wt.BOOL),
+            ("ChildWindowFromPointEx", [H, wt.POINT, wt.UINT], H),
+            ("IsChild", [H, H], wt.BOOL),
+            ("AttachThreadInput", [wt.DWORD, wt.DWORD, wt.BOOL], wt.BOOL),
+            ("SetFocus", [H], H),
+            ("BringWindowToTop", [H], wt.BOOL),
         ]:
             f = getattr(u, name)
             f.argtypes, f.restype = args, res
@@ -243,8 +251,9 @@ class _Win:
                     x1 = min(x1, sr.left)
         return (lr.left - wr.left, lr.top - wr.top, x1 - wr.left, lr.bottom - wr.top)
 
-    def capture(self, h, content_only: bool = True) -> Optional[tuple[int, int, bytes]]:
-        """창 하나를 BGRA로 그린다(content_only면 대화 목록 부분만). 실패하면 None."""
+    def capture(self, h, content_only: bool = True, with_input: bool = False) -> Optional[tuple[int, int, bytes]]:
+        """창 하나를 BGRA로 그린다(content_only면 대화 목록 부분만, with_input이면 아래 입력칸까지). 실패하면 None.
+        잘라 낸 부분의 창 안 위치는 self.last_box(x0, y0, x1, y1)에 남긴다(태블릿 누르기 → 창 좌표)."""
         ct, wt = self.ct, self.wt
         old = self.set_dpi(ct.c_void_p(-4)) if self.set_dpi else None  # PER_MONITOR_AWARE_V2
         try:
@@ -273,7 +282,15 @@ class _Win:
                 if self.g.GetDIBits(mdc, bmp, 0, hgt, buf, ct.byref(bih), 0) != hgt:
                     return None
                 box = self.content_box(h) if content_only else None   # 같은 DPI 문맥에서 재야 좌표가 맞다
-                return crop_bgra(w, hgt, buf.raw, box) if box else (w, hgt, buf.raw)
+                if box and with_input:
+                    box = (0, box[1], w, hgt)   # 방 이름 줄만 빼고 입력칸까지(키보드 연결 중 친 글자가 보이게)
+                out = crop_bgra(w, hgt, buf.raw, box) if box else (w, hgt, buf.raw)
+                if box and (out[0], out[1]) != (w, hgt):
+                    x0, y0 = max(0, min(box[0], w)), max(0, min(box[1], hgt))
+                    self.last_box = (x0, y0, x0 + out[0], y0 + out[1])
+                else:
+                    self.last_box = (0, 0, w, hgt)
+                return out
             finally:
                 self.g.SelectObject(mdc, prev)  # 비트맵을 DC에서 빼낸 뒤 지운다(두 번 불러도 무해)
                 self.g.DeleteObject(bmp)
@@ -354,6 +371,82 @@ class _Win:
         except Exception:
             pass
 
+    # ---- 태블릿에서 조작: 화면 밖 창도 되도록 실제 마우스 대신 창에 메시지를 보낸다 ----
+    def child_at(self, h, sx: int, sy: int) -> int:
+        """화면 좌표(sx, sy) 아래의 가장 안쪽 자식 창(h 안에서만). 없으면 h."""
+        cur = int(h)
+        with self.aware():
+            for _ in range(10):
+                pt = self.wt.POINT(sx, sy)
+                self.u.ScreenToClient(cur, self.ct.byref(pt))
+                c = self.u.ChildWindowFromPointEx(cur, pt, 0x0001 | 0x0002)   # CWP_SKIPINVISIBLE | CWP_SKIPDISABLED
+                c = int(c or 0)
+                if not c or c == cur or not self.u.IsChild(h, c):
+                    break
+                cur = c
+        return cur
+
+    def _logical(self, target, sx: int, sy: int):
+        """실제 픽셀 화면 좌표 → 그 창이 보는 좌표(카톡은 시스템 DPI 인식이라 배율이 다른 모니터에서는 값이 다르다).
+        보낸 마우스 메시지 좌표는 Windows가 바꿔 주지 않으므로 직접 환산한다. 반환: (POINT, 창의 DPI 문맥)."""
+        pt = self.wt.POINT(sx, sy)
+        ctx = None
+        try:
+            u = self.u
+            if not getattr(self, "_dpi_fns", False):
+                u.GetWindowDpiAwarenessContext.argtypes = [self.wt.HWND]
+                u.GetWindowDpiAwarenessContext.restype = self.ct.c_void_p
+                u.PhysicalToLogicalPointForPerMonitorDPI.argtypes = [self.wt.HWND, self.ct.POINTER(self.wt.POINT)]
+                u.PhysicalToLogicalPointForPerMonitorDPI.restype = self.wt.BOOL
+                self._dpi_fns = True
+            ctx = u.GetWindowDpiAwarenessContext(target)
+            with self.aware():
+                u.PhysicalToLogicalPointForPerMonitorDPI(target, self.ct.byref(pt))   # per-monitor 인식 창이면 그대로
+        except Exception:
+            pt = self.wt.POINT(sx, sy)
+        return pt, ctx
+
+    def _client_lparam(self, target, sx: int, sy: int) -> int:
+        pt, ctx = self._logical(target, sx, sy)
+        old = self.set_dpi(self.ct.c_void_p(ctx)) if self.set_dpi and ctx else None   # 그 창과 같은 DPI 문맥에서 환산
+        try:
+            self.u.ScreenToClient(target, self.ct.byref(pt))
+        finally:
+            if old:
+                self.set_dpi(old)
+        return ((pt.y & 0xFFFF) << 16) | (pt.x & 0xFFFF)
+
+    def post_click(self, target, sx: int, sy: int) -> bool:
+        lp = self._client_lparam(target, sx, sy)
+        ok = self.u.PostMessageW(target, 0x0200, 0, lp)                 # WM_MOUSEMOVE
+        ok = ok and self.u.PostMessageW(target, 0x0201, 0x0001, lp)     # WM_LBUTTONDOWN (MK_LBUTTON)
+        return bool(ok and self.u.PostMessageW(target, 0x0202, 0, lp))  # WM_LBUTTONUP
+
+    def post_wheel(self, target, sx: int, sy: int, notches: int) -> bool:
+        """WM_MOUSEWHEEL: 위(+)·아래(-) 한 칸 = 120. 좌표는 화면 좌표(화면 밖 창도 됨, 실측 확인)."""
+        pt, _ = self._logical(target, sx, sy)
+        lp = ((pt.y & 0xFFFF) << 16) | (pt.x & 0xFFFF)
+        return bool(self.u.PostMessageW(target, 0x020A, ((notches * 120) & 0xFFFF) << 16, lp))
+
+    def force_foreground(self, h, focus=None) -> bool:
+        """키보드를 그 창으로: 앞 창 스레드·대상 스레드와 입력을 잠깐 묶어 SetForegroundWindow(백그라운드 프로그램 제한 우회).
+        키 입력을 흉내 내지 않는다. focus가 있으면 그 자식(입력칸)에 초점."""
+        k32 = self.ct.WinDLL("kernel32")
+        me = k32.GetCurrentThreadId()
+        fg = self.u.GetForegroundWindow()
+        # 멈춘 프로그램의 스레드와 묶으면 초점 메시지를 기다리다 같이 멈추므로 묶지 않는다
+        tids = {int(self.u.GetWindowThreadProcessId(x, None)) for x in (fg, h) if x and not self.u.IsHungAppWindow(x)}
+        attached = [t for t in tids if t and t != me and self.u.AttachThreadInput(me, t, True)]
+        try:
+            self.u.BringWindowToTop(h)
+            self.u.SetForegroundWindow(h)
+            if focus:
+                self.u.SetFocus(focus)
+        finally:
+            for t in attached:
+                self.u.AttachThreadInput(me, t, False)
+        return int(self.u.GetForegroundWindow() or 0) == int(h)
+
     def child(self, parent, cls: str, after=None):
         return self.u.FindWindowExW(parent, after, cls, None)
 
@@ -407,6 +500,13 @@ class KakaoService:
         self._parked_done: dict[int, float] = {} # 화면 밖으로 옮기기를 마친 시각(직후 초점이 넘어갔는지 판단용)
         self._park_fail: dict[int, float] = {}   # 옮기기에 실패한 창: 이 시각까지 다시 시도하지 않음
         self._returning: dict[int, float] = {}   # 막 원래 자리로 보낸 창(비동기로 옮겨지는 중)
+        self.allow_control = bool(cfg.get("allow_control", True))   # 태블릿에서 누르기·스크롤·PC 키보드 연결
+        self._geom: dict[int, tuple[int, int, int, int]] = {}      # 창 → 마지막 그림이 창 안 어디였는지(x0, y0, x1, y1)
+        self._kb: Optional[int] = None        # PC 키보드를 연결한 창
+        self._kb_prev = 0                     # 연결 전 앞 창(끊을 때 돌려줌)
+        self._kb_at = 0.0                     # 연결한 시각(직후 오판 방지)
+        self._kb_seen = 0.0                   # 태블릿이 그 방을 마지막으로 본 시각(안 보면 연결을 끊음)
+        self._mock_kb: Optional[int] = None
         self._move_locks: dict[int, threading.RLock] = {}   # 창마다 하나: 같은 창을 동시에 옮기지 않되, 한 창을 옮기는 동안 다른 창 되돌리기는 막지 않게
         self._parked_path = parked_path
         self._mock_parked: set[int] = set()
@@ -484,8 +584,10 @@ class KakaoService:
             ws = [{"id": 1001, "title": "Mock 가족방", "minimized": False, "w": 420, "h": 720},
                   {"id": 1002, "title": "Mock 팀 프로젝트", "minimized": False, "w": 420, "h": 720},
                   {"id": 1003, "title": "Mock 친구", "minimized": not parked, "parked": parked, "w": 420, "h": 720}] + self._mock_open
+            for x in ws:
+                x["keyboard"] = x["id"] == self._mock_kb
             self._touch_recent([w["title"] for w in ws])
-            return {"available": True, "running": True, "windows": ws, "keep_visible": self.keep_visible}
+            return {"available": True, "running": True, "windows": ws, "keep_visible": self.keep_visible, "control": self.allow_control}
         if not self._win:
             return {"available": False, "running": False, "windows": [], "reason": self._reason}
         pids = self._kakao_pids(max_age=0)
@@ -493,6 +595,9 @@ class KakaoService:
             return {"available": True, "running": False, "windows": [], "keep_visible": self.keep_visible}
         w = self._win
         out = []
+        kb_fg = bool(self._kb) and w.foreground() == self._kb
+        if self._kb and not kb_fg and time.monotonic() - self._kb_at > KB_GRACE_S:
+            self._kb = None   # PC에서 다른 창을 눌러 키보드 연결이 끊겼다
         for h in w.top_windows():
             try:
                 if w.pid(h) not in pids or not w.u.IsWindowVisible(h) or w.cls(h) != CHAT_CLASS:
@@ -506,11 +611,12 @@ class KakaoService:
                 iconic = bool(w.u.IsIconic(h))
                 if self.keep_visible and not iconic and h not in self._parked and self._offscreen(h):
                     self._adopt(h)   # (막 되돌리는 중인 창은 _adopt가 건너뜀)   # 서버가 강제로 꺼져 화면 밖에 남은 창: 다시 맡아서 고를 때 화면 안으로 돌려놓는다
-                out.append({"id": h, "title": title, "minimized": iconic, "parked": h in self._parked, "w": cw, "h": ch})
+                out.append({"id": h, "title": title, "minimized": iconic, "parked": h in self._parked, "w": cw, "h": ch,
+                            "keyboard": self._kb == h and kb_fg})
             except Exception:
                 continue
         self._touch_recent([x["title"] for x in out])
-        return {"available": True, "running": True, "windows": out, "keep_visible": self.keep_visible}
+        return {"available": True, "running": True, "windows": out, "keep_visible": self.keep_visible, "control": self.allow_control}
 
     def _main_window(self) -> Optional[int]:
         """카카오톡 메인 창(친구·채팅 목록). 트레이로 숨겨져 있어도 창은 남아 있다."""
@@ -595,9 +701,12 @@ class KakaoService:
                             return {"status": "minimized", "error": err}
                     elif h in self._parked:
                         self._parked_seen[h] = now   # 태블릿이 아직 보고 있음(안 보면 PARK_IDLE_S 뒤 원래대로 최소화)
-                    got = self._win.capture(h)
+                    if h == self._kb:
+                        self._kb_seen = now
+                    got = self._win.capture(h, with_input=self._kb == h)
                     if not got:
                         return {"status": "error", "error": "화면을 그리지 못했습니다"}
+                    self._geom[h] = getattr(self._win, "last_box", (0, 0, got[0], got[1]))
                     w, hgt, bgra = got
                     rgb = bgra_to_rgb(bgra)
                 sig = zlib.crc32(rgb) & 0x7FFFFFFF
@@ -609,11 +718,11 @@ class KakaoService:
                 return {"status": "same", "sig": sig}
             p = self._png.get(h)
             if p and p[0] == sig and p[1] == max_w:   # 같은 화면·같은 폭이면 압축을 다시 하지 않음(기기 여러 대)
-                return {"status": "ok", "sig": sig, "png": p[2], "w": p[3], "h": p[4]}
+                return {"status": "ok", "sig": sig, "png": p[2], "w": p[3], "h": p[4], "box": self._geom.get(h)}
             w2, h2, rgb2 = downscale_rgb(w, hgt, rgb, max_w)
             png = png_rgb(w2, h2, rgb2, level=1)
             self._png[h] = (sig, max_w, png, w2, h2)
-            return {"status": "ok", "sig": sig, "png": png, "w": w2, "h": h2}
+            return {"status": "ok", "sig": sig, "png": png, "w": w2, "h": h2, "box": self._geom.get(h)}
         finally:
             self._lock.release()
 
@@ -697,6 +806,99 @@ class KakaoService:
             while self._offscreen(h) and time.monotonic() < deadline:
                 time.sleep(0.03)
         return {"ok": self._win.bring_front(h)}
+
+    # ---- 태블릿에서 조작: 누르기·스크롤·PC 키보드 연결 ----
+    def _control_target(self, h: int) -> Optional[str]:
+        if not self.allow_control:
+            return "설정에서 조작이 꺼져 있습니다(kakao.allow_control)"
+        if not self._win or not self._is_chat(h):
+            return "열려 있는 카카오톡 채팅창이 아닙니다"
+        if self._win.u.IsIconic(h):
+            return "PC에서 최소화되어 있습니다 · 잠시 후 다시"
+        if self._win.u.IsHungAppWindow(h):
+            return "카카오톡이 응답하지 않습니다"
+        return None
+
+    def control(self, h: int, kind: str, u: float, v: float, notches: int = 0, box: Optional[list] = None) -> dict:
+        """태블릿 그림 위 (u, v)(0–1, 지금 보내는 그림 기준)를 그 창 안 좌표로 바꿔 누르기(click) 또는 휠(wheel).
+        그림에 보이는 부분(대화 목록, 키보드 연결 중엔 입력칸까지) 안에서만. 키보드 입력은 보내지 않는다."""
+        if kind not in ("click", "wheel") or not (0.0 <= u <= 1.0 and 0.0 <= v <= 1.0) or abs(notches) > 10:
+            return {"ok": False, "error": "잘못된 요청입니다"}
+        if self.mock:
+            return {"ok": self.allow_control and (h in (1001, 1002, 1003) or any(x["id"] == h for x in self._mock_open))}
+        err = self._control_target(h)
+        if err:
+            return {"ok": False, "error": err}
+        g = self._geom.get(h)
+        if not g:
+            return {"ok": False, "error": "화면을 받은 뒤에 다시 눌러 주세요"}
+        if kind == "click" and box is not None and list(box) != list(g):
+            # 누른 기기가 보던 그림과 지금 그림의 위치가 다름(키보드 연결로 입력칸이 붙었거나 창 크기가 바뀜): 엉뚱한 곳을 누르지 않게
+            return {"ok": False, "error": "화면이 바뀌었습니다 · 새 화면에서 다시 눌러 주세요", "stale": True}
+        w = self._win
+        x0, y0, x1, y1 = g
+        l, t, r, b = w.screen_rect(h)
+        sx = l + x0 + min(int(u * (x1 - x0)), x1 - x0 - 1)
+        sy = t + y0 + min(int(v * (y1 - y0)), y1 - y0 - 1)
+        target = w.child_at(h, sx, sy)
+        ok = w.post_wheel(target, sx, sy, notches or 1) if kind == "wheel" else w.post_click(target, sx, sy)
+        with self._park_lock:
+            if h in self._parked:
+                self._parked_seen[h] = time.monotonic()
+        if h == self._kb:
+            self._kb_seen = time.monotonic()
+        self._cache.pop(h, None)   # 다음 화면 요청은 새로 그린다
+        return {"ok": bool(ok)}
+
+    def _kb_end(self) -> None:
+        """키보드 연결 끊기: 연결 전에 쓰던 창으로 키보드를 돌려준다. 못 돌려주면 그 방을 PC 화면에 보이게 해
+        (보이지 않는 창에 키보드가 남지 않게) 사용자가 알 수 있게 한다."""
+        h, prev, w = self._kb, self._kb_prev, self._win
+        self._kb = None
+        if not h or not w or w.foreground() != h:
+            return
+        if prev and w.u.IsWindow(prev) and not w.u.IsHungAppWindow(prev) and w.force_foreground(prev):
+            return
+        if h in self._parked:
+            self._unpark(h, "show")
+
+    def keyboard(self, h: int, on: bool) -> dict:
+        """PC 키보드를 그 방에 연결(on) / 끊기. 연결하면 그 창이 앞 창이 되고 입력칸에 초점(화면 밖에 둔 창은 그대로 화면 밖).
+        PC에서 다른 창을 누르면 저절로 끊긴다. 글자는 사용자가 PC 키보드로 친다(이 서버가 입력하지 않음)."""
+        if self.mock:
+            if not self.allow_control:
+                return {"ok": False, "error": "설정에서 조작이 꺼져 있습니다(kakao.allow_control)"}
+            self._mock_kb = h if on else None
+            return {"ok": True, "keyboard": bool(on)}
+        if not on:
+            if self._kb == h:
+                self._kb_end()
+            return {"ok": True, "keyboard": False}
+        err = self._control_target(h)
+        if err:
+            return {"ok": False, "error": err}
+        w = self._win
+        prev = w.foreground()
+        rich = w.child(h, INPUT_CLASS)
+        if not rich:   # 입력칸이 바로 아래가 아니면 자식들 중에서
+            found = []
+            def cb(c, _):
+                if w.cls(c) == INPUT_CLASS:
+                    found.append(c)
+                    return False
+                return True
+            w.u.EnumChildWindows(h, w.ENUM(cb), 0)
+            rich = found[0] if found else None
+        self._kb_at = self._kb_seen = time.monotonic()
+        self._kb, self._kb_prev = h, (prev if prev != h else self._kb_prev)
+        if not w.force_foreground(h, rich):
+            self._kb = None
+            return {"ok": False, "error": "Windows가 키보드를 넘겨주지 않았습니다 · PC에서 작업 표시줄의 카톡 창을 눌러 주세요"}
+        with self._park_lock:
+            if h in self._parked:
+                self._parked_seen[h] = time.monotonic()
+        self._cache.pop(h, None)
+        return {"ok": True, "keyboard": True}
 
     # ---- 화면 밖 주차: 최소화된 창도 태블릿에 보이게 ----
     def _offscreen(self, h: int) -> bool:
@@ -922,7 +1124,15 @@ class KakaoService:
         fg = w.foreground()
         with self._park_lock:
             parked = set(self._parked)
-        if fg and fg in parked:
+        now = time.monotonic()
+        if self._kb and fg != self._kb and now - self._kb_at > KB_GRACE_S:
+            self._kb = None          # 다른 창을 눌러 키보드 연결이 끊겼다
+        if self._kb and fg == self._kb and now - self._kb_seen > KB_IDLE_S:
+            self._kb_end()           # 태블릿이 그 방을 보지 않음: 보이지 않는 창에 키보드가 계속 붙어 있지 않게 끊는다
+            fg = w.foreground()
+        if self._kb and (fg == self._kb or now - self._kb_at <= KB_GRACE_S):
+            pass                     # 태블릿에서 PC 키보드를 연결한 창: 화면 밖에 둔 채로 입력받는다
+        elif fg and fg in parked:
             self._unpark(fg, "pick")
         elif fg and fg not in self._returning_now() and w.cls(fg) == CHAT_CLASS and self._offscreen(fg) and self._is_chat(fg):
             self._adopt(fg)          # 주인 없는 화면 밖 카톡 창이 앞으로 왔다(서버가 강제로 꺼졌던 경우 등)

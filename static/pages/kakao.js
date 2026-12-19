@@ -11,6 +11,9 @@
     zoom: [1, 1.35, 1.7].includes(saved.zoom) ? saved.zoom : 1,         // 글씨 크기(그림 확대 배율)
     pan: Array.isArray(saved.pan) ? saved.pan.slice(0, 4) : [],         // 칸별 좌우 위치(0 = 왼쪽 끝, 1 = 오른쪽 끝)
     wins: [], recent: [], running: true, available: true, reason: "", keepVisible: false,
+    ctl: [],                 // 칸별 조작 모드(누르기 = 카톡 클릭, 위아래 끌기 = 스크롤). 새로 열면 꺼진 상태
+    wq: [],                  // 칸별 보낼 휠 {n, u, v, busy}
+    control: false,          // 서버가 조작을 허락하는지(kakao.allow_control)
     minFail: [],             // 칸별 {id, text}: 최소화된 창을 화면 밖에 옮겨 보여 주지 못함(안내를 띄우고 계속 다시 시도)
     view: [],                // 칸별 {id, sig, url, at, state}
     pickFor: null, opening: false, tick: 0, listErr: "",
@@ -20,6 +23,9 @@
   const save = () => localStorage.setItem(KEY, JSON.stringify({ n: S.n, slots: S.slots, fit: S.fit, zoom: S.zoom, pan: S.pan }));
   const ZOOMS = [[1, "보통"], [1.35, "크게"], [1.7, "아주 크게"]];
   const ICON_FRONT = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3"/></svg>`;
+  const ICON_HAND = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11V5a1.5 1.5 0 0 1 3 0v5M12 10V4a1.5 1.5 0 0 1 3 0v6M15 10V6a1.5 1.5 0 0 1 3 0v7a7 7 0 0 1-7 7h-.5a6 6 0 0 1-4.6-2.2L3.3 14.6a1.5 1.5 0 0 1 2.3-1.9L9 15V11"/></svg>`;
+  const ICON_KB = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg>`;
+  const WHEEL_PX = 28;   // 조작 모드에서 이만큼 끌 때마다 휠 한 칸
   const ICON_X = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>`;
 
   function mount(sec) {
@@ -63,9 +69,15 @@
       name.onclick = () => openPicker(i);
       const front = el("button", "kk-ib"); front.type = "button"; front.innerHTML = ICON_FRONT; front.title = "PC 화면 앞으로 가져오기"; front.id = "kkFront" + i;
       front.onclick = () => bringFront(i);
+      const ctl = el("button", "kk-ib kk-tog"); ctl.type = "button"; ctl.innerHTML = ICON_HAND; ctl.id = "kkCtl" + i;
+      ctl.title = "조작 모드: 누르면 카톡에서 클릭, 위아래로 끌면 스크롤";
+      ctl.onclick = () => { S.ctl[i] = !S.ctl[i]; applyZoom(i); paintSlot(i); if (S.ctl[i]) toast("조작 모드 · 누르면 클릭, 위아래로 끌면 스크롤"); };
+      const kb = el("button", "kk-ib kk-tog"); kb.type = "button"; kb.innerHTML = ICON_KB; kb.id = "kkKb" + i;
+      kb.title = "PC 키보드를 이 방에 연결 · PC에서 친 글자와 Enter가 이 방으로";
+      kb.onclick = () => toggleKb(i);
       const clr = el("button", "kk-ib"); clr.type = "button"; clr.innerHTML = ICON_X; clr.title = "이 칸 비우기";
-      clr.onclick = () => { S.slots[i] = ""; save(); resetView(i); paintSlot(i); };
-      h.append(name, front, clr);
+      clr.onclick = () => { S.slots[i] = ""; S.ctl[i] = false; save(); resetView(i); paintSlot(i); };
+      h.append(name, ctl, kb, front, clr);
       const view = el("div", "kk-view" + (S.fit[i] ? " fit" : "")); view.id = "kkView" + i;
       bindView(view, i);
       slot.append(h, view);
@@ -82,38 +94,97 @@
     const zoomed = S.zoom > 1 && !S.fit[i];
     view.classList.toggle("fit", !!S.fit[i]);
     view.classList.toggle("zoomed", zoomed);
-    view.classList.toggle("noswipe", zoomed);   // 확대 중에는 이 칸에서 끌어도 페이지가 넘어가지 않게(위 막대에서 넘김)
+    view.classList.toggle("ctl", !!S.ctl[i]);
+    view.classList.toggle("noswipe", zoomed || !!S.ctl[i]);   // 확대·조작 중에는 이 칸에서 끌어도 페이지가 넘어가지 않게(위 막대에서 넘김)
     const img = view.querySelector("img");
-    if (!img) { view.classList.remove("zoomed", "noswipe"); return; }   // 안내 문구만 있을 때는 평소처럼 밀어서 넘김
+    if (!img) { view.classList.remove("zoomed", "noswipe", "ctl"); return; }   // 안내 문구만 있을 때는 평소처럼 밀어서 넘김
     img.style.width = zoomed ? S.zoom * 100 + "%" : "";
     img.style.left = zoomed ? -(S.zoom - 1) * panOf(i) * 100 + "%" : "";
   }
+  // 그림 위 화면 좌표 → 그림 안 (u, v)(0–1). 창 전체 보기(object-fit: contain)는 실제 그려진 부분 기준. 그림 밖이면 null
+  function uvOf(i, x, y) {
+    const img = $("kkView" + i)?.querySelector("img"); if (!img || !img.naturalWidth) return null;
+    let r = img.getBoundingClientRect();
+    if (S.fit[i]) {
+      const k = Math.min(r.width / img.naturalWidth, r.height / img.naturalHeight), w = img.naturalWidth * k, h = img.naturalHeight * k;
+      r = { left: r.left + (r.width - w) / 2, top: r.top + (r.height - h) / 2, width: w, height: h };
+    }
+    const u = (x - r.left) / r.width, v = (y - r.top) / r.height;
+    return u >= 0 && u <= 1 && v >= 0 && v <= 1 ? { u, v } : null;
+  }
+  const soon = (i) => { setTimeout(() => fetchShot(i), 200); setTimeout(() => fetchShot(i), 700); };   // 누른 결과를 빨리 보이게
+  async function sendClick(i, x, y) {
+    const w = winOf(S.slots[i]); const p = uvOf(i, x, y); if (!w || !p) return;
+    const box = S.view[i]?.id === w.id ? S.view[i].box : null;   // 보던 그림의 위치: 서버 그림과 다르면 누르지 않음
+    const r = await api("/api/kakao/input", { id: w.id, kind: "click", u: p.u, v: p.v, ...(box ? { box } : {}) });
+    if (!r.ok) toast(r.data.error || "누르지 못했습니다", true);
+    soon(i);
+  }
+  function queueWheel(i, n, x, y) {   // 끌기 중 휠 칸 수를 모아 한 번에 하나씩 보낸다
+    const p = uvOf(i, x, y) || { u: 0.5, v: 0.5 };
+    const q = S.wq[i] || (S.wq[i] = { n: 0, busy: false });
+    q.n += n; q.u = p.u; q.v = p.v;
+    flushWheel(i);
+  }
+  async function flushWheel(i) {
+    const q = S.wq[i]; if (!q || q.busy || !q.n) return;
+    const w = winOf(S.slots[i]); if (!w) { q.n = 0; return; }
+    const n = Math.max(-10, Math.min(10, q.n)); q.n -= n; q.busy = true;
+    const r = await api("/api/kakao/input", { id: w.id, kind: "wheel", u: q.u, v: q.v, n });
+    q.busy = false;
+    if (!r.ok) { q.n = 0; toast(r.data.error || "스크롤하지 못했습니다", true); return; }
+    if (q.n) flushWheel(i); else soon(i);
+  }
+  async function toggleKb(i) {
+    const w = winOf(S.slots[i]); if (!w) return;
+    const on = !w.keyboard;
+    const r = await api("/api/kakao/keyboard", { id: w.id, on });
+    if (!r.ok) { toast(r.data.error || "연결하지 못했습니다", true); return; }
+    S.wins.forEach(x => { x.keyboard = on && x.id === w.id; });
+    toast(on ? "PC 키보드를 이 방에 연결했습니다 · PC에서 친 글자와 Enter가 이 방으로 갑니다(PC에서 다른 창을 누르면 끊김)" : "키보드 연결을 끊었습니다");
+    for (let j = 0; j < S.n; j++) { resetView(j); paintSlot(j); }   // 입력칸까지 보이는 그림으로 바뀐다
+    S.tick = 0; loop.now();
+  }
+
   function bindView(view, i) {
     let d = null;
     view.addEventListener("pointerdown", (e) => {
       if (!view.querySelector("img") || e.button > 0) return;
-      d = { id: e.pointerId, x: e.clientX, y: e.clientY, pan: panOf(i), moved: false };
-      if (view.classList.contains("zoomed")) view.setPointerCapture?.(e.pointerId);
+      d = { id: e.pointerId, x: e.clientX, y: e.clientY, pan: panOf(i), moved: false, axis: null, sent: 0 };
+      if (view.classList.contains("zoomed") || S.ctl[i]) view.setPointerCapture?.(e.pointerId);
     });
     view.addEventListener("pointermove", (e) => {
-      if (!d || !view.classList.contains("zoomed")) return;
+      if (!d) return;
       if (e.pointerId !== d.id || (e.pointerType === "mouse" && !(e.buttons & 1))) { d = null; return; }   // 남은 끌기 상태로 움직이지 않게
-      const dx = e.clientX - d.x;
-      if (!d.moved && Math.abs(dx) < 8) return;
-      d.moved = true;
+      const dx = e.clientX - d.x, dy = e.clientY - d.y;
+      if (!d.moved && Math.hypot(dx, dy) < 8) return;
+      if (!d.moved) { d.moved = true; d.axis = Math.abs(dy) > Math.abs(dx) ? "y" : "x"; }
+      if (S.ctl[i] && d.axis === "y") {   // 조작 모드 위아래 끌기 = 카톡 스크롤(손가락을 내리면 위쪽 대화)
+        const want = Math.trunc(dy / WHEEL_PX);
+        if (want !== d.sent) { queueWheel(i, want - d.sent, d.x, d.y); d.sent = want; }
+        return;
+      }
+      if (!view.classList.contains("zoomed")) return;
       S.pan[i] = Math.max(0, Math.min(1, d.pan - dx / (view.clientWidth * (S.zoom - 1))));
       applyZoom(i);
     });
     const end = (e) => {
       if (!d) return;
       const tap = !d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 8 && e.type === "pointerup";
-      if (d.moved) save();
+      if (d.moved && d.axis === "x") save();
       d = null;
-      if (tap) { S.fit[i] = !S.fit[i]; save(); applyZoom(i); }   // 살짝 누르면 창 전체 보기와 바뀜
+      if (!tap) return;
+      if (S.ctl[i]) sendClick(i, e.clientX, e.clientY);                // 조작 모드: 카톡에서 그 자리를 클릭
+      else { S.fit[i] = !S.fit[i]; save(); applyZoom(i); }            // 보기 모드: 창 전체 보기와 바뀜
     };
     view.addEventListener("pointerup", end);
     view.addEventListener("pointercancel", end);
-    view.addEventListener("lostpointercapture", () => { if (d?.moved) save(); d = null; });
+    view.addEventListener("lostpointercapture", () => { if (d?.moved && d.axis === "x") save(); d = null; });
+    view.addEventListener("wheel", (e) => {   // PC 브라우저에서 시험할 때: 마우스 휠도 조작 모드면 카톡으로
+      if (!S.ctl[i] || !view.querySelector("img")) return;
+      e.preventDefault();
+      queueWheel(i, e.deltaY < 0 ? 1 : -1, e.clientX, e.clientY);
+    }, { passive: false });
   }
 
   const winOf = (title) => title ? S.wins.find(w => w.title === title) || null : null;
@@ -156,6 +227,10 @@
     name.textContent = title || "방 고르기"; name.classList.toggle("empty", !title);
     name.title = title ? title + " · 눌러서 다른 방 고르기" : "이 칸에 보여 줄 방 고르기";
     const w = winOf(title); front.hidden = !w;
+    const ctl = $("kkCtl" + i), kb = $("kkKb" + i), can = !!w && S.control && (!w.minimized || S.keepVisible);
+    if (ctl) { ctl.hidden = !can; ctl.classList.toggle("on", !!S.ctl[i] && can); }
+    if (kb) { kb.hidden = !can; kb.classList.toggle("on", !!w?.keyboard); }
+    name.closest(".kk-slot")?.classList.toggle("kb", !!w?.keyboard);
     if (!S.available) return msg(i, S.reason || "카카오톡 보기를 사용할 수 없습니다");
     if (S.listErr) return msg(i, S.listErr);
     if (!S.running) return msg(i, "PC에서 카카오톡이 실행 중이 아닙니다");
@@ -185,7 +260,7 @@
     if (!r.ok) { S.listErr = r.data.error || "불러오지 못했습니다"; return; }
     S.listErr = "";
     S.available = r.data.available !== false; S.running = !!r.data.running; S.reason = r.data.reason || "";
-    S.wins = r.data.windows || []; S.recent = r.data.recent || []; S.keepVisible = !!r.data.keep_visible;
+    S.wins = r.data.windows || []; S.recent = r.data.recent || []; S.keepVisible = !!r.data.keep_visible; S.control = !!r.data.control;
     autofill();
     const open = S.wins.length;
     $("kkNote").textContent = !S.available ? (S.reason || "") : !S.running ? "PC 카톡 꺼짐"
@@ -213,7 +288,9 @@
         const blob = await r.blob();
         if (my !== S.seq[i] || S.slots[i] !== w.title) return;
         const old = S.view[i]; if (old?.url) URL.revokeObjectURL(old.url);
-        S.view[i] = { id: w.id, sig: +r.headers.get("X-Shot-Sig"), url: URL.createObjectURL(blob), at: Date.now(), px };
+        const bx = (r.headers.get("X-Shot-Box") || "").split(",").map(Number);
+        S.view[i] = { id: w.id, sig: +r.headers.get("X-Shot-Sig"), url: URL.createObjectURL(blob), at: Date.now(), px,
+                      box: bx.length === 4 && bx.every(Number.isFinite) ? bx : (prev?.box || null) };
         S.minFail[i] = null;
         paintSlot(i);
         return;

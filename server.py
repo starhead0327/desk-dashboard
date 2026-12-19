@@ -20,7 +20,7 @@ import time
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated, Any, Callable, Optional
+from typing import Annotated, Any, Callable, Literal, Optional
 from urllib.parse import quote, urlsplit
 
 from fastapi import FastAPI, Query, Request
@@ -91,7 +91,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # 버튼 페이지(스트림덱처럼 5×3): 이 PC(localhost) 화면에서만 만들고 고친다. 태블릿은 누르기만
     "deck": copy.deepcopy(DEFAULT_DECK),
     # 5번 페이지: 카카오톡 채팅창 2·3·4분할 보기(화면을 따서 보여 줌, 메모리에만). 최근 방 이름은 데이터 폴더에만
-    "kakao": {"enabled": True, "keep_minimized_visible": True},
+    "kakao": {"enabled": True, "keep_minimized_visible": True, "allow_control": True},
     # 6번 페이지: 펜 패드(태블릿 펜 → 이 PC의 펜 입력). 기본 꺼짐: true로 두거나 이 PC(localhost) 화면에서 켤 때만 입력한다
     # 펜 입력: home_only면 집 네트워크(home_networks: 공유기 MAC 해시, 화면에서 등록)에서만 켜진다
     "pen": {"enabled": False, "home_only": True, "home_networks": []},
@@ -287,6 +287,20 @@ class KakaoOpenIn(BaseModel):
 
 class KakaoFocusIn(BaseModel):
     id: int = Field(..., ge=1, lt=2 ** 63)
+
+
+class KakaoInputIn(BaseModel):
+    id: int = Field(..., ge=1, lt=2 ** 63)
+    kind: Literal["click", "wheel"]
+    u: float = Field(..., ge=0, le=1)
+    v: float = Field(..., ge=0, le=1)
+    n: int = Field(0, ge=-10, le=10)
+    box: Optional[list[int]] = Field(None, min_length=4, max_length=4)   # 누른 기기가 보던 그림의 창 안 위치(X-Shot-Box)
+
+
+class KakaoKeyboardIn(BaseModel):
+    id: int = Field(..., ge=1, lt=2 ** 63)
+    on: bool
 
 
 class PenIn(BaseModel):
@@ -679,6 +693,8 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
         st = r.get("status")
         hdr = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
         if st == "ok":
+            if r.get("box"):
+                hdr["X-Shot-Box"] = ",".join(str(int(x)) for x in r["box"])   # 태블릿이 누를 때 돌려보내 그림이 바뀌었는지 확인
             return Response(r["png"], media_type="image/png", headers={**hdr, "X-Shot-Sig": str(r["sig"])})
         if st == "same":
             return Response(status_code=204, headers={**hdr, "X-Shot-Sig": str(r["sig"])})
@@ -696,6 +712,18 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
     def kakao_focus(body: KakaoFocusIn):
         """열려 있는 카톡 채팅창만 PC 화면 앞으로(최소화돼 있으면 복원)."""
         r = kakao.focus(body.id)
+        return JSONResponse({**r, "ok": bool(r.get("ok"))}, status_code=200 if r.get("ok") else 409)
+
+    @app.post("/api/kakao/input")
+    def kakao_input(body: KakaoInputIn):
+        """태블릿 그림 위 한 점을 그 채팅창에 누르기·휠로 보낸다(화면 밖 창도). 글자 입력은 보내지 않는다."""
+        r = kakao.control(body.id, body.kind, body.u, body.v, body.n, body.box)
+        return JSONResponse({**r, "ok": bool(r.get("ok"))}, status_code=200 if r.get("ok") else 409)
+
+    @app.post("/api/kakao/keyboard")
+    def kakao_keyboard(body: KakaoKeyboardIn):
+        """PC 키보드를 그 채팅창에 연결·끊기(창은 화면 밖에 둔 채로). PC에서 다른 창을 누르면 저절로 끊긴다."""
+        r = kakao.keyboard(body.id, body.on)
         return JSONResponse({**r, "ok": bool(r.get("ok"))}, status_code=200 if r.get("ok") else 409)
 
     # ---- 6번 페이지: 펜 패드(와콤 펜 태블릿처럼) ----
