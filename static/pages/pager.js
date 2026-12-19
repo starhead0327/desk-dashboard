@@ -117,11 +117,22 @@
   });
 
   // 배지: 페이지와 무관하게 5초마다 아주 작은 요약만 받는다.
+  // 작업 페이지를 숨긴 기기에서는 Claude 승인·입력 대기를 알릴 점이 없으므로 왼쪽 아래 작은 표시로 알린다
+  let ccChip = null;
+  function paintClaudeChip(n) {
+    const show = n > 0 && !DD.order.includes("work");
+    if (!show) { ccChip?.remove(); ccChip = null; return; }
+    if (!ccChip) { ccChip = el("div", "cc-chip"); ccChip.setAttribute("role", "status"); document.body.append(ccChip); }
+    ccChip.textContent = `● Claude 승인·입력 대기 ${n}`;
+    ccChip.title = "PC에서 승인하세요. 작업 페이지는 위 막대 '페이지'에서 켤 수 있습니다";
+  }
+
   async function pollBadges() {
     const r = await api("/api/badges");
     if (r.ok) {
       DD.badges = r.data;
       paintDots();
+      paintClaudeChip(r.data.claude_waiting || 0);
       for (const f of DD.badgeHooks) { try { f(r.data); } catch (e) { console.error(e); } }
     }
     setTimeout(pollBadges, document.hidden ? 15000 : 5000);
@@ -137,7 +148,9 @@
       b.append(el("span", null, DD.pages[p.id]?.title || p.id), el("span", "ck", p.id === "system" ? "항상" : on ? "✓ 보임" : "숨김"));
       if (p.id === "system") b.disabled = true;
       else b.onclick = () => {
-        const v = readVis(); v[p.id] = !on; localStorage.setItem(VIS_KEY, JSON.stringify(v));
+        const v = readVis(); v[p.id] = !on;
+        try { localStorage.setItem(VIS_KEY, JSON.stringify(v)); }
+        catch { toast("이 브라우저에 저장하지 못했습니다(사생활 보호 모드 등)", true); return; }
         location.reload();  // 페이지 구성이 바뀌면 처음부터 다시 그린다(폴링·스와이프 위치가 꼬이지 않게)
       };
       body.append(b);
@@ -147,7 +160,7 @@
   $("pagesBtn").onclick = openPages;
 
   async function init() {
-    let list = DEFAULT_ORDER.map(id => ({ id, hidden: false }));
+    let list = DEFAULT_ORDER.map(id => ({ id, hidden: id === "work" }));  // 서버 기본값과 같게(작업은 숨김)
     const r = await api("/api/pages");
     if (r.ok && Array.isArray(r.data.pages)) list = r.data.pages.filter(p => p && p.enabled !== false).map(p => ({ id: p.id, hidden: !!p.hidden }));
     list = list.filter((p, i) => DD.pages[p.id] && list.findIndex(q => q.id === p.id) === i);

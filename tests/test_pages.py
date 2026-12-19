@@ -31,6 +31,15 @@ def test_pages_legacy_claude_reentry_become_work():
                           {"id": "work", "enabled": True, "hidden": False}]
 
 
+def test_pages_legacy_merge_ignores_hidden_of_disabled_row():
+    """하나는 끄고 하나는 숨겼으면 합친 '작업'은 숨김(꺼진 줄의 hidden:false가 보이게 만들지 않음)."""
+    cfg = server.load_config()
+    cfg.update(mock=True, lan_mode=False, pages=[{"id": "claude", "enabled": False}, {"id": "reentry", "hidden": True}])
+    with TestClient(server.create_app(cfg)) as c:
+        d = c.get("/api/pages").json()
+    assert d["pages"] == [{"id": "work", "enabled": True, "hidden": True}]
+
+
 def test_badges_shape(client):
     d = client.get("/api/badges").json()
     assert d["ok"] is True

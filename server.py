@@ -452,8 +452,10 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
             row = {"id": pid, "enabled": bool(p.get("enabled", True)), "hidden": bool(p.get("hidden", False))}
             if pid in seen:  # 옛 설정에 claude·reentry가 둘 다 있으면 하나라도 켜져 있으면 켬
                 prev = seen[pid]
-                prev["enabled"] = prev["enabled"] or row["enabled"]
-                prev["hidden"] = prev["hidden"] and row["hidden"]
+                if row["enabled"]:
+                    # 숨김은 켜진 줄끼리만 합친다(꺼진 줄의 hidden:false가 숨겨 둔 줄을 보이게 만들지 않게)
+                    prev["hidden"] = (prev["hidden"] and row["hidden"]) if prev["enabled"] else row["hidden"]
+                    prev["enabled"] = True
                 continue
             seen[pid] = row
             out.append(row)

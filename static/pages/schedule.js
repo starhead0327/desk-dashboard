@@ -185,6 +185,9 @@
     const min = now.getHours() * 60 + now.getMinutes();
     // 빨간 선은 오늘 칸 안에만 긋는다(자정이 지나면 다음 날 칸으로 옮김)
     const col = nl.closest(".wk-body")?.querySelector(`.wk-col[data-day="${key}"]`);
+    // 지금 시각이 좁혀 둔 범위를 벗어났지만 설정 범위 안이면(정각을 넘김 등) 범위를 다시 계산해 그린다 — 다음 일정 갱신(60초)을 기다리지 않게
+    const [c0, c1] = S.hours;
+    if (col && (min < h0 * 60 || min > h1 * 60) && min >= c0 * 60 && min <= c1 * 60) { renderWeek(); return; }
     const visible = !!col && min >= h0 * 60 && min <= h1 * 60;
     nl.hidden = !visible;
     if (col && nl.parentElement !== col) col.append(nl);

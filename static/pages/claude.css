@@ -1,3 +1,9 @@
+/* 작업 페이지를 숨긴 기기: 왼쪽 아래 'Claude 승인·입력 대기' 표시(pager.js) */
+.cc-chip { position: fixed; left: calc(var(--gap) * 2); bottom: calc(var(--gap) + 20px); z-index: 9; padding: 8px 14px; border-radius: 99px;
+  background: #3d1c1f; border: 1px solid var(--crit); color: #ffc2c2; font-size: var(--fs-s); font-weight: 700; white-space: nowrap;
+  box-shadow: 0 8px 26px rgba(0,0,0,.5); pointer-events: none; }
+body.pen-on .cc-chip { display: none; }
+
 /* 작업 페이지 위쪽: Claude Code 작업 현황 */
 .cc { height: 100%; display: flex; flex-direction: column; gap: var(--gap); min-height: 0; }
 .cc-top { display: flex; flex-direction: row; align-items: center; gap: 14px; padding: 10px 16px; flex-wrap: wrap; }

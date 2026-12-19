@@ -573,6 +573,7 @@ function aiBlocks(view, full) {
       b.append(row);
     }
     if (!s.limits.length) b.append(el("div", "aierr", s.error || "표시할 한도가 없습니다"));
+    else if (!shown.length) b.append(el("div", "aierr", "지금 쓰는 한도 없음"));
     return b;
   });
 }
@@ -599,6 +600,7 @@ function renderAi(a, provs, w) {
     return;
   }
   aiwSig = ""; aiwView = null;
+  if (drawer?.type === "ai") closeSheet();  // 위젯 데이터가 사라지면 열린 창의 옛 값을 남기지 않는다
   if (!a || !a.available) { $("aiTitle").textContent = "AI 한도"; badge.hidden = false; badge.className = "badge bad"; badge.textContent = "데이터 없음"; }
   else {
     $("aiTitle").textContent = `${a.provider || "AI"} 한도` + (a.plan ? ` · ${a.plan}` : "");
