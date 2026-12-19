@@ -81,9 +81,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
                 "forecast": {"enabled": True, "place": "", "lat": None, "lon": None, "refresh_minutes": 30}},
     "quick_actions": copy.deepcopy(DEFAULT_QUICK_ACTIONS),
     # v3 가로 페이지: 순서와 표시 여부. 목록에 없는 id는 무시된다.
+    # enabled=false는 아예 빼고, hidden=true는 기본으로 숨김(태블릿 화면 위 '페이지'에서 기기마다 다시 켤 수 있음).
+    # 예전 id "claude"·"reentry"는 둘을 합친 "work"(작업) 페이지로 읽는다.
     "pages": [{"id": "system", "enabled": True}, {"id": "schedule", "enabled": True},
-              {"id": "claude", "enabled": True}, {"id": "reentry", "enabled": True},
-              {"id": "kakao", "enabled": True}, {"id": "pen", "enabled": True}],
+              {"id": "work", "enabled": True, "hidden": True},
+              {"id": "kakao", "enabled": True}, {"id": "pen", "enabled": True, "hidden": True}],
     # 5번 페이지: 카카오톡 채팅창 2·3·4분할 보기(화면을 따서 보여 줌, 메모리에만). 최근 방 이름은 데이터 폴더에만
     "kakao": {"enabled": True},
     # 6번 페이지: 펜 패드(태블릿 펜 → 이 PC의 펜 입력). 기본 꺼짐: true로 두거나 이 PC(localhost) 화면에서 켤 때만 입력한다
@@ -437,14 +439,25 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
 
     # ---- API ----
     # ---- v3 페이지 ----
+    LEGACY_PAGES = {"claude": "work", "reentry": "work"}  # 두 페이지를 '작업' 한 장으로 합침
+
     def _pages() -> list[dict]:
-        out = []
+        out, seen = [], {}
         for p in cfg.get("pages") or []:
             if isinstance(p, str):
                 p = {"id": p}
-            if isinstance(p, dict) and isinstance(p.get("id"), str):
-                out.append({"id": p["id"], "enabled": bool(p.get("enabled", True))})
-        return out or [{"id": "system", "enabled": True}]
+            if not (isinstance(p, dict) and isinstance(p.get("id"), str)):
+                continue
+            pid = LEGACY_PAGES.get(p["id"], p["id"])
+            row = {"id": pid, "enabled": bool(p.get("enabled", True)), "hidden": bool(p.get("hidden", False))}
+            if pid in seen:  # 옛 설정에 claude·reentry가 둘 다 있으면 하나라도 켜져 있으면 켬
+                prev = seen[pid]
+                prev["enabled"] = prev["enabled"] or row["enabled"]
+                prev["hidden"] = prev["hidden"] and row["hidden"]
+                continue
+            seen[pid] = row
+            out.append(row)
+        return out or [{"id": "system", "enabled": True, "hidden": False}]
 
     @app.get("/api/pages")
     def pages():

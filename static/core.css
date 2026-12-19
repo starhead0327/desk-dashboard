@@ -88,9 +88,10 @@ input.tok { width: 100%; font: inherit; font-size: var(--fs-m); padding: 14px; b
 .pager::-webkit-scrollbar { display: none; }
 .page { flex: 0 0 100%; width: 100vw; height: 100%; scroll-snap-align: start; scroll-snap-stop: always; overflow: hidden; position: relative; }
 .dots { position: fixed; left: 50%; bottom: 0; transform: translateX(-50%); display: flex; z-index: 6; }
-.dots button { width: 30px; height: calc(var(--gap) + 12px); display: flex; align-items: flex-end; justify-content: center; padding-bottom: max(2px, calc(var(--gap) / 2 - 4px)); }
-.dots i { display: block; width: 8px; height: 8px; border-radius: 99px; background: #3a4255; transition: width .2s, background .2s; }
-.dots button.on i { width: 20px; background: var(--muted); }
+/* 점은 화면 아래 여백 안에서 최대한 크게(누르기 쉬운 폭 40px), 지금 페이지는 길고 밝게 */
+.dots button { width: 40px; height: calc(var(--gap) + 14px); display: flex; align-items: flex-end; justify-content: center; padding-bottom: max(2px, calc(var(--gap) / 2 - 5px)); }
+.dots i { display: block; width: 10px; height: 10px; border-radius: 99px; background: #46506a; transition: width .2s, background .2s; }
+.dots button.on i { width: 28px; background: #c9d1e0; }
 .dots button.alert i { background: var(--crit); box-shadow: 0 0 6px var(--crit); }
 .dots button:focus-visible { outline: 2px solid var(--s-cpu); outline-offset: -2px; border-radius: 6px; }
 @media (orientation: portrait) { .page { overflow-y: auto; } }

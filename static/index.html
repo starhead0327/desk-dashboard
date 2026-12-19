@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="/static/pages/schedule.css">
 <link rel="stylesheet" href="/static/pages/claude.css">
 <link rel="stylesheet" href="/static/pages/reentry.css">
+<link rel="stylesheet" href="/static/pages/work.css">
 <link rel="stylesheet" href="/static/pages/kakao.css">
 <link rel="stylesheet" href="/static/pages/pen.css">
 <link rel="stylesheet" href="/static/pages/selfcheck.css">
@@ -38,6 +39,7 @@
         <span class="tconn"><span class="dot" id="connDot"></span><span id="connText">연결 중…</span></span>
         <span class="badge warn" id="mockBadge" hidden>MOCK</span>
         <button class="badge" id="lanBadge" hidden title="API 토큰 설정">LAN</button>
+        <button class="badge" id="pagesBtn" type="button" title="이 기기에서 넘겨 볼 페이지 고르기">페이지</button>
         <button class="badge" id="checkBtn" type="button" title="기능이 제대로 동작하는지 한 번씩 돌려 봅니다">점검</button>
         <button class="badge" id="pairBtn" hidden title="태블릿 카메라로 QR을 찍으면 토큰까지 한 번에 연결됩니다">태블릿 연결</button>
         <button class="badge warn" id="tokenBadge" hidden>토큰 필요 · 입력</button>
@@ -119,20 +121,18 @@
     <div class="tops" id="ramTops" aria-label="메모리 상위 앱"></div>
   </section>
 
-  <section class="card" id="net">
-    <div class="label"><span id="netIcon" class="netico"></span><span>네트워크</span><span class="sp"></span><span class="chip" id="netType">--</span></div>
-    <div class="iorow" style="margin-top:4px"><span><i class="key" style="background:var(--s-down)"></i>받기</span><b class="num" id="netDown">--</b></div>
-    <div class="iorow"><span><i class="key" style="background:var(--s-up)"></i>보내기</span><b class="num" id="netUp">--</b></div>
-    <svg class="spark" id="netSpark" viewBox="0 0 100 40" preserveAspectRatio="none" aria-label="네트워크 60초 추세"></svg>
-    <div class="legendline"><span>60초</span><span id="netMax"></span></div>
-    <div class="netmeta" id="netMeta">--</div>
-  </section>
-
-  <section class="card" id="disk">
-    <div class="label"><svg class="ricon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M5 13l2.5-8h9L19 13"/><path d="M16.5 16.5h.01"/></svg><span>디스크</span><span class="achip">⚠ 경고</span></div>
-    <div class="drives" id="drives"></div>
-    <div class="iorow diskio"><span>읽기</span><b class="num" id="diskR">--</b></div>
-    <div class="iorow diskio"><span>쓰기</span><b class="num" id="diskW">--</b></div>
+  <!-- 네트워크·디스크: 한 칸에 위아래로(숫자만, 추세선 없음) -->
+  <section class="card" id="io">
+    <div class="iosec" id="net">
+      <div class="label"><span id="netIcon" class="netico"></span><span>네트워크</span><span class="sp"></span><span class="chip" id="netType">--</span></div>
+      <div class="iorow"><span><i class="key" style="background:var(--s-down)"></i>받기</span><b class="num" id="netDown">--</b></div>
+      <div class="iorow"><span><i class="key" style="background:var(--s-up)"></i>보내기</span><b class="num" id="netUp">--</b></div>
+    </div>
+    <div class="iosec" id="disk">
+      <div class="label"><svg class="ricon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M5 13l2.5-8h9L19 13"/><path d="M16.5 16.5h.01"/></svg><span>디스크</span><span class="achip">⚠ 경고</span></div>
+      <div class="drives" id="drives"></div>
+      <div class="iorow diskio"><span>읽기 <b class="num" id="diskR">--</b></span><span>쓰기 <b class="num" id="diskW">--</b></span></div>
+    </div>
   </section>
   </div>
 
@@ -163,6 +163,7 @@
 <script src="/static/pages/schedule.js"></script>
 <script src="/static/pages/claude.js"></script>
 <script src="/static/pages/reentry.js"></script>
+<script src="/static/pages/work.js"></script>
 <script src="/static/pages/kakao.js"></script>
 <script src="/static/pages/pen.js"></script>
 <script src="/static/pages/selfcheck.js"></script>

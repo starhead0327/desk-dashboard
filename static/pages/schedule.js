@@ -33,8 +33,8 @@
           <div class="sch-head"><h2>할 일</h2><span class="badge warn" id="tkMock" hidden>예시</span><span class="sp"></span><select class="tk-sel" id="tkSel" aria-label="할 일 목록"></select></div>
           <form class="tk-add" id="tkForm" autocomplete="off">
             <input id="tkTitle" type="text" maxlength="500" placeholder="새 할 일" enterkeyhint="done" aria-label="새 할 일 제목">
+            <input id="tkDue" type="date" aria-label="마감일(선택)" title="마감일(선택)">
             <button type="submit" id="tkAddBtn">추가</button>
-            <div class="row2"><input id="tkDue" type="date" aria-label="마감일(선택)"><span></span></div>
           </form>
           <div class="tk-list" id="tkList"></div>
         </section>
@@ -82,10 +82,33 @@
     return evs;
   }
 
+  // 시간표 세로 범위: 설정(schedule.hours) 안에서 이번 주 일정이 실제로 있는 시간대(+ 지금 시각)만.
+  // 빈 시간이 줄어든 만큼 일정 칸이 커진다. 최소 8시간은 보여 준다.
+  const MIN_SPAN_H = 8;
+  function viewHours(d, days, today) {
+    const [c0, c1] = S.hours;
+    let lo = 24, hi = 0;
+    for (const day of days) {
+      const d0 = day.getTime(), d1 = d0 + 86400000;
+      for (const e of d.events || []) {
+        if (e.all_day) continue;
+        const s = new Date(e.start).getTime(), en = new Date(e.end || e.start).getTime();
+        if (!(s < d1 && en > d0)) continue;
+        lo = Math.min(lo, Math.floor((Math.max(s, d0) - d0) / 3600000));
+        hi = Math.max(hi, Math.ceil((Math.min(en, d1) - d0) / 3600000));
+      }
+      if (ymd(day) === today) { const n = new Date(), h = n.getHours(); lo = Math.min(lo, h); hi = Math.max(hi, h + 1); }
+    }
+    lo = Math.max(c0, lo); hi = Math.min(c1, hi);
+    if (lo >= hi) return [c0, c1];
+    while (hi - lo < MIN_SPAN_H && (hi < c1 || lo > c0)) { if (hi < c1) hi++; if (hi - lo < MIN_SPAN_H && lo > c0) lo--; }
+    return [lo, hi];
+  }
+
   function renderWeek() {
     const d = S.data; if (!d) return;
     const grid = $("schGrid"), days = d.days.map(parseDay), today = ymd(new Date());
-    const [h0, h1] = S.hours, span = (h1 - h0) * 60;
+    const [h0, h1] = S.view = viewHours(d, days, today), span = (h1 - h0) * 60;
     const first = days[0], last = days[6];
     $("schTitle").textContent = (S.week === 0 ? "이번 주" : S.week === -1 ? "지난주" : S.week === 1 ? "다음 주" : `${S.week > 0 ? "+" : ""}${S.week}주`) +
       ` · ${first.getMonth() + 1}월 ${first.getDate()}일–${last.getMonth() === first.getMonth() ? "" : last.getMonth() + 1 + "월 "}${last.getDate()}일`;
@@ -158,7 +181,7 @@
 
   function placeNow() {
     const nl = $("schNow"); if (!nl || !S.data) return;
-    const now = new Date(), key = ymd(now), [h0, h1] = S.hours;
+    const now = new Date(), key = ymd(now), [h0, h1] = S.view || S.hours;
     const min = now.getHours() * 60 + now.getMinutes();
     // 빨간 선은 오늘 칸 안에만 긋는다(자정이 지나면 다음 날 칸으로 옮김)
     const col = nl.closest(".wk-body")?.querySelector(`.wk-col[data-day="${key}"]`);

@@ -1,4 +1,4 @@
-// v3 3번 페이지: Claude Code 작업 현황(hooks로 받은 세션 상태). 승인은 PC에서 한다 — 여기서는 표시만.
+// 작업 페이지 위쪽: Claude Code 작업 현황(hooks로 받은 세션 상태). 승인은 PC에서 한다 — 여기서는 표시만.
 (function () {
   const LABEL = { working: "작업 중", approval: "승인 대기", input: "입력 대기", done: "완료", ended: "종료" };
   const S = { data: null, sig: "", openId: null };
@@ -127,5 +127,5 @@
   }
 
   const loop = DD.loop(async () => { await load(); return 3000; }, 3000);
-  DD.register({ id: "claude", title: "Claude Code", mount, start() { S.sig = ""; loop.start(); }, stop() { loop.stop(); } });
+  DD.parts.claude = { mount, start() { S.sig = ""; loop.start(); }, stop() { loop.stop(); } };  // 작업 페이지(work.js) 위쪽
 })();

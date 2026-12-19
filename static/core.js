@@ -129,6 +129,8 @@ $("tokenFab").onclick = openToken;
 // start()는 그 페이지가 보이게 될 때(즉시 한 번 갱신 + 폴링 시작), stop()은 다른 페이지로 넘어갈 때 불린다.
 const DD = window.DD = {
   pages: {}, order: [], cur: -1, badges: {}, badgeHooks: [],
+  // parts: 한 페이지 안에 들어가는 조각(같은 모양 {mount, start, stop}). 작업 페이지 = claude + reentry
+  parts: {},
   register(p) { this.pages[p.id] = p; },
   // 보이는 동안만 도는 폴링 루프. fn은 다음 간격(ms)을 돌려줄 수 있다.
   loop(fn, ms) {

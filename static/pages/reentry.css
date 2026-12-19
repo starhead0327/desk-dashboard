@@ -1,17 +1,20 @@
-/* v3 4번 페이지: 작업 재진입 + 모든 페이지 위에 뜨는 재진입 카드 */
-.re { height: 100%; padding: var(--gap); display: grid; gap: var(--gap); grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); grid-template-rows: auto auto auto minmax(0, 1fr); }
-.re-bar { grid-column: 1 / -1; display: flex; align-items: center; gap: 16px; flex-wrap: wrap; flex-direction: row; }
-.re-rec { display: flex; align-items: center; gap: 10px; font-size: var(--fs-l); font-weight: 600; }
-.re-rec i { width: 16px; height: 16px; border-radius: 50%; background: var(--good); box-shadow: 0 0 10px var(--good); }
+/* 작업 페이지 아래쪽: 작업 재진입 + 다른 페이지의 작은 '아까 하던 작업' 알림 */
+.re { height: 100%; display: grid; gap: var(--gap); grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); min-height: 0; }
+/* 타임라인 카드 제목 줄: 기록 상태 · 제목 · 안내 · 일시정지 */
+.re-tlh { display: flex; align-items: center; gap: 12px; min-width: 0; white-space: nowrap; }
+.re-tlh .sp { flex: 1; }
+.re-tlt { color: var(--muted); font-size: var(--fs-s); font-weight: 600; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.re-tlt span { font-weight: 400; margin-left: 6px; }
+.re-rec { display: flex; align-items: center; gap: 8px; font-size: var(--fs-m); font-weight: 700; flex: none; }
+.re-rec i { width: 12px; height: 12px; border-radius: 50%; background: var(--good); box-shadow: 0 0 8px var(--good); }
 .re-rec.paused i { background: var(--warn); box-shadow: none; border-radius: 3px; }
 .re-rec.off i { background: var(--dim); box-shadow: none; }
 .re-rec.paused { color: var(--warn); }
-.re-bar .sp { flex: 1; }
-.re-btn { min-height: clamp(44px, 6.6vh, 58px); padding: 0 22px; border-radius: 12px; background: var(--card2); border: 1px solid var(--line); font-size: var(--fs-m); font-weight: 700; white-space: nowrap; }
+.re-info { min-height: 44px; padding: 0 14px; border-radius: 12px; background: #10141c; border: 1px solid var(--line); color: var(--muted); font-size: var(--fs-s); flex: none; }
+.re-info.warn { color: var(--warn); border-color: #4a3c17; background: #2b2412; }
+.re-btn { min-height: 44px; padding: 0 20px; border-radius: 12px; background: var(--card2); border: 1px solid var(--line); font-size: var(--fs-m); font-weight: 700; white-space: nowrap; flex: none; }
 .re-btn.pri { background: #22304a; border-color: var(--s-cpu); }
-.re-btn:active { filter: brightness(1.3); }
-.re-privacy { grid-column: 1 / -1; font-size: var(--fs-xs); color: var(--muted); line-height: 1.5; margin-top: -4px; }
-.re-privacy b { color: var(--warn); }
+.re-btn:active, .re-info:active { filter: brightness(1.3); }
 .re-tl { grid-column: 1 / -1; gap: 8px; }
 .re-tl-bar { position: relative; height: clamp(34px, 5.4vh, 52px); border-radius: 8px; background: #10141c; overflow: hidden; }
 .re-tl-bar .sg { position: absolute; top: 0; bottom: 0; border-right: 2px solid var(--card); }
@@ -31,11 +34,20 @@
 .re-app .m span { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .re-app .meter { height: 5px; }
 .re-side { gap: 10px; overflow: hidden; }
+#reCardHost { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .re-empty { color: var(--muted); font-size: var(--fs-s); padding: 14px 2px; line-height: 1.5; }
 
 /* 재진입 카드(공용) */
 .rc { background: #171c28; border: 1px solid #2c3550; border-radius: 16px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
-.rc-float { position: fixed; right: calc(var(--gap) * 2); bottom: calc(var(--gap) + 30px); width: min(460px, 42vw); z-index: 9; box-shadow: 0 12px 40px rgba(0,0,0,.55); }
+.sheet .rc { background: none; border: 0; padding: 0; }
+/* 다른 페이지의 작은 알림: 화면을 가리지 않게 한 줄짜리 알약 모양 */
+.rc-pill { position: fixed; right: calc(var(--gap) * 2); bottom: calc(var(--gap) + 20px); z-index: 9; display: flex; align-items: center; gap: 2px;
+  padding: 3px; border-radius: 99px; background: #1d2640; border: 1px solid #3a4f80; box-shadow: 0 8px 26px rgba(0,0,0,.5); max-width: 60vw; }
+.rc-pill-open { display: flex; align-items: baseline; gap: 8px; min-height: 42px; padding: 0 6px 0 16px; border-radius: 99px; white-space: nowrap; min-width: 0; overflow: hidden; }
+.rc-pill-open b { font-size: var(--fs-s); font-weight: 700; color: var(--text); }
+.rc-pill-open span { font-size: var(--fs-xs); color: #aab6d3; overflow: hidden; text-overflow: ellipsis; }
+.rc-pill-x { width: 42px; height: 42px; border-radius: 50%; color: var(--muted); font-size: 16px; flex: none; }
+.rc-pill button:active { background: #26314f; }
 .rc-h { display: flex; align-items: center; gap: 8px; }
 .rc-h b { font-size: var(--fs-m); flex: 1; }
 .rc-h span { font-size: var(--fs-xs); color: var(--muted); }
@@ -51,4 +63,4 @@
 .rc-last div b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
 .rc-last button { min-height: 48px; padding: 0 14px; border-radius: 10px; background: #22304a; border: 1px solid var(--s-cpu); font-weight: 700; white-space: nowrap; }
 .rc-cc { font-size: var(--fs-xs); color: #6fdc80; }
-@media (orientation: portrait) { .re { grid-template-columns: 1fr; grid-template-rows: auto; height: auto; } .rc-float { width: 92vw; } }
+@media (orientation: portrait) { .re { grid-template-columns: 1fr; grid-template-rows: auto; height: auto; } .re-tlh { flex-wrap: wrap; } }

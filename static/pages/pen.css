@@ -2,7 +2,7 @@
 .pn { height: 100%; padding: var(--gap); display: flex; flex-direction: column; gap: var(--gap); }
 .pn-bar { display: flex; flex-direction: row; align-items: center; gap: 12px; padding: 8px 14px; flex-wrap: wrap; flex: none;
   min-height: 0; }   /* 세로 화면 공통 카드 최소 높이(190px)를 쓰지 않음 */
-.pn-bar h2 { margin: 0; font-size: var(--fs-m); font-weight: 600; }
+.pn-bar h2 { margin: 0; font-size: var(--fs-m); font-weight: 700; }
 .pn-bar .sp { flex: 1; }
 .pn-state { font-size: var(--fs-s); color: var(--muted); padding: 4px 12px; border-radius: 99px; background: #10141c; border: 1px solid var(--line);
   max-width: 46ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -11,12 +11,13 @@
 .pn-state.bad { color: #fca5a5; border-color: rgba(252,165,165,.45); }
 .pn-seg { display: inline-flex; background: #10141c; border: 1px solid var(--line); border-radius: 12px; padding: 3px; gap: 3px; }
 .pn-seg[hidden] { display: none; }
-.pn-seg button { padding: 0 12px; height: 36px; border-radius: 9px; color: var(--muted); font-size: var(--fs-s); font-weight: 600; }
+/* 누르는 칸은 높이 44–48px로 키우되 글씨 폭은 그대로 — 위 막대가 한 줄에 들어가게 */
+.pn-seg button { padding: 0 14px; height: 44px; border-radius: 9px; color: var(--muted); font-size: var(--fs-s); font-weight: 600; }
 .pn-seg button.on { background: var(--card2); color: var(--text); }
 .pn-fps { font-size: var(--fs-xs); color: var(--dim); min-width: 6ch; font-variant-numeric: tabular-nums; }
-.pn-chk { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-s); color: var(--muted); }
-.pn-chk input { width: 20px; height: 20px; }
-.pn-btn { height: 40px; padding: 0 16px; border-radius: 12px; background: var(--card2); color: var(--text); font-size: var(--fs-s); font-weight: 600; border: 1px solid var(--line); }
+.pn-chk { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; font-size: var(--fs-s); color: var(--muted); }
+.pn-chk input { width: 24px; height: 24px; }
+.pn-btn { height: 46px; padding: 0 16px; border-radius: 12px; background: var(--card2); color: var(--text); font-size: var(--fs-s); font-weight: 600; border: 1px solid var(--line); }
 .pn-btn.pri { background: #7dd3fc; color: #0b1220; border-color: #7dd3fc; }
 .pn-btn[hidden] { display: none; }
 
@@ -31,11 +32,11 @@
 .pn-area img[hidden] { display: none; }
 .pn-area canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
 .pn-msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px; text-align: center;
-  color: var(--dim); font-size: var(--fs-s); line-height: 1.6; pointer-events: none; }
+  color: var(--dim); font-size: var(--fs-m); line-height: 1.6; pointer-events: none; }
 .pn-msg.warn { color: var(--muted); }
 
-/* 펜 패드에서는 다른 페이지의 떠 있는 카드(재진입 '아까 뭐 하고 있었지')가 패드를 가리지 않게 숨긴다 */
-body.pen-on .rc-float { display: none; }
+/* 펜 패드에서는 다른 페이지의 작은 알림(재진입 '아까 하던 작업')이 패드를 가리지 않게 숨긴다 */
+body.pen-on .rc-pill { display: none; }
 
 @media (orientation: portrait) {
   .pn-state { max-width: 100%; }

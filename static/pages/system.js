@@ -530,9 +530,18 @@ function renderAiWidget(w) {
   const foot = `작업 표시줄 위젯 · ${ageText(w.age_s) || "시각 없음"} 갱신` + (w.outdated ? " · 갱신 지연" : "");
   const sig = JSON.stringify([view, foot]);
   if (sig === aiwSig) return;
-  aiwSig = sig;
+  aiwSig = sig; aiwView = { view, foot };
   const box = $("aiw");
-  const blocks = view.map(s => {
+  const blocks = aiBlocks(view, false);
+  if (!blocks.length) blocks.push(el("div", "aierr", "위젯 설정에서 고른 서비스가 없습니다"));
+  box.replaceChildren(...blocks, el("div", "aifoot", foot));
+  if (drawer?.type === "ai") openAiSheet();
+}
+// 카드에는 서비스마다 많이 쓴 한도 2개만(사용 안 함 제외), 나머지는 카드를 누르면 창에서 전부
+const AI_CARD_LIMITS = 2;
+let aiwView = null;
+function aiBlocks(view, full) {
+  return view.map(s => {
     const b = el("div", "aisvc");
     const h = el("div", "aih");
     if (Object.hasOwn(AI_LOGOS, s.id)) {
@@ -546,7 +555,15 @@ function renderAiWidget(w) {
     const st = Object.hasOwn(SVC_STATUS, s.status) ? SVC_STATUS[s.status] : null;
     if (st) { const bd = el("span", "badge" + (st[1] ? " " + st[1] : ""), st[0]); bd.title = s.error; h.append(bd); }
     b.append(h);
-    for (const l of s.limits) {
+    let shown = s.limits;
+    if (!full) {
+      const used = s.limits.filter(l => !l.u);
+      const top = new Set([...used].sort((a, c) => (isNum(c.p) ? c.p : -1) - (isNum(a.p) ? a.p : -1)).slice(0, AI_CARD_LIMITS));
+      shown = s.limits.filter(l => top.has(l));  // 원래 순서는 유지
+      const more = s.limits.length - shown.length;
+      if (more > 0) h.append(el("span", "aimore", `+${more}`));
+    }
+    for (const l of shown) {
       const row = el("div", "ail" + (l.u ? " unused" : ""));
       const n = el("span", "n", l.n);
       const m = el("div", "meter"), i = el("i");
@@ -558,9 +575,15 @@ function renderAiWidget(w) {
     if (!s.limits.length) b.append(el("div", "aierr", s.error || "표시할 한도가 없습니다"));
     return b;
   });
-  if (!blocks.length) blocks.push(el("div", "aierr", "위젯 설정에서 고른 서비스가 없습니다"));
-  box.replaceChildren(...blocks, el("div", "aifoot", foot));
 }
+function openAiSheet() {
+  if (!aiwView || $("aiw").hidden) return;
+  if (drawer?.type !== "ai") openSheet("ai");
+  const body = el("div", "sheetbody aisheet");
+  body.append(...aiBlocks(aiwView.view, true), el("div", "aifoot", aiwView.foot));
+  sheet.replaceChildren(head("AI 사용량"), body);
+}
+$("ai").addEventListener("click", openAiSheet);
 
 function renderAi(a, provs, w) {
   const badge = $("aiBadge");
@@ -575,7 +598,7 @@ function renderAi(a, provs, w) {
     renderAiWidget(w);
     return;
   }
-  aiwSig = "";
+  aiwSig = ""; aiwView = null;
   if (!a || !a.available) { $("aiTitle").textContent = "AI 한도"; badge.hidden = false; badge.className = "badge bad"; badge.textContent = "데이터 없음"; }
   else {
     $("aiTitle").textContent = `${a.provider || "AI"} 한도` + (a.plan ? ` · ${a.plan}` : "");
@@ -618,13 +641,19 @@ function renderCpu(c, hist) {
 }
 let gpuSig = null;
 function renderGpu(gs, hist) {
+  // 첫 GPU(주 GPU)만 크게, 두 번째(보통 내장 그래픽)는 아래 한 줄로만 — 눌러서 상세는 그대로
   const box = $("gpuSecs"); gs = (gs || []).slice(0, 2);
   const sig = gs.map(g => g.luid).join("|");
   if (sig !== gpuSig) {
     gpuSig = sig;
     if (!gs.length) { box.replaceChildren(el("div", "note warn", "GPU 정보를 가져오지 못했습니다.")); return; }
-    $("gpu").classList.toggle("multi", gs.length > 1);  // GPU 두 개를 한 칸에 쌓을 때는 촘촘하게
     box.replaceChildren(...gs.map((g, i) => {
+      if (i > 0) {
+        const m = el("button", "gmini"); m.type = "button"; m.dataset.luid = g.luid;
+        m.innerHTML = `<svg class="ricon" style="color:${gpuColor(i)}" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="20" height="11" rx="2"/><circle cx="9" cy="11.5" r="3"/><path d="M15 9.5h4M15 13.5h4M6 17v3M10 17v3"/></svg><span class="gname"></span><span class="achip">⚠</span><span class="sp"></span><b class="num guse"></b><span class="chip gtemp"></span><span class="chev">›</span>`;
+        m.onclick = () => openBreakdown("gpu", g.luid);
+        return m;
+      }
       const s = el("div", "gsec"); s.dataset.luid = g.luid;
       // 아이콘 선 색 = 그 GPU의 추세선 색(이름 글자와 함께 표시되므로 색만으로 구분하지 않음)
       s.innerHTML = `<div class="label"><svg class="ricon" style="color:${gpuColor(i)}" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="20" height="11" rx="2"/><circle cx="9" cy="11.5" r="3"/><path d="M15 9.5h4M15 13.5h4M6 17v3M10 17v3"/></svg><span class="gname"></span><span class="achip">⚠</span><span class="sp"></span><span class="chip gtemp"></span><span class="chev">›</span></div>
@@ -638,7 +667,10 @@ function renderGpu(gs, hist) {
     const s = box.children[i]; if (!s) return;
     s.querySelector(".gname").textContent = gpuName(g); s.querySelector(".gname").title = g.name || "";
     setText2(s.querySelector(".guse"), fmt(g.usage, "%"), !isNum(g.usage));
-    s.querySelector(".gtemp").textContent = isNum(g.temp) ? g.temp.toFixed(0) + "℃" : "온도 N/A";
+    const gt = s.querySelector(".gtemp");
+    gt.textContent = isNum(g.temp) ? g.temp.toFixed(0) + "℃" : i > 0 ? "" : "온도 N/A";
+    gt.hidden = i > 0 && !isNum(g.temp);
+    if (i > 0) return;  // 한 줄짜리는 사용률·온도만
     const vram = isNum(g.mem_used_mb) ? `VRAM ${(g.mem_used_mb / 1024).toFixed(1)}${isNum(g.mem_total_mb) && g.mem_total_mb >= 1024 ? "/" + (g.mem_total_mb / 1024).toFixed(0) : ""} GB` : null;
     s.querySelector(".gm1").textContent = isNum(g.power_w) ? g.power_w.toFixed(0) + " W" : "";
     s.querySelector(".gm2").textContent = [vram, isNum(g.shared_used_mb) ? `공유 ${(g.shared_used_mb / 1024).toFixed(1)} GB` : null, isNum(g.clock_mhz) ? g.clock_mhz.toFixed(0) + " MHz" : null].filter(Boolean).join(" · ") || "세부 정보 없음";
@@ -675,18 +707,10 @@ function renderNet(io, net, hist) {
   setText2($("netType"), net ? (net.connected ? NET_NAME[kind] || "연결" : "연결 없음") : "--", !net?.connected);
   $("netType").classList.toggle("off", !net?.connected);
   $("netDown").textContent = fmtRate(io?.net_down_bps); $("netUp").textContent = fmtRate(io?.net_up_bps);
-  const down = hist.net_down_bps || [], up = hist.net_up_bps || [];
-  const mx = niceMax(Math.max(0, ...down.filter(isNum), ...up.filter(isNum)), 100 * 1024);
-  spark($("netSpark"), [{ data: down, color: "var(--s-down)" }, { data: up, color: "var(--s-up)" }], mx);
-  $("netMax").textContent = "눈금 최대 " + fmtRate(mx);
-  const meta = $("netMeta"); meta.replaceChildren();
-  if (!net) { meta.textContent = "--"; return; }
-  if (!net.connected) { meta.textContent = "인터넷 연결을 찾지 못했습니다"; return; }
-  const link = fmtLink(net.link_mbps);
-  if (link) { meta.append("연결 속도 "); meta.appendChild(el("b", "num", link)); }
-  const who = net.adapter || net.name;
-  if (who) meta.append((link ? " · " : "") + who);
-  meta.title = [net.name, net.adapter, link && "연결 속도 " + link].filter(Boolean).join(" · ");
+  // 어댑터 이름·연결 속도는 자주 볼 정보가 아니라 연결 종류 칩을 길게 누르면(title) 보이게만
+  const link = fmtLink(net?.link_mbps);
+  $("netType").title = !net ? "" : !net.connected ? "인터넷 연결을 찾지 못했습니다"
+    : [net.name, net.adapter, link && "연결 속도 " + link].filter(Boolean).join(" · ");
 }
 let drivesSig = "";
 function renderDisk(io, disks, disk) {
@@ -731,12 +755,13 @@ function renderAlerts(list) {
   const has = (id) => alerts.some(a => a.id === id);
   $("cpuTemp").classList.toggle("hot", has("cpu_temp"));
   $("ramPct").classList.toggle("hot", has("ram"));
-  document.querySelectorAll(".gsec").forEach(s => s.querySelector(".gtemp").classList.toggle("hot", has("gpu_temp:" + s.dataset.luid)));
+  document.querySelectorAll(".gsec, .gmini").forEach(s => s.querySelector(".gtemp").classList.toggle("hot", has("gpu_temp:" + s.dataset.luid)));
   const cards = new Set(alerts.map(a => a.card));
-  for (const id of ["cpu", "ram", "disk", "proc"]) $(id).classList.toggle("alert", cards.has(id));
+  for (const id of ["cpu", "ram", "proc"]) $(id).classList.toggle("alert", cards.has(id));
+  $("io").classList.toggle("alert", cards.has("disk"));  // 디스크는 네트워크와 한 칸(#io)을 쓴다
   const gpuAlerts = new Set(alerts.filter(a => a.card === "gpu").map(a => a.target?.gpu));
   $("gpu").classList.toggle("alert", gpuAlerts.size > 0);
-  document.querySelectorAll(".gsec").forEach(s => s.querySelector(".achip").style.display = gpuAlerts.has(s.dataset.luid) ? "inline" : "none");
+  document.querySelectorAll(".gsec, .gmini").forEach(s => s.querySelector(".achip").style.display = gpuAlerts.has(s.dataset.luid) ? "inline" : "none");
   const b = $("alertBadge");
   b.hidden = !alerts.length;
   if (alerts.length) b.textContent = `⚠ ${alerts[0].title}` + (alerts.length > 1 ? ` 외 ${alerts.length - 1}` : "");

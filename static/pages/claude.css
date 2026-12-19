@@ -1,5 +1,5 @@
-/* v3 3번 페이지: Claude Code 작업 현황 */
-.cc { height: 100%; padding: var(--gap); display: flex; flex-direction: column; gap: var(--gap); }
+/* 작업 페이지 위쪽: Claude Code 작업 현황 */
+.cc { height: 100%; display: flex; flex-direction: column; gap: var(--gap); min-height: 0; }
 .cc-top { display: flex; flex-direction: row; align-items: center; gap: 14px; padding: 10px 16px; flex-wrap: wrap; }
 .cc-top h2 { margin: 0; font-size: var(--fs-m); font-weight: 600; }
 .cc-stat { display: flex; align-items: baseline; gap: 6px; color: var(--muted); font-size: var(--fs-s); }

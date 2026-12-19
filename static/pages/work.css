@@ -1,0 +1,12 @@
+/* 작업 페이지: 위 Claude Code 작업(약 42%) · 아래 오늘의 앱 사용과 재진입(약 58%) */
+.wkp { height: 100%; padding: var(--gap); padding-bottom: calc(var(--gap) + 14px); display: grid; gap: var(--gap);
+  grid-template-rows: minmax(0, .92fr) minmax(0, 1fr); }
+.wkp-claude, .wkp-reentry { min-height: 0; min-width: 0; }
+/* 위쪽은 칸이 작으니 승인 대기 카드를 조금 납작하게, 나머지 세션 목록은 스크롤 */
+.wkp .cc-wait { flex: none; }
+.wkp .ss.big { padding: var(--pad); }
+.wkp .cc-top { padding: 6px 16px; }
+@media (orientation: portrait) {
+  .wkp { height: auto; grid-template-rows: auto; }
+  .wkp-claude { min-height: 50vh; }
+}

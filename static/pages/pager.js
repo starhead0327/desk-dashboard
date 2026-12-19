@@ -3,9 +3,14 @@
 // - 보이는 페이지만 start(), 떠나면 stop() → 그 페이지만 폴링한다.
 // - 다른 페이지의 경고(시스템 경고·Claude Code 승인 대기)는 /api/badges(가벼운 요약)로 점에 빨간 표시.
 // - 마지막으로 보던 페이지를 localStorage에 기억한다.
+// - 어떤 페이지를 넘겨 볼지는 기기(브라우저)마다 고른다: 위 막대 '페이지'. 기본값은 서버 설정 pages[].hidden.
 (function () {
   const pager = $("pager"), dots = $("dots");
-  const DEFAULT_ORDER = ["system", "schedule", "claude", "reentry"];
+  const DEFAULT_ORDER = ["system", "schedule", "work"];
+  const VIS_KEY = "dd_page_vis";  // {id: true|false} — 이 기기에서 바꾼 것만
+  let all = [];  // 서버가 켠 페이지 전체 [{id, hidden}] (이 기기에서 숨긴 것 포함)
+  const readVis = () => { try { const v = JSON.parse(localStorage.getItem(VIS_KEY) || "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; } };
+  const shown = (p, vis = readVis()) => p.id === "system" || (typeof vis[p.id] === "boolean" ? vis[p.id] : !p.hidden);
 
   function pageEl(id) {
     if (id === "system") return $("pg-system");
@@ -23,7 +28,7 @@
       const id = DD.order[i];
       btn.classList.toggle("on", i === DD.cur);
       btn.setAttribute("aria-current", i === DD.cur ? "page" : "false");
-      const alert = i !== DD.cur && ((id === "system" && b.alerts > 0) || (id === "claude" && b.claude_waiting > 0));
+      const alert = i !== DD.cur && ((id === "system" && b.alerts > 0) || (id === "work" && b.claude_waiting > 0));
       btn.classList.toggle("alert", !!alert);
       btn.title = (DD.pages[id]?.title || id) + (alert ? (id === "system" ? " · 경고 있음" : " · 승인·입력 대기") : "");
     });
@@ -122,11 +127,33 @@
     setTimeout(pollBadges, document.hidden ? 15000 : 5000);
   }
 
+  // ---- 페이지 고르기(이 기기에만 저장) ----
+  function openPages() {
+    openSheet("pages");
+    const vis = readVis(), body = el("div", "sheetbody");
+    body.append(el("div", "note", "넘겨 볼 페이지를 고릅니다. 이 기기(브라우저)에만 저장되어, 태블릿마다 다르게 둘 수 있습니다."));
+    for (const p of all) {
+      const on = shown(p, vis), b = el("button", "opt" + (on ? " on" : "")); b.type = "button";
+      b.append(el("span", null, DD.pages[p.id]?.title || p.id), el("span", "ck", p.id === "system" ? "항상" : on ? "✓ 보임" : "숨김"));
+      if (p.id === "system") b.disabled = true;
+      else b.onclick = () => {
+        const v = readVis(); v[p.id] = !on; localStorage.setItem(VIS_KEY, JSON.stringify(v));
+        location.reload();  // 페이지 구성이 바뀌면 처음부터 다시 그린다(폴링·스와이프 위치가 꼬이지 않게)
+      };
+      body.append(b);
+    }
+    sheet.replaceChildren(head("페이지"), body);
+  }
+  $("pagesBtn").onclick = openPages;
+
   async function init() {
-    let order = DEFAULT_ORDER;
+    let list = DEFAULT_ORDER.map(id => ({ id, hidden: false }));
     const r = await api("/api/pages");
-    if (r.ok && Array.isArray(r.data.pages)) order = r.data.pages.filter(p => p && p.enabled !== false).map(p => p.id);
-    order = order.filter((id, i) => DD.pages[id] && order.indexOf(id) === i);
+    if (r.ok && Array.isArray(r.data.pages)) list = r.data.pages.filter(p => p && p.enabled !== false).map(p => ({ id: p.id, hidden: !!p.hidden }));
+    list = list.filter((p, i) => DD.pages[p.id] && list.findIndex(q => q.id === p.id) === i);
+    all = list;
+    const vis = readVis();
+    let order = list.filter(p => shown(p, vis)).map(p => p.id);
     if (!order.length) order = ["system"];
     DD.order = order;
     if (!order.includes("system")) $("pg-system").hidden = true;

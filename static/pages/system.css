@@ -5,8 +5,10 @@
   /* 아래 리소스 줄은 화면 높이의 약 34%로 고정(예전의 약 70%), 상단 띠가 커진 만큼은 미디어 줄이 내준다 */
   grid-template-rows: auto minmax(0, 1fr) auto minmax(0, clamp(180px, 34vh, 420px));
   grid-template-areas: "top top top top top" "media media quick ai proc" "audio audio audio ai proc" "sys sys sys sys proc"; }
-/* CPU·GPU·메모리·네트워크·디스크 다섯 칸을 앞 네 열 폭에 고르게 */
-.sysrow { grid-area: sys; display: grid; gap: var(--gap); grid-template-columns: repeat(5, minmax(0, 1fr)); min-width: 0; min-height: 0; }
+/* CPU·GPU·메모리·(네트워크+디스크) 네 칸을 앞 네 열 폭에 고르게 — 칸이 넓어진 만큼 큰 숫자를 더 키운다 */
+.sysrow { grid-area: sys; display: grid; gap: var(--gap); grid-template-columns: repeat(4, minmax(0, 1fr)); min-width: 0; min-height: 0; }
+.sysrow .big { font-size: clamp(26px, 5.2vh, 58px); }
+.sysrow .chip { font-size: var(--fs-s); padding: 2px 9px; }
 /* ---------- 상단 바(시계·상태·배터리·전체화면) ---------- */
 /* 상단 띠: 왼쪽 큰 시계 · 가운데 지금 날씨 + 12시간 예보 · 오른쪽 상태 두 줄 */
 .topbar { grid-area: top; display: flex; align-items: stretch; gap: clamp(10px, 1.4vw, 22px); min-width: 0;
@@ -115,6 +117,11 @@
 .aih .plan { color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .aih .badge { margin-left: auto; flex: none; }
 #ai { container-type: inline-size; }
+#ai:has(.aiw:not([hidden])) { cursor: pointer; }
+#ai:has(.aiw:not([hidden])):active { background: var(--card2); }
+.aimore { margin-left: auto; flex: none; font-size: var(--fs-xs); color: var(--muted); background: #10141c; border-radius: 99px; padding: 1px 8px; }
+.aih .badge ~ .aimore { margin-left: 4px; }
+.aisheet .aisvc { padding: 10px 0; }
 .ail { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 8px; row-gap: 3px; align-items: baseline; }
 .ail .n { font-size: var(--fs-s); color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ail .v { font-size: var(--fs-m); font-weight: 600; text-align: right; }
@@ -172,11 +179,16 @@ input[type=range]::-moz-range-thumb { width: 34px; height: 34px; border: 0; bord
 
 /* ---------- 시스템 카드 ---------- */
 #gpu { padding: 0; }
-/* 네트워크: 연결 종류 칩 + 속도, 아래에 어댑터·연결 속도 */
+/* 네트워크·디스크 한 칸: 위 네트워크(받기·보내기), 아래 디스크(드라이브별 남은 용량 · 읽기/쓰기) */
+#io { gap: 0; }
+.iosec { display: flex; flex-direction: column; gap: 4px; min-height: 0; }
+#net { flex: none; padding-bottom: 8px; }
+#net .iorow b { font-size: clamp(16px, 2.8vh, 28px); }
+#disk { flex: 1 1 0; border-top: 1px solid var(--line); padding-top: 8px; }
+.diskio { display: flex; justify-content: space-between; gap: 8px; }
+#io .drv .dsub { display: none; }  /* 이름·전체 용량은 드라이브 줄을 길게 누르면(title) — 한 칸에 둘이라 자리가 좁다 */
 .netico { display: inline-flex; } .netico .ricon { color: #c9d1e0; }
 #netType.off { color: var(--dim); }
-.netmeta { margin-top: 4px; font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.netmeta b { color: var(--text); font-weight: 600; }
 /* 디스크: 드라이브별 여유 공간 */
 .drives { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; justify-content: space-evenly; gap: 4px; overflow: hidden; }
 .drv { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
@@ -223,18 +235,15 @@ input[type=range]::-moz-range-thumb { width: 34px; height: 34px; border: 0; bord
 .gsec .tops { padding-top: 4px; }
 .gsec .gname { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 @media (max-height: 860px) { .gsec .tops::before { display: none; } .gsec .spark.third { height: 24%; } .gsec { padding-top: 8px; } }
-.gsec + .gsec { border-top: 1px solid var(--line); padding-top: 8px; }
-/* GPU 두 개: 한 칸을 반씩 나눠 쓰므로 제목 줄·그래프·상위 앱 줄을 조금씩 줄인다(상위 앱 2개는 유지) */
-#gpu.multi .gsec { padding-top: 7px; padding-bottom: 4px; }
-#gpu.multi .gsec .tops { padding-top: 2px; }
-#gpu.multi .gsec .tops::before { display: none; }
-#gpu.multi .gsec .spark.third { height: 18%; min-height: 14px; margin-top: 2px; }
-#gpu.multi .gsec .trow { min-height: clamp(18px, 2.5vh, 28px); }
-#gpu.multi .gsec .aico { --s: clamp(16px, 2.2vh, 22px); }
-#gpu.multi .gsec .big { font-size: clamp(16px, 2.7vh, 30px); }
-.gsec:active { background: var(--card2); }
+/* 두 번째 GPU(보통 내장 그래픽): 카드 아래 한 줄 — 이름 · 사용률 · 온도 */
+.gmini { flex: none; display: flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 var(--pad); border-top: 1px solid var(--line);
+  font-size: var(--fs-s); color: var(--muted); text-align: left; white-space: nowrap; }
+.gmini .gname { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.gmini .sp { flex: 1; }
+.gmini b { color: var(--text); font-size: var(--fs-m); font-weight: 600; }
+.gmini .achip { display: none; }
+.gmini:active, .gsec:active { background: var(--card2); }
 .gsec .bigrow { margin: 2px 0 0; }
-.gsec .big { font-size: clamp(18px, 3.1vh, 34px); }
 .gmeta { color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .key { display: inline-block; width: 10px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
 .iorow { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; font-size: var(--fs-s); color: var(--muted); }
@@ -314,12 +323,12 @@ input[type=range]::-moz-range-thumb { width: 34px; height: 34px; border: 0; bord
 /* 아래 줄이 낮아진 만큼(약 70%) 작은 화면에서는 보조 글자부터 줄인다: 상위 앱 목록은 끝까지 보이게 */
 @media (max-height: 900px) { #cpu .legendline, #ram .legendline, #cpu .tops::before, #ram .tops::before { display: none; }
   #ram .spark.short { height: 16%; min-height: 16px; } .cores { max-height: clamp(18px, 4.5vh, 40px); } }
-@media (max-height: 760px) { #ram .mline + .mline { display: none; } #net .legendline { display: none; } }
+@media (max-height: 760px) { #ram .mline + .mline { display: none; } .drv .dsub { display: none; } }
 @media (max-height: 680px) { .qhint, .aifoot, .ail.unused, .cores, #cpu .legendline, #ram .legendline { display: none; } .aiw { gap: 4px; } .aisvc { gap: 2px; } #quick { gap: 4px; } }
 @media (orientation: portrait) {
   .grid { height: auto; grid-template-columns: 1fr 1fr; grid-template-rows: auto;
     grid-template-areas: "top top" "media media" "audio audio" "quick ai" "sys sys" "proc proc"; }
-  .sysrow { grid-template-columns: 1fr 1fr; } #disk { grid-column: span 2; min-height: 260px; }
+  .sysrow { grid-template-columns: 1fr 1fr; } #io { min-height: 260px; }
   #proc { min-height: 70vh; } #audio { min-height: 0; flex-wrap: wrap; } #media { min-height: 240px; }
   /* 세로 화면: 폭이 모자라 12시간 예보는 상단 띠 아래 줄로 내린다 */
   .topbar { flex-wrap: wrap; height: auto; row-gap: 8px; }
