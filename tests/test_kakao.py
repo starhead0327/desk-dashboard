@@ -40,7 +40,7 @@ def test_list_shot_same_and_states(client):
     assert _png_size(r.content) == (105, 180)
     sig = r.headers["x-shot-sig"]
     assert client.get(f"/api/kakao/shot/1001?since={sig}").status_code == 204   # 바뀐 게 없으면 그림 없이
-    assert client.get("/api/kakao/shot/1003").status_code == 409                # 최소화
+    assert KakaoService({"keep_minimized_visible": False}, mock=True).shot(1003)["status"] == "minimized"
     assert client.get("/api/kakao/shot/999").status_code == 404                 # 카톡 채팅창이 아님
 
 
@@ -113,3 +113,348 @@ def test_crop_to_message_list():
     assert out == b"".join(bgra[(y * w + 2) * 4:(y * w + 12) * 4] for y in range(3, 15))
     assert crop_bgra(w, h, bgra, (0, 0, 99, 99))[:2] == (20, 20)    # 범위 밖은 그림 안으로
     assert crop_bgra(40, 40, bytes(40 * 40 * 4), (5, 5, 6, 6))[:2] == (40, 40)   # 너무 작으면 자르지 않음
+
+
+# ---------------- 최소화된 창도 보이게: 화면 밖 주차 ----------------
+class _U:
+    """가짜 user32: 창 상태는 FakeWin.st에 둔다."""
+    def __init__(self, fw):
+        self.fw = fw
+
+    def IsIconic(self, h):
+        return self.fw.st[h]["iconic"]
+
+    def IsWindow(self, h):
+        return h in self.fw.st
+
+    def IsWindowVisible(self, h):
+        return h in self.fw.st
+
+    def IsHungAppWindow(self, h):
+        return False
+
+    def ShowWindow(self, h, cmd):
+        self.fw.calls.append(("show", h, cmd))
+        if cmd == 4:
+            self.fw.st[h]["iconic"] = False
+        return True
+
+    def SetWindowPos(self, *a):
+        return True
+
+    def ShowWindowAsync(self, h, cmd):
+        self.fw.calls.append(("show_async", h, cmd))
+        return True
+
+    def SetForegroundWindow(self, h):
+        self.fw.fg = h
+        return True
+
+    def FlashWindow(self, *a):
+        return True
+
+
+class FakeWin:
+    """카톡 채팅창 두 개(10: 최소화, 20: 보통)와 다른 프로그램 창(30)이 있는 화면 1920×1080."""
+    VS = (0, 0, 1920, 1080)
+
+    def __init__(self):
+        self.u = _U(self)
+        self.fg = 30
+        self.calls = []
+        self.st = {
+            10: {"iconic": True, "rect": [-32000, -32000, -31840, -31970], "normal": [100, 100, 520, 820], "flags": 0, "kakao": True},
+            20: {"iconic": False, "rect": [600, 100, 1020, 820], "normal": [600, 100, 1020, 820], "flags": 0, "kakao": True},
+            30: {"iconic": False, "rect": [0, 0, 800, 600], "normal": [0, 0, 800, 600], "flags": 0, "kakao": False},
+        }
+
+    # KakaoService가 쓰는 _Win 메서드
+    def top_windows(self):
+        return list(self.st)
+
+    def pid(self, h):
+        return 7 if self.st[h]["kakao"] else 8
+
+    def cls(self, h):
+        return "EVA_Window_Dblclk" if self.st[h]["kakao"] else "Notepad"
+
+    def has_child_class(self, h, name):
+        return self.st[h]["kakao"]
+
+    def title(self, h):
+        return f"방{h}"
+
+    def rect(self, h):
+        l, t, r, b = self.st[h]["rect"]
+        return r - l, b - t
+
+    def screen_rect(self, h):
+        return tuple(self.st[h]["rect"])
+
+    def virtual_screen(self):
+        return self.VS
+
+    def work_area(self):
+        return (0, 0, 1920, 1040)
+
+    def foreground(self):
+        return self.fg
+
+    def placement(self, h):
+        s = self.st[h]
+        return {"flags": s["flags"], "normal": list(s["normal"]), "min": [0, 0], "max": [0, 0]}
+
+    def set_placement(self, h, pl, show, wait=True):
+        self.calls.append(("place", h, show, list(pl["normal"])))
+        s = self.st[h]
+        s["normal"] = list(pl["normal"])
+        if show == 7:
+            s["iconic"], s["rect"] = True, [-32000, -32000, -31840, -31970]
+        else:   # 실제 Windows처럼 화면 밖 위치는 화면 안으로 당긴다
+            l, t, r, b = pl["normal"]
+            dx = min(0, self.VS[2] - r) + max(0, self.VS[0] - l)
+            dy = min(0, self.VS[3] - b) + max(0, self.VS[1] - t)
+            s["iconic"], s["rect"] = False, [l + dx, t + dy, r + dx, b + dy]
+        return True
+
+    def move(self, h, x, y):
+        self.calls.append(("move", h, x, y))
+        s = self.st[h]
+        l, t, r, b = s["rect"]
+        s["rect"] = [x, y, x + r - l, y + b - t]
+        s["normal"] = list(s["rect"])
+        return True
+
+    def no_transitions(self, h, on):
+        self.calls.append(("anim_off" if on else "anim_on", h))
+
+    def capture(self, h, content_only=True):
+        assert self.st[h]["kakao"] and not self.st[h]["iconic"]   # 카톡 창만, 최소화 아닌 상태에서만 그린다
+        return 4, 4, b"\x10\x20\x30\xff" * 16
+
+    def bring_front(self, h):
+        self.fg = h
+        return True
+
+
+def _svc(tmp_path=None, **cfg):
+    fw = FakeWin()
+    s = KakaoService(cfg, win=fw, parked_path=tmp_path / "kakao_parked.json" if tmp_path else None)
+    s._kakao_pids = lambda max_age=5.0: {7}
+    s._ensure_watch = lambda: None   # 감시는 테스트에서 _watch_tick으로 직접 돌린다
+    return s, fw
+
+
+def test_minimized_window_is_parked_offscreen_and_captured(tmp_path, monkeypatch):
+    monkeypatch.setattr("collectors.kakao.time.sleep", lambda s: None)
+    s, fw = _svc(tmp_path)
+    d = s.windows()
+    assert d["keep_visible"] and next(w for w in d["windows"] if w["id"] == 10)["minimized"]
+    assert all(w["id"] != 30 for w in d["windows"])          # 다른 프로그램 창은 목록에 없다
+    r = s.shot(10, max_w=0)
+    assert r["status"] == "ok" and r["w"] == 4
+    st = fw.st[10]
+    assert not st["iconic"] and st["rect"][0] >= FakeWin.VS[2]   # 모든 모니터 오른쪽 바깥
+    assert st["rect"][2] - st["rect"][0] == 420                 # 크기는 그대로
+    kinds = [c[0] for c in fw.calls]
+    assert kinds[:3] == ["anim_off", "place", "move"] and fw.calls[1][2] == 4   # 애니메이션 끄고, 활성화 없이 복원, 바깥으로
+    w10 = next(w for w in s.windows()["windows"] if w["id"] == 10)
+    assert w10["parked"] and not w10["minimized"]
+    assert (tmp_path / "kakao_parked.json").exists()            # 강제로 꺼져도 원래 자리를 알 수 있게
+
+
+def test_parked_window_returns_home_when_user_picks_it(tmp_path, monkeypatch):
+    monkeypatch.setattr("collectors.kakao.time.sleep", lambda s: None)
+    s, fw = _svc(tmp_path)
+    s.shot(10)
+    fw.fg = 10                       # 작업 표시줄·Alt+Tab으로 그 창을 고름
+    s._watch_tick()
+    assert fw.st[10]["rect"] == [100, 100, 520, 820] and not fw.st[10]["iconic"]
+    assert ("place", 10, 1, [100, 100, 520, 820]) in fw.calls   # SW_SHOWNORMAL로 원래 자리
+    assert fw.calls[-1] == ("anim_on", 10)                       # 애니메이션은 다시 켠다
+    assert 10 not in s._parked and not (tmp_path / "kakao_parked.json").exists()
+
+
+def test_close_restores_and_reminimizes(tmp_path, monkeypatch):
+    monkeypatch.setattr("collectors.kakao.time.sleep", lambda s: None)
+    s, fw = _svc(tmp_path)
+    s.shot(10)
+    s.close()
+    assert fw.st[10]["iconic"] and fw.st[10]["normal"] == [100, 100, 520, 820]   # 원래 복원 위치로 다시 최소화
+    assert fw.st[20]["rect"] == [600, 100, 1020, 820]                            # 보통 창은 건드리지 않음
+
+
+def test_focus_unparks_first(tmp_path, monkeypatch):
+    monkeypatch.setattr("collectors.kakao.time.sleep", lambda s: None)
+    s, fw = _svc(tmp_path)
+    s.shot(10)
+    assert s.focus(10)["ok"]
+    assert fw.st[10]["rect"] == [100, 100, 520, 820] and fw.fg == 10
+
+
+def test_keep_visible_off_keeps_old_behavior(tmp_path):
+    s, fw = _svc(tmp_path, keep_minimized_visible=False)
+    assert s.shot(10)["status"] == "minimized"
+    assert fw.st[10]["iconic"] and not fw.calls
+    assert s.windows()["keep_visible"] is False
+
+
+def test_orphan_offscreen_window_is_adopted_and_recovered(tmp_path, monkeypatch):
+    """서버가 강제로 꺼져 화면 밖에 남은 창: 파일의 원래 자리로, 파일이 없으면 화면 가운데로."""
+    monkeypatch.setattr("collectors.kakao.time.sleep", lambda s: None)
+    s, fw = _svc(tmp_path)
+    s.shot(10)
+    s2 = KakaoService({}, win=fw, parked_path=tmp_path / "kakao_parked.json")   # 강제 종료 뒤 새 서버
+    s2._kakao_pids = lambda max_age=5.0: {7}
+    s2._ensure_watch = lambda: None
+    s2.start()
+    assert 10 in s2._parked
+    fw.fg = 10
+    s2._watch_tick()
+    assert fw.st[10]["rect"] == [100, 100, 520, 820]
+    # 기록이 없는 화면 밖 창은 앞으로 오면 작업 영역 가운데로
+    fw.st[20]["rect"] = [5000, 0, 5420, 720]
+    fw.fg = 20
+    s2._watch_tick()
+    l, t, r, b = fw.st[20]["rect"]
+    assert 0 <= l and r <= 1920 and b <= 1040 and r - l == 420
+
+
+def test_watch_ignores_non_kakao_windows(tmp_path):
+    s, fw = _svc(tmp_path)
+    fw.st[30]["rect"] = [5000, 0, 5800, 600]   # 화면 밖에 있는 다른 프로그램 창
+    fw.fg = 30
+    s._watch_tick()
+    assert fw.st[30]["rect"] == [5000, 0, 5800, 600] and not fw.calls
+
+
+def test_watch_cleanup_skips_fresh_park_then_drops_moved(tmp_path, monkeypatch):
+    monkeypatch.setattr("collectors.kakao.time.sleep", lambda s: None)
+    s, fw = _svc(tmp_path)
+    s.shot(10)
+    fw.st[10]["rect"] = [200, 200, 620, 920]      # 누군가 화면 안으로 옮김
+    s._watch_tick(True)
+    assert 10 in s._parked                          # 막 옮긴 창은 3초 동안 건드리지 않음
+    s._parked_at[10] = 0.0
+    s._watch_tick(True)
+    assert 10 not in s._parked
+
+
+def test_mock_minimized_visible(client):
+    assert client.get("/api/kakao/shot/1003").status_code == 200
+    w = next(w for w in client.get("/api/kakao").json()["windows"] if w["id"] == 1003)
+    assert w["parked"] and not w["minimized"]
+
+
+def test_foreground_minimized_window_is_not_parked(tmp_path):
+    """최소화했는데 키보드가 아직 그 창에 있으면 옮기지 않는다(입력이 안 보이는 창으로 가지 않게)."""
+    s, fw = _svc(tmp_path)
+    fw.fg = 10
+    r = s.shot(10)
+    assert r["status"] == "minimized" and "다른 창" in r["error"]
+    assert fw.st[10]["iconic"] and not fw.calls and 10 not in s._parked
+
+
+def test_park_rolls_back_if_window_becomes_foreground(tmp_path, monkeypatch):
+    monkeypatch.setattr("collectors.kakao.time.sleep", lambda s: None)
+    s, fw = _svc(tmp_path)
+    orig = fw.move
+    def move_and_activate(h, x, y):
+        orig(h, x, y)
+        fw.fg = h           # 복원하면서 카톡이 앞 창이 돼 버린 경우
+        return True
+    fw.move = move_and_activate
+    assert s.shot(10)["status"] == "minimized"
+    assert fw.st[10]["iconic"] and fw.st[10]["normal"] == [100, 100, 520, 820] and 10 not in s._parked
+
+
+
+def test_reminimized_parked_window_keeps_original_home(tmp_path, monkeypatch):
+    """Win+D 등으로 화면 밖 창이 다시 최소화돼도, 다시 옮길 때 처음 원래 자리를 지킨다."""
+    monkeypatch.setattr("collectors.kakao.time.sleep", lambda s: None)
+    s, fw = _svc(tmp_path)
+    s.shot(10)
+    fw.st[10]["iconic"], fw.st[10]["rect"] = True, [-32000, -32000, -31840, -31970]   # rcNormal은 화면 밖 좌표인 채로
+    s._cache.clear()
+    assert s.shot(10)["status"] == "ok"
+    assert s._parked[10]["normal"] == [100, 100, 520, 820]
+    s.close()
+    assert fw.st[10]["normal"] == [100, 100, 520, 820]
+
+
+def test_not_parked_while_any_kakao_window_has_keyboard(tmp_path):
+    s, fw = _svc(tmp_path)
+    fw.fg = 20                      # 다른 카톡 채팅창에 입력 중
+    r = s.shot(10)
+    assert r["status"] == "minimized" and "카톡" in r["error"] and not fw.calls
+
+
+def test_idle_parked_window_goes_back_to_minimized(tmp_path, monkeypatch):
+    monkeypatch.setattr("collectors.kakao.time.sleep", lambda s: None)
+    s, fw = _svc(tmp_path)
+    s.shot(10)
+    s._parked_at[10] = 0.0
+    s._watch_tick(True)
+    assert 10 in s._parked          # 방금 본 창은 그대로
+    s._parked_seen[10] = 0.0        # 태블릿이 20초 넘게 그 방을 요청하지 않음
+    s._watch_tick(True)
+    assert fw.st[10]["iconic"] and fw.st[10]["normal"] == [100, 100, 520, 820] and 10 not in s._parked
+
+
+def test_failed_unpark_is_retried(tmp_path, monkeypatch):
+    monkeypatch.setattr("collectors.kakao.time.sleep", lambda s: None)
+    s, fw = _svc(tmp_path)
+    s.shot(10)
+    orig = fw.set_placement
+    fw.set_placement = lambda *a, **k: False
+    fw.fg = 10
+    s._watch_tick()
+    assert 10 in s._parked          # 기록을 남겨 두고
+    fw.set_placement = orig
+    s._watch_tick()                 # 다음 감시 때 다시 시도
+    assert fw.st[10]["rect"] == [100, 100, 520, 820] and 10 not in s._parked
+
+
+def test_recovery_runs_even_when_setting_turned_off(tmp_path, monkeypatch):
+    monkeypatch.setattr("collectors.kakao.time.sleep", lambda s: None)
+    s, fw = _svc(tmp_path)
+    s.shot(10)                      # 여기서 서버가 강제로 꺼졌다고 치고
+    s2 = KakaoService({"keep_minimized_visible": False}, win=fw, parked_path=tmp_path / "kakao_parked.json")
+    s2._kakao_pids = lambda max_age=5.0: {7}
+    s2.start()
+    assert fw.st[10]["iconic"] and fw.st[10]["normal"] == [100, 100, 520, 820]
+    assert not (tmp_path / "kakao_parked.json").exists()
+
+
+def test_reused_window_number_is_not_moved(tmp_path, monkeypatch):
+    monkeypatch.setattr("collectors.kakao.time.sleep", lambda s: None)
+    s, fw = _svc(tmp_path)
+    s.shot(10)
+    fw.st[10]["kakao"] = False      # 카톡 창이 닫히고 그 번호를 다른 프로그램 창이 씀
+    fw.calls.clear()
+    fw.fg = 10
+    s._watch_tick()
+    assert not fw.calls and 10 not in s._parked
+
+
+def test_failed_park_backs_off(tmp_path, monkeypatch):
+    monkeypatch.setattr("collectors.kakao.time.sleep", lambda s: None)
+    s, fw = _svc(tmp_path)
+    fw.move = lambda h, x, y: False
+    assert s.shot(10)["status"] == "minimized"
+    assert fw.st[10]["iconic"] and fw.st[10]["normal"] == [100, 100, 520, 820]
+    fw.calls.clear()
+    s._cache.clear()
+    r = s.shot(10)
+    assert r["status"] == "minimized" and "잠시 후" in r["error"] and not fw.calls   # 10초 동안 다시 복원·최소화하지 않음
+
+
+def test_maximized_original_is_maximized_again_when_picked(tmp_path, monkeypatch):
+    monkeypatch.setattr("collectors.kakao.time.sleep", lambda s: None)
+    s, fw = _svc(tmp_path)
+    fw.st[10]["flags"] = 2          # 최대화한 채로 최소화했던 창
+    s.shot(10)
+    assert fw.calls[1][0] == "place" and fw.st[10]["rect"][2] - fw.st[10]["rect"][0] == 420   # 화면 밖에서는 보통 크기
+    fw.fg = 10
+    s._watch_tick()
+    assert ("show_async", 10, 3) in fw.calls

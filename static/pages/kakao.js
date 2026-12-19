@@ -10,7 +10,8 @@
     fit: Array.isArray(saved.fit) ? saved.fit.slice(0, 4) : [],         // 칸별 '창 전체 보기'
     zoom: [1, 1.35, 1.7].includes(saved.zoom) ? saved.zoom : 1,         // 글씨 크기(그림 확대 배율)
     pan: Array.isArray(saved.pan) ? saved.pan.slice(0, 4) : [],         // 칸별 좌우 위치(0 = 왼쪽 끝, 1 = 오른쪽 끝)
-    wins: [], recent: [], running: true, available: true, reason: "",
+    wins: [], recent: [], running: true, available: true, reason: "", keepVisible: false,
+    minFail: [],             // 칸별 {id, text}: 최소화된 창을 화면 밖에 옮겨 보여 주지 못함(안내를 띄우고 계속 다시 시도)
     view: [],                // 칸별 {id, sig, url, at, state}
     pickFor: null, opening: false, tick: 0, listErr: "",
     seq: [0, 0, 0, 0],       // 칸별 요청 번호: 늦게 온 옛 응답이 새 그림을 덮지 않게
@@ -123,7 +124,7 @@
     let changed = false;
     for (let i = 0; i < S.n; i++) {
       if (S.slots[i] !== null && S.slots[i] !== undefined) continue;   // 방이 있거나 사용자가 비운 칸
-      const w = S.wins.find(w => !S.slots.slice(0, S.n).includes(w.title) && !w.minimized);
+      const w = S.wins.find(w => !S.slots.slice(0, S.n).includes(w.title) && !w.minimized);   // 최소화된 창은 사용자가 고를 때만(저절로 화면 밖으로 옮기지 않게)
       if (w) { S.slots[i] = w.title; changed = true; }
     }
     if (changed) save();
@@ -160,7 +161,11 @@
     if (!S.running) return msg(i, "PC에서 카카오톡이 실행 중이 아닙니다");
     if (!title) return msg(i, "이 칸에 보여 줄 채팅방을 고르세요", "방 고르기", () => openPicker(i));
     if (!w) { resetView(i); return msg(i, "PC에서 이 방이 닫혀 있습니다", "PC에서 열기", () => openRoom(title, i)); }
-    if (w.minimized) { resetView(i); return msg(i, "PC에서 최소화되어 있어 화면을 딸 수 없습니다", "PC에서 복원", () => bringFront(i)); }
+    // 서버가 최소화된 창을 화면 밖에 옮겨 두고 보여 준다(kakao.keep_minimized_visible). 끄면 예전처럼 안내만
+    if (w.minimized && (!S.keepVisible || S.minFail[i]?.id === w.id)) {
+      resetView(i);
+      return msg(i, (S.keepVisible && S.minFail[i]?.text) || "PC에서 최소화되어 있어 화면을 딸 수 없습니다", "PC에서 복원", () => bringFront(i));
+    }
     const v = S.view[i];
     if (v?.url && v.id === w.id) {
       const view = $("kkView" + i);
@@ -180,7 +185,7 @@
     if (!r.ok) { S.listErr = r.data.error || "불러오지 못했습니다"; return; }
     S.listErr = "";
     S.available = r.data.available !== false; S.running = !!r.data.running; S.reason = r.data.reason || "";
-    S.wins = r.data.windows || []; S.recent = r.data.recent || [];
+    S.wins = r.data.windows || []; S.recent = r.data.recent || []; S.keepVisible = !!r.data.keep_visible;
     autofill();
     const open = S.wins.length;
     $("kkNote").textContent = !S.available ? (S.reason || "") : !S.running ? "PC 카톡 꺼짐"
@@ -189,7 +194,9 @@
   }
 
   async function fetchShot(i) {
-    const w = winOf(S.slots[i]); if (!w || w.minimized) return;
+    const w = winOf(S.slots[i]); if (!w || (w.minimized && !S.keepVisible)) return;
+    const f = S.minFail[i];
+    if (w.minimized && f?.id === w.id && Date.now() - f.at < 5000) return;   // 옮기지 못한 창은 5초 쉬고 다시
     const view = $("kkView" + i); if (!view) return;
     const prev = S.view[i]?.id === w.id ? S.view[i] : null;
     const z = S.zoom > 1 && !S.fit[i] ? S.zoom : 1;   // 확대한 만큼 큰 그림을 받아야 글씨가 흐리지 않다
@@ -207,10 +214,16 @@
         if (my !== S.seq[i] || S.slots[i] !== w.title) return;
         const old = S.view[i]; if (old?.url) URL.revokeObjectURL(old.url);
         S.view[i] = { id: w.id, sig: +r.headers.get("X-Shot-Sig"), url: URL.createObjectURL(blob), at: Date.now(), px };
+        S.minFail[i] = null;
         paintSlot(i);
         return;
       }
       if (r.status === 401) { msg(i, "토큰이 필요합니다 · 왼쪽 아래 '토큰 입력 필요'를 눌러 입력하세요"); $("tokenFab").hidden = false; return; }
+      if (r.status === 409) {   // 최소화된 창을 보여 주지 못함 → 서버가 준 안내(다음 주기에 다시 시도)
+        let d = {}; try { d = await r.json(); } catch (_) {}
+        if (my !== S.seq[i]) return;
+        S.minFail[i] = { id: w.id, text: d.error || "", at: Date.now() }; resetView(i); paintSlot(i);
+      }
       if (r.status === 404 || r.status === 409) { S.tick = 0; return; }  // 닫힘·최소화 → 다음 주기에 목록부터 다시
       let d = {}; try { d = await r.json(); } catch (_) {}
       msg(i, d.error || "화면을 받지 못했습니다");

@@ -91,7 +91,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # 버튼 페이지(스트림덱처럼 5×3): 이 PC(localhost) 화면에서만 만들고 고친다. 태블릿은 누르기만
     "deck": copy.deepcopy(DEFAULT_DECK),
     # 5번 페이지: 카카오톡 채팅창 2·3·4분할 보기(화면을 따서 보여 줌, 메모리에만). 최근 방 이름은 데이터 폴더에만
-    "kakao": {"enabled": True},
+    "kakao": {"enabled": True, "keep_minimized_visible": True},
     # 6번 페이지: 펜 패드(태블릿 펜 → 이 PC의 펜 입력). 기본 꺼짐: true로 두거나 이 PC(localhost) 화면에서 켤 때만 입력한다
     # 펜 입력: home_only면 집 네트워크(home_networks: 공유기 MAC 해시, 화면에서 등록)에서만 켜진다
     "pen": {"enabled": False, "home_only": True, "home_networks": []},
@@ -358,7 +358,8 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
                                 summarize_fn=reentry_summary,
                                 finished_fn=claude.finished_between)
     kakao = KakaoService(cfg.get("kakao") or {}, mock=mock,
-                         recent_path=data_dir / "kakao_recent.json" if data_dir else None)
+                         recent_path=data_dir / "kakao_recent.json" if data_dir else None,
+                         parked_path=data_dir / "kakao_parked.json" if data_dir and not mock else None)
     pen = PenInput(cfg.get("pen") or {}, mock=mock)
 
     def _media_step(action: str) -> Callable[[], None]:
@@ -395,6 +396,7 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
         media.start()
         recorder.start()  # 앞 창 기록(설정에서 끄거나 mock이면 아무것도 안 함)
         pen.start()       # 펜 입력이 끊겼을 때 펜을 떼는 감시
+        kakao.start()     # 최소화된 카톡 창을 화면 밖에 둘 때 쓰는 앞 창 감시
         log.info("desk-dashboard 시작 (mock=%s, lan_mode=%s)", mock, cfg.get("lan_mode"))
         yield
         sampler.stop()
@@ -404,6 +406,7 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
         claude.close()
         recorder.close()
         pen.close()
+        kakao.close()     # 화면 밖에 둔 카톡 창을 원래 자리로 되돌려 다시 최소화
 
     app = FastAPI(title="desk-dashboard", lifespan=lifespan)
     app.state.cfg, app.state.sampler, app.state.audio, app.state.ai, app.state.procs = cfg, sampler, audio, ai, procs
@@ -680,7 +683,7 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
         if st == "same":
             return Response(status_code=204, headers={**hdr, "X-Shot-Sig": str(r["sig"])})
         code = {"minimized": 409, "gone": 404}.get(st, 503)
-        msg = {"minimized": "최소화되어 있어 화면을 딸 수 없습니다", "gone": "창이 닫혔습니다"}.get(st, r.get("error") or "캡처 실패")
+        msg = r.get("error") or {"minimized": "최소화되어 있어 화면을 딸 수 없습니다", "gone": "창이 닫혔습니다"}.get(st, "캡처 실패")
         return JSONResponse({"ok": False, "status": st, "error": msg}, status_code=code, headers=hdr)
 
     @app.post("/api/kakao/open")

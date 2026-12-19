@@ -214,7 +214,8 @@
     ]
   },
   "kakao": {
-    "enabled": true
+    "enabled": true,
+    "keep_minimized_visible": true
   },
   "pen": {
     "enabled": false,
