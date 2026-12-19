@@ -127,7 +127,7 @@
     body.append(hours);
     const now = new Date();
     days.forEach(day => {
-      const col = el("div", "wk-col" + (ymd(day) === today ? " today" : ""));
+      const col = el("div", "wk-col" + (ymd(day) === today ? " today" : "")); col.dataset.day = ymd(day);
       for (let h = h0 + 1; h < h1; h++) { const l = el("div", "wk-line"); l.style.top = ((h - h0) * 60 / span * 100) + "%"; col.append(l); }
       const evs = [];
       for (const e of d.events || []) {
@@ -160,8 +160,11 @@
     const nl = $("schNow"); if (!nl || !S.data) return;
     const now = new Date(), key = ymd(now), [h0, h1] = S.hours;
     const min = now.getHours() * 60 + now.getMinutes();
-    const visible = S.data.days.includes(key) && min >= h0 * 60 && min <= h1 * 60;
+    // 빨간 선은 오늘 칸 안에만 긋는다(자정이 지나면 다음 날 칸으로 옮김)
+    const col = nl.closest(".wk-body")?.querySelector(`.wk-col[data-day="${key}"]`);
+    const visible = !!col && min >= h0 * 60 && min <= h1 * 60;
     nl.hidden = !visible;
+    if (col && nl.parentElement !== col) col.append(nl);
     if (visible) nl.style.top = ((min - h0 * 60) / ((h1 - h0) * 60) * 100) + "%";
   }
 
