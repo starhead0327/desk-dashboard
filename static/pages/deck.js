@@ -127,24 +127,23 @@
     btn.title = b.label + (b.confirm ? " (3초 안에 한 번 더 눌러야 실행)" : "");
     btn.setAttribute("aria-label", b.label);
     if (edit) { btn.onclick = () => openEditor(s, b); return btn; }
-    let armTimer = null;
-    btn.onclick = () => {
-      if (btn.classList.contains("busy")) return;
-      if (b.confirm && !btn.classList.contains("arm")) {   // 실수 방지: 3초 안에 한 번 더
-        btn.classList.add("arm"); lab.textContent = "한 번 더";
-        armTimer = setTimeout(() => { btn.classList.remove("arm"); lab.textContent = b.label; }, 3000);
-        return;
-      }
-      clearTimeout(armTimer); btn.classList.remove("arm"); lab.textContent = b.label;
-      press(btn, b);
-    };
+    btn.onclick = () => { if (!btn.classList.contains("busy")) press(btn, b, lab); };
     return btn;
   }
 
-  async function press(btn, b) {
+  // 두 번 눌러야 하는 버튼: 서버가 첫 누름에 {armed: true}로 답하고(4초 유효) 두 번째 누름에 실행한다.
+  // 화면만 막으면 API를 한 번 부르는 것으로 바로 실행되므로 서버가 지킨다.
+  async function press(btn, b, lab) {
     btn.classList.add("busy");
     const r = await api("/api/deck/run/" + encodeURIComponent(b.id), {});
     btn.classList.remove("busy");
+    clearTimeout(btn._arm);
+    if (r.ok && r.data.armed) {
+      btn.classList.add("arm"); lab.textContent = "한 번 더";
+      btn._arm = setTimeout(() => { btn.classList.remove("arm"); lab.textContent = b.label; }, 3000);
+      return;
+    }
+    btn.classList.remove("arm"); lab.textContent = b.label;
     btn.classList.remove("ok", "bad"); void btn.offsetWidth;   // 같은 버튼을 빨리 다시 눌러도 깜빡임이 보이게
     btn.classList.add(r.ok ? "ok" : "bad");
     setTimeout(() => btn.classList.remove("ok", "bad"), 700);
@@ -175,7 +174,7 @@
       text: { type: "text", text: "" } }[t];
   }
 
-  async function postSave(pages, btn, okMsg, onErr) {
+  async function postSave(pages, btn, okMsg, onErr, nextTab) {
     if (btn) btn.disabled = true;
     const r = await api("/api/deck/save", { pages });
     if (btn) btn.disabled = false;
@@ -185,6 +184,7 @@
       return false;
     }
     stopCapture(); closeSheet();
+    if (nextTab != null) setTab(nextTab);   // 저장이 된 뒤에만 탭을 옮긴다(실패하면 화면과 tab이 어긋나 다른 페이지에 저장됨)
     iconTries = 0; setData(r.data);
     poll.now();   // 새 아이콘이 있으면 곧 다시 묻는다
     toast(okMsg + (r.data.saved ? "" : " · 설정 파일에는 저장되지 않았습니다(MOCK 실행)"));
@@ -201,7 +201,7 @@
     drawEditor();
   }
 
-  function field(label, ctl) { const f = el("label", "dk-f"); f.append(el("span", null, label), ctl); return f; }
+  function field(label, ctl, tag = "label") { const f = el(tag, "dk-f"); f.append(el("span", null, label), ctl); return f; }
   function input(type, value, ph, on) {
     const i = el("input", "dk-in"); i.type = type; i.value = value ?? ""; i.placeholder = ph || "";
     i.autocomplete = "off"; i.spellcheck = false; i.oninput = () => on(i.value); return i;
@@ -220,7 +220,7 @@
     const occupied = new Set((D.pages[tab]?.buttons || []).map(b => b.slot));
 
     const name = input("text", d.label, "비우면 첫 동작 이름", v => d.label = v); name.maxLength = 20;
-    const icon = input("text", d.icon, "이모지 하나 (비우면 자동)", v => d.icon = v); icon.maxLength = 8;
+    const icon = input("text", d.icon, "이모지 하나 (비우면 자동)", v => d.icon = v); icon.maxLength = 16;
     const row1 = el("div", "dk-row"); row1.append(field("이름", name), field("아이콘", icon));
 
     const sw = el("div", "dk-sw");
@@ -268,7 +268,7 @@
       acts.append(del);
     }
 
-    body.append(row1, field("색", sw), field("자리", slotSel), cf, el("div", "dk-h", "할 동작 (위에서부터 차례로)"), list, adds);
+    body.append(row1, field("색", sw, "div"), field("자리", slotSel), cf, el("div", "dk-h", "할 동작 (위에서부터 차례로)"), list, adds);
     if (errMsg) body.append(el("div", "note warn", errMsg));
     body.append(acts, el("div", "note",
       "· 단축키·글자는 누르는 순간 PC 앞에 떠 있는 창으로 갑니다. 관리자 권한으로 실행한 창에는 Windows가 넣어 주지 않습니다.\n"
@@ -335,8 +335,7 @@
   function addPage() {
     const pages = clonePages();
     pages.push({ name: `페이지 ${pages.length + 1}`, buttons: [] });
-    setTab(pages.length - 1);
-    postSave(pages, null, "페이지를 만들었습니다");
+    postSave(pages, null, "페이지를 만들었습니다", null, pages.length - 1);
   }
   function openPageSheet(i) {
     openSheet("deckpage");
@@ -348,15 +347,15 @@
     acts.append(save);
     if (i > 0) {
       const left = el("button", "btn", "← 앞으로"); left.type = "button";
-      left.onclick = () => { const pages = clonePages(); [pages[i - 1], pages[i]] = [pages[i], pages[i - 1]]; setTab(i - 1); postSave(pages, left, "순서를 바꿨습니다"); };
+      left.onclick = () => { const pages = clonePages(); [pages[i - 1], pages[i]] = [pages[i], pages[i - 1]]; postSave(pages, left, "순서를 바꿨습니다", null, i - 1); };
       acts.append(left);
     }
     if (D.pages.length > 1) {
       const del = el("button", "btn danger", "페이지 지우기"); del.type = "button";
       del.onclick = () => {
         if (!del.classList.contains("solid")) { del.classList.add("solid"); del.textContent = `버튼 ${p.buttons.length}개도 함께 지웁니다 · 한 번 더`; return; }
-        const pages = clonePages(); pages.splice(i, 1); setTab(Math.max(0, i - 1));
-        postSave(pages, del, "페이지를 지웠습니다");
+        const pages = clonePages(); pages.splice(i, 1);
+        postSave(pages, del, "페이지를 지웠습니다", null, Math.max(0, i - 1));
       };
       acts.append(del);
     }
@@ -371,11 +370,14 @@
     stopCapture();
     capture = { inp, btn, s };
     btn.classList.add("on"); btn.textContent = "키를 누르세요…";
+    btn.focus();
+    btn.addEventListener("blur", () => { if (capture?.btn === btn) stopCapture(); }, { once: true });   // 다른 칸을 누르면 받기 끝(타이핑이 빨려 들어가지 않게)
   }
   function stopCapture() {
     if (!capture) return;
-    capture.btn.classList.remove("on"); capture.btn.textContent = "⌨ 눌러서 입력";
-    capture = null;
+    const c = capture; capture = null;
+    c.btn.classList.remove("on"); c.btn.textContent = "⌨ 눌러서 입력";
+    if (c.inp.value.endsWith("…")) c.inp.value = c.s.keys || "";   // 수정 키만 누르다 멈춘 표시는 실제 값으로 되돌림
   }
   const CODE = { Enter: "enter", NumpadEnter: "enter", Escape: "esc", Tab: "tab", Space: "space", Backspace: "backspace",
     Delete: "delete", Insert: "insert", Home: "home", End: "end", PageUp: "pageup", PageDown: "pagedown",
@@ -399,6 +401,7 @@
   document.addEventListener("keydown", (e) => {
     if (!capture) return;
     if (drawer?.type !== "deckedit" || !capture.inp.isConnected) { capture = null; return; }
+    if (e.target !== capture.btn) { stopCapture(); return; }
     e.preventDefault(); e.stopPropagation();
     const mods = [];
     if (e.ctrlKey) mods.push("ctrl"); if (e.altKey) mods.push("alt"); if (e.shiftKey) mods.push("shift"); if (e.metaKey) mods.push("win");

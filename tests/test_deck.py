@@ -249,3 +249,86 @@ def test_static_deck_files(client):
     assert "/static/pages/deck.js" in html and "/static/pages/deck.css" in html
     assert html.index("/static/pages/deck.js") < html.index("/static/pages/pager.js")
     assert client.get("/static/pages/deck.js").status_code == 200
+
+
+# ---------- 리뷰 반영 ----------
+def test_missing_file_kept_on_load_and_resave(tmp_path):
+    """외장 드라이브를 뺀 채 켜도 그 버튼이 사라지지 않고, 다른 버튼을 고쳐 저장해도 남는다. 새로 넣는 없는 경로는 거절."""
+    gone = str(tmp_path / "빠진드라이브" / "music.exe")
+    d = Deck({"pages": [{"name": "a", "buttons": [_btn(0, [{"type": "open", "target": gone}], label="음악")]}]}, mock=True)
+    assert not d.errors and d.snapshot()[0]["buttons"][0]["steps"][0]["target"] == gone
+    pages = d.snapshot()
+    pages[0]["buttons"].append(_btn(1, label="새 버튼"))
+    ok, errs = d.replace(pages)
+    assert ok and not errs and [b["label"] for b in d.snapshot()[0]["buttons"]] == ["음악", "새 버튼"]
+    other = str(tmp_path / "없는파일.exe")
+    pages = d.snapshot()
+    pages[0]["buttons"].append(_btn(2, [{"type": "open", "target": other}]))
+    assert not d.replace(pages)[0]
+
+
+def test_failure_message_hides_paths(monkeypatch):
+    monkeypatch.setattr(dk, "IS_WINDOWS", True)
+    secret = "C:\\Users\\me\\비밀계획.docx"
+
+    def startfile(t):
+        raise FileNotFoundError(2, "지정된 파일을 찾을 수 없습니다", t)
+    monkeypatch.setattr(dk.os, "startfile", startfile, raising=False)
+    d = Deck({"pages": [{"name": "a", "buttons": [_btn(0, [{"type": "open", "target": secret}])]}]},
+             mock=False, exists_fn=lambda p: True)
+    monkeypatch.setattr(dk.os.path, "exists", lambda p: True)
+    r = d.run(d.snapshot()[0]["buttons"][0]["id"])
+    assert r["status"] == 503 and "비밀계획" not in r["error"] and "C:\\" not in r["error"]
+    assert "1번째 동작(열기)" in r["error"] and "찾지 못했습니다" in r["error"]
+    for e, want in ((OSError(None, "x", "https://secret", 1155), "열 프로그램이 없습니다"), (PermissionError(13, "x"), "권한")):
+        assert want in dk._public_error({"type": "open"}, e)
+
+
+def test_confirm_is_enforced_by_server(monkeypatch):
+    d = Deck({"pages": [{"name": "a", "buttons": [_btn(0, [{"type": "action", "action": "lock_workstation"}]),
+                                                  _btn(1, confirm=True), _btn(2)]}]}, mock=True)
+    lock, conf, plain = (b["id"] for b in d.snapshot()[0]["buttons"])
+    for bid in (lock, conf):
+        r = d.run(bid)
+        assert r["ok"] and r.get("armed") and not any(h[1] == bid for h in d.history)   # 첫 누름은 실행 안 함
+        r = d.run(bid)
+        assert r["ok"] and not r.get("armed") and d.history[-1][1] == bid             # 두 번째에 실행
+    assert d.run(plain).get("armed") is None and d.history[-1][1] == plain
+    t = [1000.0]
+    monkeypatch.setattr(dk.time, "monotonic", lambda: t[0])
+    assert d.run(lock).get("armed")
+    t[0] += dk.CONFIRM_WINDOW_S + 1                                                        # 너무 늦으면 다시 처음부터
+    assert d.run(lock).get("armed")
+
+
+def test_send_keys_always_releases(monkeypatch):
+    sent = []
+
+    def fake_send(events):
+        sent.append(events)
+        if len(sent) == 1:
+            raise OSError("막힘")
+    monkeypatch.setattr(dk, "_send", fake_send)
+    monkeypatch.setattr(dk, "_key_event", lambda vk, up: (vk, 0, 2 if up else 0))
+    with pytest.raises(OSError):
+        dk.send_keys([0x11, 0x43])
+    assert sent[-1] == [(0x43, 0, 2), (0x11, 0, 2)]   # 누르기가 실패해도 떼기는 보냄
+
+
+def test_local_mode_rejects_dns_rebinding():
+    """로컬 모드(토큰 없음)에서 남의 도메인을 127.0.0.1로 돌린 웹페이지는 버튼을 보거나 누를 수 없다."""
+    app = _app()
+    bid = app.state.deck.snapshot()[0]["buttons"][5]["id"]
+    with TestClient(app, base_url="http://evil.example:8000", client=LOCAL) as c:
+        assert c.get("/api/deck").status_code == 403
+        assert c.post(f"/api/deck/run/{bid}").status_code == 403
+        assert c.post("/api/quick/lock").status_code == 403
+    assert not app.state.deck.history
+    with _local(app) as c:
+        assert c.post(f"/api/deck/run/{bid}").status_code == 200
+
+
+def test_save_rejects_too_many_buttons():
+    d = Deck({}, mock=True)
+    ok, errs = d.replace([{"name": "a", "buttons": [_btn(i % dk.SLOTS) for i in range(dk.SLOTS + 1)]}])
+    assert not ok and any("15개까지" in e for e in errs)

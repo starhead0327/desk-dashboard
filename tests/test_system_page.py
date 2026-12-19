@@ -44,11 +44,12 @@ def test_lan_client_still_needs_token(lan_cfg):
 
 
 def test_dns_rebinding_host_is_not_local(lan_cfg):
-    """루프백에서 왔어도 Host가 다른 도메인이면(DNS 재바인딩) 토큰 면제를 주지 않는다."""
+    """루프백에서 왔어도 Host가 다른 도메인이면(DNS 재바인딩) 이 PC로 보지 않고 아예 거절한다(토큰이 있어도)."""
     app = server.create_app(lan_cfg)
     with TestClient(app, base_url="http://evil.example:8000", client=("127.0.0.1", 50000)) as c:
-        assert c.post("/api/media", json={"action": "next"}).status_code == 401
-        assert c.get("/api/reentry").status_code == 401
+        assert c.post("/api/media", json={"action": "next"}).status_code == 403
+        assert c.get("/api/reentry").status_code == 403
+        assert c.post("/api/media", json={"action": "next"}, headers={"X-API-Token": "tok123"}).status_code == 403
 
 
 def test_localhost_still_blocks_cross_origin_post(lan_cfg):

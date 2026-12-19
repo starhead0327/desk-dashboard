@@ -428,6 +428,11 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
     # ---- LAN 모드: 모든 변경 요청과 개인 정보 조회(v3)에 토큰 요구 ----
     @app.middleware("http")
     async def token_guard(request: Request, call_next):
+        # DNS 재바인딩 차단: 이 PC(루프백)에서 왔는데 Host가 localhost가 아니면 남의 도메인을 127.0.0.1로 돌린 웹페이지다.
+        # 로컬 모드(토큰 없음)에서는 이것만으로 버튼·빠른 실행을 누를 수 있으므로 모든 요청을 거절한다.
+        client = request.client.host if request.client else ""
+        if client in LOCAL_HOSTS and not is_local_request(request):
+            return JSONResponse({"ok": False, "error": "이 PC에서는 http://localhost 주소로 열어 주세요."}, status_code=403)
         # 다른 사이트에서 보낸 변경 요청(CSRF) 차단: 브라우저는 교차 출처 POST에 Origin을 붙인다.
         # 로컬 모드(토큰 없음)에서도 PC 브라우저로 연 아무 웹페이지가 대시보드를 조작하지 못하게 한다.
         if request.method not in ("GET", "HEAD", "OPTIONS"):

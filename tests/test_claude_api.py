@@ -23,7 +23,7 @@ def test_events_only_from_localhost():
 
 
 def test_event_flow_and_badges():
-    with TestClient(_app(), client=LOCAL) as c:
+    with TestClient(_app(), base_url="http://127.0.0.1:8000", client=LOCAL) as c:
         assert c.post("/api/claude/events", json=ev("SessionStart")).json()["state"] == "input"
         assert c.post("/api/claude/events", json=ev("UserPromptSubmit", prompt="버그 고쳐줘\n자세히")).json()["state"] == "working"
         before = c.get("/api/badges").json()["claude_waiting"]
@@ -38,7 +38,7 @@ def test_event_flow_and_badges():
 
 
 def test_event_validation():
-    with TestClient(_app(), client=LOCAL) as c:
+    with TestClient(_app(), base_url="http://127.0.0.1:8000", client=LOCAL) as c:
         assert c.post("/api/claude/events", json={"hook_event_name": "Stop"}).status_code == 400   # session_id 없음
         assert c.post("/api/claude/events", json=ev("Bogus")).status_code == 400
         assert c.post("/api/claude/events", content=b"[1,2]", headers={"content-type": "application/json"}).status_code == 400
@@ -46,9 +46,12 @@ def test_event_validation():
         assert c.get("/api/claude/sessions/none").status_code == 404
 
 
-def test_lan_mode_needs_token_even_from_localhost():
+def test_lan_mode_loopback_with_foreign_host_is_rejected():
+    """루프백에서 왔어도 Host가 localhost가 아니면(DNS 재바인딩) 토큰이 있어도 거절. 실제 훅은 127.0.0.1로 보낸다."""
     with TestClient(_app(lan_mode=True, api_token="abc"), client=LOCAL) as c:
-        assert c.post("/api/claude/events", json=ev("SessionStart")).status_code == 401
+        assert c.post("/api/claude/events", json=ev("SessionStart")).status_code == 403
+        assert c.post("/api/claude/events", json=ev("SessionStart"), headers={"X-API-Token": "abc"}).status_code == 403
+    with TestClient(_app(lan_mode=True, api_token="abc"), base_url="http://127.0.0.1:8000", client=LOCAL) as c:
         assert c.post("/api/claude/events", json=ev("SessionStart"), headers={"X-API-Token": "abc"}).status_code == 200
 
 
@@ -64,7 +67,7 @@ def test_mock_sessions_and_todo(client):
 
 def test_events_reject_browser_requests():
     """PC 브라우저로 연 다른 웹페이지가 가짜 세션을 넣지 못한다(로컬 모드, 토큰 없음)."""
-    with TestClient(_app(), client=LOCAL) as c:
+    with TestClient(_app(), base_url="http://127.0.0.1:8000", client=LOCAL) as c:
         # text/plain 단순 POST(프리플라이트 없음) → 거부
         r = c.post("/api/claude/events", content=b'{"session_id":"x","hook_event_name":"SessionStart"}',
                    headers={"content-type": "text/plain"})
@@ -77,7 +80,7 @@ def test_events_reject_browser_requests():
 
 def test_new_session_is_not_waiting():
     """새로 연 세션(SessionStart)은 빨간 점·큰 카드 대상이 아니고, 알림으로 온 입력 대기만 센다."""
-    with TestClient(_app(), client=LOCAL) as c:
+    with TestClient(_app(), base_url="http://127.0.0.1:8000", client=LOCAL) as c:
         base = c.get("/api/badges").json()["claude_waiting"]
         c.post("/api/claude/events", json=ev("SessionStart", source="startup"))
         s = c.get("/api/claude/sessions/s-test").json()["session"]

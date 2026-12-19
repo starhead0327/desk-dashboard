@@ -25,6 +25,7 @@ import secrets
 import sys
 import threading
 import time
+from collections import deque
 from typing import Any, Callable, Optional
 from urllib.parse import urlsplit
 
@@ -41,10 +42,11 @@ MAX_TEXT = 500
 MAX_WAIT_MS = 5000          # 기다리기 한 단계
 MAX_TOTAL_WAIT_MS = 10000   # 버튼 하나의 기다리기 합
 MAX_KEYS = 5                # 한 단축키에 함께 누르는 키 수
-LABEL_MAX, ICON_MAX, PAGE_NAME_MAX, TARGET_MAX = 20, 8, 12, 400
+LABEL_MAX, ICON_MAX, PAGE_NAME_MAX, TARGET_MAX = 20, 16, 12, 400   # 아이콘: 합친 이모지(ZWJ)도 잘리지 않게
 ID_RE = re.compile(r"^b[0-9a-f]{8}$")
 COLORS = ("none", "blue", "green", "orange", "yellow", "red", "purple", "pink", "gray")
 URL_SCHEMES = ("http", "https", "steam", "ms-settings", "spotify")   # 열기에 쓸 수 있는 주소 종류
+CONFIRM_WINDOW_S = 4.0   # 두 번 누르기: 첫 누름 뒤 이 안에 다시 눌러야 실행(화면은 3초 안내)
 REPLY_WAIT_S = 1.5   # 실행 결과를 이만큼 기다렸다 답한다(더 걸리면 '실행 중'으로 먼저 답함)
 
 # ---------- 키 이름 → 가상 키 코드 ----------
@@ -78,6 +80,23 @@ EXTENDED = {0x2D, 0x2E, 0x24, 0x23, 0x21, 0x22, 0x26, 0x28, 0x25, 0x27, 0x2C, 0x
 # 덱이 스스로 하는 동작(키 한 번): 이름 → (라벨, 가상 키)
 KEY_ACTIONS = {"volume_up": ("볼륨 올리기", 0xAF), "volume_down": ("볼륨 내리기", 0xAE),
                "volume_mute": ("소리 끄기/켜기", 0xAD)}
+
+
+STEP_LABEL = {"keys": "단축키", "open": "열기", "action": "동작", "wait": "기다리기", "text": "글자 입력"}
+
+
+def _public_error(step: dict, e: Exception) -> str:
+    """태블릿에 보낼 실패 이유. 열기 오류에는 전체 경로·URL이 들어 있어(WinError 2 '…: C:\\…') 그대로 보내지 않는다."""
+    if step.get("type") == "open":
+        win = getattr(e, "winerror", None)
+        if isinstance(e, FileNotFoundError) or win in (2, 3):
+            return "파일·폴더를 찾지 못했습니다"
+        if win == 1155:
+            return "이 파일·주소를 열 프로그램이 없습니다"
+        if win == 5 or isinstance(e, PermissionError):
+            return "권한이 없습니다"
+        return "열지 못했습니다"
+    return str(e)[:120]   # 단축키·글자·동작: 우리 코드와 내장 동작의 고정 문구('키 입력이 막혔습니다…' 등)
 
 
 def parse_keys(s: Any) -> list[str]:
@@ -150,14 +169,15 @@ class Deck:
         self._lock = threading.Lock()        # pages 바꾸기·읽기
         self._busy = threading.Lock()        # 한 번에 버튼 하나만 실행
         self._icon_exe: dict[str, Optional[str]] = {}
-        self.history: list[tuple[float, str, list]] = []   # mock·테스트용: (시각, 버튼 id, 단계)
+        self.history: "deque[tuple[float, str, list]]" = deque(maxlen=50)   # 최근 실행: (시각, 버튼 id, 단계)
+        self._armed: dict[str, float] = {}   # 두 번 누르기: 버튼 id → 첫 누름 시각
         self.errors: list[str] = []
         pages, errs = self.validate((cfg or {}).get("pages"), strict=False)
         self.errors = errs
         self.pages = pages
 
     # ---------- 검증 ----------
-    def validate(self, pages: Any, strict: bool = True) -> tuple[list[dict], list[str]]:
+    def validate(self, pages: Any, strict: bool = True, known: frozenset = frozenset()) -> tuple[list[dict], list[str]]:
         """화면·설정에서 온 페이지 목록을 정리한다. strict면 잘못된 버튼이 하나라도 있으면 errors에 담고(저장 거절은 호출자가),
         strict가 아니면(설정 읽기) 잘못된 버튼만 빼고 나머지를 쓴다."""
         errors: list[str] = []
@@ -176,9 +196,11 @@ class Deck:
             name = str(p.get("name") or "").strip()[:PAGE_NAME_MAX] or f"페이지 {pi + 1}"
             buttons, slots = [], set()
             raw = p.get("buttons") if isinstance(p.get("buttons"), list) else []
+            if strict and len(raw) > SLOTS:
+                errors.append(f"'{name}' 페이지 버튼은 {SLOTS}개까지입니다")
             for b in raw[:SLOTS * 2]:
                 try:
-                    btn = self._button(b)
+                    btn = self._button(b, check_exists=strict, known=known)
                 except ValueError as e:
                     lab = (b.get("label") if isinstance(b, dict) else None) or "?"
                     errors.append(f"'{name}' 페이지 '{str(lab)[:LABEL_MAX]}': {e}")
@@ -203,7 +225,7 @@ class Deck:
             if i not in used:
                 return i
 
-    def _button(self, b: Any) -> dict:
+    def _button(self, b: Any, check_exists: bool = True, known: frozenset = frozenset()) -> dict:
         if not isinstance(b, dict):
             raise ValueError("버튼 형식이 틀렸습니다")
         slot = b.get("slot")
@@ -216,7 +238,7 @@ class Deck:
             raise ValueError("할 동작이 없습니다")
         if len(steps_in) > MAX_STEPS:
             raise ValueError(f"동작은 {MAX_STEPS}개까지입니다")
-        steps = [self._step(s) for s in steps_in]
+        steps = [self._step(s, check_exists, known) for s in steps_in]
         if sum(s.get("ms", 0) for s in steps) > MAX_TOTAL_WAIT_MS:
             raise ValueError(f"기다리기는 모두 합쳐 {MAX_TOTAL_WAIT_MS // 1000}초까지입니다")
         label = str(b.get("label") or "").strip()[:LABEL_MAX] or self._auto_label(steps)
@@ -224,7 +246,10 @@ class Deck:
         return {"id": bid, "slot": slot, "label": label, "icon": icon, "color": color,
                 "confirm": bool(b.get("confirm")), "steps": steps}
 
-    def _step(self, s: Any) -> dict:
+    def _step(self, s: Any, check_exists: bool = True, known: frozenset = frozenset()) -> dict:
+        # 파일이 있는지는 저장할 때만 본다. 설정을 읽을 때 보면 외장 드라이브를 뺀 채 켰을 때 버튼이 빠지고,
+        # 다음 저장에서 영구히 지워진다(실행할 때 _do가 다시 확인한다). 저장 때도 이미 저장돼 있던 경로(known)는
+        # 다시 보지 않는다: 드라이브를 뺀 동안 다른 버튼을 고쳐 저장할 수 있게.
         if not isinstance(s, dict):
             raise ValueError("동작 형식이 틀렸습니다")
         t = s.get("type")
@@ -232,7 +257,7 @@ class Deck:
             return {"type": "keys", "keys": "+".join(parse_keys(s.get("keys")))}
         if t == "open":
             target = _clean_target(s.get("target"))
-            if target_kind(target) == "path" and not self._exists(target):
+            if target_kind(target) == "path" and check_exists and target not in known and not self._exists(target):
                 raise ValueError(f"없는 파일·폴더입니다: {target}")
             return {"type": "open", "target": target}
         if t == "action":
@@ -273,7 +298,8 @@ class Deck:
 
     # ---------- 바꾸기·보기 ----------
     def replace(self, pages: Any) -> tuple[bool, list[str]]:
-        clean, errors = self.validate(pages, strict=True)
+        known = frozenset(st["target"] for p in self.snapshot() for b in p["buttons"] for st in b["steps"] if st["type"] == "open")
+        clean, errors = self.validate(pages, strict=True, known=known)
         if errors:
             return False, errors
         with self._lock:
@@ -320,7 +346,7 @@ class Deck:
             return None
         s = b["steps"][0]
         if s["type"] == "open" and s["target"].lower().endswith(".exe") and target_kind(s["target"]) == "path":
-            return os.path.basename(s["target"]).lower(), s["target"]
+            return s["target"].lower(), s["target"]   # 전체 경로로 구분(이름이 같은 launcher.exe끼리 섞이지 않게)
         if s["type"] == "action" and s["action"] in ICON_EXE:
             name, fn = ICON_EXE[s["action"]]
             if s["action"] not in self._icon_exe:
@@ -345,6 +371,13 @@ class Deck:
         b = self.find(bid) if isinstance(bid, str) and ID_RE.match(bid) else None
         if b is None:
             return {"ok": False, "status": 404, "error": "등록되지 않은 버튼"}
+        if self.confirm_of(b):
+            # 두 번 누르기를 서버도 지킨다(화면만 막으면 API를 한 번 부르는 것으로 바로 실행됨)
+            now = time.monotonic()
+            at = self._armed.pop(bid, None)
+            if at is None or now - at > CONFIRM_WINDOW_S:
+                self._armed[bid] = now
+                return {"ok": True, "status": 200, "id": bid, "armed": True}
         if not self._busy.acquire(blocking=False):
             return {"ok": False, "status": 409, "error": "다른 버튼을 실행하는 중입니다"}
         self.history.append((time.time(), bid, b["steps"]))
@@ -363,13 +396,17 @@ class Deck:
                     self._do(s)
                 res["ok"] = True
             except Exception as e:
-                log.warning("deck %s step failed: %s", bid, e)
-                res["error"] = f"{i + 1}번째 동작 실패: {e}"
+                log.warning("deck %s step %d failed: %s", bid, i + 1, e)
+                res["error"] = f"{i + 1}번째 동작({STEP_LABEL.get(s['type'], s['type'])}) 실패: {_public_error(s, e)}"
             finally:
                 self._busy.release()
                 done.set()
 
-        threading.Thread(target=work, name="deck-run", daemon=True).start()
+        try:
+            threading.Thread(target=work, name="deck-run", daemon=True).start()
+        except Exception:
+            self._busy.release()
+            raise
         if not done.wait(REPLY_WAIT_S):
             return {"ok": True, "status": 200, "id": bid, "running": True}
         if res.get("ok"):
@@ -450,9 +487,11 @@ def _key_event(vk: int, up: bool) -> tuple[int, int, int]:
 
 def send_keys(vks: list[int]) -> None:
     """수정 키부터 차례로 누르고, 잠깐 뒤 거꾸로 뗀다(관리자 권한으로 실행 중인 창에는 Windows가 넣어 주지 않는다)."""
-    _send([_key_event(vk, False) for vk in vks])
-    time.sleep(0.03)
-    _send([_key_event(vk, True) for vk in reversed(vks)])
+    try:
+        _send([_key_event(vk, False) for vk in vks])
+        time.sleep(0.03)
+    finally:   # 누르기가 일부만 들어갔어도 늘 뗀다(Ctrl·Win이 눌린 채 남지 않게)
+        _send([_key_event(vk, True) for vk in reversed(vks)])
 
 
 def _tap_vk(vk: int) -> None:
