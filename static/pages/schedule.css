@@ -27,7 +27,7 @@
 .wk-col { position: relative; border-left: 1px solid var(--line); }
 .wk-col.today { background: rgba(51, 140, 237, .07); }
 .wk-line { position: absolute; left: 0; right: 0; border-top: 1px solid var(--grid); }
-.wk-now { position: absolute; left: 3.2em; right: 0; height: 0; border-top: 2px solid var(--crit); z-index: 3; pointer-events: none; }
+.wk-now { position: absolute; left: 0; right: 0; height: 0; border-top: 2px solid var(--crit); z-index: 3; pointer-events: none; }
 .wk-now::before { content: ""; position: absolute; left: -5px; top: -6px; width: 10px; height: 10px; border-radius: 50%; background: var(--crit); }
 .ev { position: absolute; border-radius: 7px; padding: 3px 6px; overflow: hidden; text-align: left; z-index: 2;
   background: color-mix(in srgb, var(--c) 24%, #141821); border-left: 4px solid var(--c); color: var(--text); line-height: 1.2; }
