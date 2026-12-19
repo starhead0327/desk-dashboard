@@ -6,7 +6,7 @@
 // - 어떤 페이지를 넘겨 볼지는 기기(브라우저)마다 고른다: 위 막대 '페이지'. 기본값은 서버 설정 pages[].hidden.
 (function () {
   const pager = $("pager"), dots = $("dots");
-  const DEFAULT_ORDER = ["system", "schedule", "work"];
+  const DEFAULT_ORDER = ["system", "deck", "schedule", "work"];
   const VIS_KEY = "dd_page_vis";  // {id: true|false} — 이 기기에서 바꾼 것만
   let all = [];  // 서버가 켠 페이지 전체 [{id, hidden}] (이 기기에서 숨긴 것 포함)
   const readVis = () => { try { const v = JSON.parse(localStorage.getItem(VIS_KEY) || "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; } };

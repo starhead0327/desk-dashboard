@@ -155,6 +155,10 @@
       "enabled": true
     },
     {
+      "id": "deck",
+      "enabled": true
+    },
+    {
       "id": "schedule",
       "enabled": true
     },

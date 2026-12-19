@@ -18,6 +18,7 @@
 | `static/core.css`, `static/core.js` | 모든 페이지 공통: 색·글자 변수, 카드·배지·시트, `$`·`el`·`api()`·`toast`·`openSheet`, 토큰 입력, 태블릿 연결 QR, 페이지 등록(`DD`) |
 | `static/pages/system.css`, `static/pages/system.js` | 1번(시스템) 페이지: 상단 띠, 오디오·미디어·빠른 실행·AI, 리소스 카드, 프로세스, 리소스 상세, `/api/state` 폴링 |
 | `static/pages/work.css`, `static/pages/work.js` | 작업 페이지(19절): `claude.js`(위)·`reentry.js`(아래) 조각(`DD.parts`)을 한 화면에 묶음 |
+| `controllers/deck.py`, `static/pages/deck.css`, `static/pages/deck.js` | 버튼 페이지(20절): 단계 검증·SendInput 실행 / 5×3 버튼·PC 전용 편집 창 |
 | `tests/conftest.py`, `test_api.py`, `test_ai_usage.py`, `test_collectors.py`, `test_lan.py` | mock 모드 테스트 47건 |
 | `tests/test_real_hardware.py` | 실기 테스트 2건(`DASHBOARD_REAL_TESTS=1`일 때만) |
 | `requirements.txt` / `requirements-windows.txt` | 공통 / Windows 전용 의존성 |
@@ -645,3 +646,23 @@ Claude Code hook → 대시보드는 127.0.0.1 안에서만 오간다. 활동 �
   그 밖에 한도가 모두 '사용 안 함'인 서비스 안내, 위젯이 사라지면 열린 AI 창 닫기, `/api/pages` 실패 때도 작업은 숨김, 저장 실패 시 안내.
 - 주의(작업 중 실수): PowerShell 5.1의 `Get-Content -Raw`는 인코딩을 안 주면 UTF-8 한글을 깨뜨림 → 문서 치환은 Edit 도구나 `-Encoding utf8`로.
 
+## 20. 버튼 페이지: 스트림덱처럼 (2026-12-19)
+
+사용자 질문 "스트림덱의 상위 호환으로 볼 수 있나?" → 아직 아님(마음대로 만드는 버튼판이 없음) → "버튼 페이지 만들어줘".
+고른 것: 단축키·앱/파일/웹 열기·멀티 동작(매크로)·기존 빠른 실행/미디어 모두, 편집은 PC 화면에서만, 5×3(15칸).
+
+- **보안 경계**: 태블릿은 `POST /api/deck/run/{id}`로 id만 보낸다(빠른 실행과 같은 원칙). 경로·URL·단축키·글자를 저장하는 `/api/deck/save`는
+  `is_local_request`(접속 주소 + Host 머리글 둘 다 localhost)일 때만. 단계는 `GET /api/deck`에서도 localhost에만 내보냄(경로에 사용자 이름 등).
+  `/api/deck`은 LAN에서 토큰 필요(개인 GET 목록에 추가). 열기는 `os.startfile`에 인자 없이: 존재하는 절대 경로 또는 http(s)·steam·ms-settings·spotify만.
+  UNC 경로는 거절(NTLM 해시가 다른 PC로 나갈 수 있음), `file:`·`ms-msdt:`·`search-ms:` 같은 주소도 거절.
+- **실행**: 한 번에 하나(`_busy` 잠금, 겹치면 409). 작업 스레드에서 돌리고 1.5초까지만 기다려 답한다(화면 `api()`는 7초에 끊김; 기다리기 합 최대 10초).
+  키는 `SendInput`(스캔 코드 + 확장 키 표시: 화살표·Home 등이 숫자 패드로 읽히지 않게), 글자는 `KEYEVENTF_UNICODE`(한/영 상태 무관).
+  시험 창(tkinter)이 맨 앞일 때만 보내는 탐침으로 확인: `INPUT` 크기 40바이트, "안녕 abc" 입력 후 Home → `X안녕 abc`.
+  관리자 권한 창에는 UIPI 때문에 안 들어간다(실패도 알려 주지 않음) — README·편집 창에 적음.
+- **미디어·마이크**는 서버가 `extra_actions`로 넘김(`media.command`, `audio.set_mic_mute(None)`), 볼륨 3개는 미디어 키 한 번. 기본 덱 15개는 이 이름들을 써서
+  `Deck`만 따로 만들면(테스트) 미디어 버튼이 빠진다 — 서버로 만든 덱은 오류 0(테스트).
+- **새 페이지 자동 추가**: 사용자 `config.json`의 `pages`에는 `deck`이 없어 그대로면 안 보임 → `_pages()`가 `NEW_PAGES`(지금은 deck)를
+  설정에 없을 때 기본 순서의 바로 앞 페이지 뒤에 끼움. `enabled:false`로 적으면 그대로 꺼짐(테스트).
+- **화면**: 편집은 시트 하나(이름·이모지·색 9가지·자리(있는 칸을 고르면 서로 바꿈)·두 번 누르기·단계 목록 ↑↓✕). 저장은 덱 전체를 보내고 서버가 다시 검사,
+  실패하면 시트 안에 첫 오류. 키 받기는 `e.code` 기준(배열이 달라도 같은 키). 재진입 알림·Claude 표시가 떠 있으면 버튼판 아래를 비움(`body:has(...)`).
+- 확인: 테스트 316개 통과(덱 16개 추가). mock 1480×860·1333×800에서 보기·편집(키 받기, 상대 경로 거절 메시지, 새 버튼·자리 바꾸기, 탭 추가·삭제)·누르기(두 번 누르기 포함), 콘솔 오류 0.

@@ -41,6 +41,7 @@ from collectors.screen import ScreenGrabber
 from collectors.process_rank import SORT_KEYS, top_apps
 from collectors.system_stats import MockProcessStore, SystemSampler
 from collectors.widgets import WidgetService
+from controllers.deck import DEFAULT_DECK, Deck
 from controllers.pen_input import PenInput
 from controllers.media import MediaController, _thumb_version as thumb_version
 from controllers.process_control import KillResult, ProcessController
@@ -83,9 +84,12 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # v3 가로 페이지: 순서와 표시 여부. 목록에 없는 id는 무시된다.
     # enabled=false는 아예 빼고, hidden=true는 기본으로 숨김(태블릿 화면 위 '페이지'에서 기기마다 다시 켤 수 있음).
     # 예전 id "claude"·"reentry"는 둘을 합친 "work"(작업) 페이지로 읽는다.
-    "pages": [{"id": "system", "enabled": True}, {"id": "schedule", "enabled": True},
+    # 설정에 없는 새 페이지(예: 버튼)는 이 기본 순서 자리에 끼워 넣는다(뺄 때는 enabled=false).
+    "pages": [{"id": "system", "enabled": True}, {"id": "deck", "enabled": True}, {"id": "schedule", "enabled": True},
               {"id": "work", "enabled": True, "hidden": True},
               {"id": "kakao", "enabled": True}, {"id": "pen", "enabled": True, "hidden": True}],
+    # 버튼 페이지(스트림덱처럼 5×3): 이 PC(localhost) 화면에서만 만들고 고친다. 태블릿은 누르기만
+    "deck": copy.deepcopy(DEFAULT_DECK),
     # 5번 페이지: 카카오톡 채팅창 2·3·4분할 보기(화면을 따서 보여 줌, 메모리에만). 최근 방 이름은 데이터 폴더에만
     "kakao": {"enabled": True},
     # 6번 페이지: 펜 패드(태블릿 펜 → 이 PC의 펜 입력). 기본 꺼짐: true로 두거나 이 PC(localhost) 화면에서 켤 때만 입력한다
@@ -106,7 +110,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
 }
 
 # LAN 모드에서 조회(GET)에도 토큰을 요구하는 개인 정보 API(창 제목·일정·할 일·Claude 요청문)
-PRIVATE_GET_PREFIXES = ("/api/reentry", "/api/schedule", "/api/tasks", "/api/claude/sessions", "/api/kakao", "/api/pen")
+PRIVATE_GET_PREFIXES = ("/api/reentry", "/api/schedule", "/api/tasks", "/api/claude/sessions", "/api/kakao", "/api/pen",
+                        "/api/deck")
 
 LOCAL_HOSTS = {"127.0.0.1", "::1", "localhost"}
 ICON_KEY_RE = re.compile(r"^[0-9a-f]{12}$")
@@ -240,6 +245,10 @@ class MediaIn(BaseModel):
     action: str = Field(pattern="^(play_pause|next|prev)$")
 
 
+class DeckIn(BaseModel):
+    pages: list = Field(min_length=1, max_length=6)
+
+
 class OutputIn(BaseModel):
     id: str = Field(min_length=1, max_length=200)
 
@@ -351,6 +360,27 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
     kakao = KakaoService(cfg.get("kakao") or {}, mock=mock,
                          recent_path=data_dir / "kakao_recent.json" if data_dir else None)
     pen = PenInput(cfg.get("pen") or {}, mock=mock)
+
+    def _media_step(action: str) -> Callable[[], None]:
+        def run():
+            r = media.command(action)
+            if not r.get("ok"):
+                raise OSError(r.get("error") or "미디어 제어 실패")
+        return run
+
+    def _mic_toggle():
+        st = audio.set_mic_mute(None)
+        if not st.get("available"):
+            raise OSError(st.get("error") or "마이크를 제어하지 못했습니다")
+
+    deck = Deck(cfg.get("deck") or {}, mock=mock, extra_actions={
+        "media_play_pause": ("재생/일시정지", _media_step("play_pause"), False),
+        "media_next": ("다음 곡", _media_step("next"), False),
+        "media_prev": ("이전 곡", _media_step("prev"), False),
+        "mic_mute": ("마이크 켜기/끄기", _mic_toggle, False),
+    })
+    for e in deck.errors:
+        log.warning("deck 설정: %s", e)
     screen = ScreenGrabber(mock=mock)
     # 프로세스 아이콘 캐시(실행 파일에서 추출). mock 모드·비 Windows에서는 끄고 이름 첫 글자 배지로 표시
     icons = IconCache(data_dir / "icons" if data_dir else None, enabled=ICONS_SUPPORTED and not mock)
@@ -381,7 +411,7 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
     app.state.media, app.state.quick, app.state.icons = media, quick, icons
     app.state.providers, app.state.widgets, app.state.ai_widget = providers, widgets, ai_widget
     app.state.google, app.state.claude, app.state.recorder = google, claude, recorder
-    app.state.pen = pen
+    app.state.pen, app.state.deck = pen, deck
     app.state.badge_hooks = []  # v3 페이지 모듈이 배지 요약에 값을 더한다(claude_waiting, reentry_card)
 
     def _token_required(request: Request) -> bool:
@@ -440,6 +470,7 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
     # ---- API ----
     # ---- v3 페이지 ----
     LEGACY_PAGES = {"claude": "work", "reentry": "work"}  # 두 페이지를 '작업' 한 장으로 합침
+    NEW_PAGES = {"deck"}   # 예전 설정 파일에는 없는 페이지
 
     def _pages() -> list[dict]:
         out, seen = [], {}
@@ -459,7 +490,19 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
                 continue
             seen[pid] = row
             out.append(row)
-        return out or [{"id": "system", "enabled": True, "hidden": False}]
+        if not out:
+            return [{"id": "system", "enabled": True, "hidden": False}]
+        # 설정 목록에 없는 새 페이지는 기본 순서에서 바로 앞 페이지 뒤에 넣는다(업데이트로 생긴 페이지가 안 보이는 일 없게)
+        defaults = [d["id"] for d in DEFAULT_CONFIG["pages"]]
+        for i, pid in enumerate(defaults):
+            if pid in NEW_PAGES and pid not in seen:
+                d = DEFAULT_CONFIG["pages"][i]
+                row = {"id": pid, "enabled": bool(d.get("enabled", True)), "hidden": bool(d.get("hidden", False))}
+                before = [defaults.index(r["id"]) if r["id"] in defaults else -1 for r in out]
+                at = max((j + 1 for j, k in enumerate(before) if 0 <= k < i), default=0)
+                out.insert(at, row)
+                seen[pid] = row
+        return out
 
     @app.get("/api/pages")
     def pages():
@@ -888,6 +931,47 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
         """config.json quick_actions에 등록된 항목 id만 받는다(명령어·경로는 받지 않음)."""
         r = quick.run(item_id)
         return JSONResponse({k: v for k, v in r.items() if k != "status"}, status_code=r.get("status", 200))
+
+    # ---- 버튼 페이지(스트림덱처럼) ----
+    deck_lock = threading.Lock()
+
+    def _deck_view(local: bool) -> dict:
+        v = deck.view(local)
+        by_id = {b["id"]: b for p in deck.snapshot() for b in p["buttons"]}
+        for p in v["pages"]:
+            for b in p["buttons"]:
+                src = deck.icon_source(by_id[b["id"]]) if b["id"] in by_id else None
+                key = icons.lookup(src[0], src[1]) if src and src[1] else None
+                b["app_icon"] = key
+                if src and src[1] and not key:
+                    b["icon_wait"] = True   # 아이콘을 뽑는 중: 화면이 잠시 뒤 한 번 더 묻는다
+        return v
+
+    @app.get("/api/deck")
+    def deck_get(request: Request):
+        """버튼 목록. 단계(경로·URL·단축키·글자)는 이 PC(localhost)에서 연 화면에만 보낸다."""
+        local = is_local_request(request)
+        return {"ok": True, "local": local, **_deck_view(local)}
+
+    @app.post("/api/deck/run/{button_id}")
+    def deck_run(button_id: str):
+        """버튼 id만 받는다(명령어·경로·키는 받지 않음)."""
+        r = deck.run(button_id[:16])
+        return JSONResponse({k: v for k, v in r.items() if k != "status"}, status_code=r.get("status", 200))
+
+    @app.post("/api/deck/save")
+    def deck_save(request: Request, body: DeckIn):
+        """버튼 만들기·고치기·지우기(페이지 전체를 받아 검사 후 저장). 이 PC(localhost)에서 연 화면에서만."""
+        if not is_local_request(request):
+            return JSONResponse({"ok": False, "error": "버튼은 이 PC에서 연 화면에서만 고칠 수 있습니다."}, status_code=403)
+        with deck_lock:   # 두 창에서 동시에 저장해도 메모리와 파일이 같은 순서로 바뀌게
+            ok, errors = deck.replace(body.pages)
+            if not ok:
+                return JSONResponse({"ok": False, "error": errors[0], "errors": errors[:10]}, status_code=400)
+            pages = deck.snapshot()
+            cfg.setdefault("deck", {})["pages"] = pages
+            saved = _save_config_key(("deck", "pages"), pages)
+        return {"ok": True, "saved": saved, "local": True, **_deck_view(True)}
 
     @app.get("/api/breakdown/{kind}")
     def resource_breakdown(kind: str, group: bool = True, gpu: Optional[str] = None,

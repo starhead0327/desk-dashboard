@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 def test_pages_default_order(client):
     d = client.get("/api/pages").json()
-    assert [p["id"] for p in d["pages"]] == ["system", "schedule", "work", "kakao", "pen"]
+    assert [p["id"] for p in d["pages"]] == ["system", "deck", "schedule", "work", "kakao", "pen"]
     assert all(p["enabled"] for p in d["pages"])
     # 작업(Claude+재진입)과 펜 패드는 기본으로 숨김 — 기기마다 '페이지'에서 다시 켬
     assert {p["id"] for p in d["pages"] if p["hidden"]} == {"work", "pen"}
@@ -16,8 +16,10 @@ def test_pages_from_config_strings_and_disabled():
     cfg.update(mock=True, lan_mode=False, pages=["schedule", {"id": "system", "enabled": False}, 3, {"x": 1}])
     with TestClient(server.create_app(cfg)) as c:
         d = c.get("/api/pages").json()
+    # 예전 설정 파일에 없는 새 페이지(버튼)는 기본 순서대로 바로 앞 페이지(system) 뒤에 들어간다
     assert d["pages"] == [{"id": "schedule", "enabled": True, "hidden": False},
-                          {"id": "system", "enabled": False, "hidden": False}]
+                          {"id": "system", "enabled": False, "hidden": False},
+                          {"id": "deck", "enabled": True, "hidden": False}]
 
 
 def test_pages_legacy_claude_reentry_become_work():
@@ -28,6 +30,7 @@ def test_pages_legacy_claude_reentry_become_work():
     with TestClient(server.create_app(cfg)) as c:
         d = c.get("/api/pages").json()
     assert d["pages"] == [{"id": "system", "enabled": True, "hidden": False},
+                          {"id": "deck", "enabled": True, "hidden": False},
                           {"id": "work", "enabled": True, "hidden": False}]
 
 
@@ -37,7 +40,7 @@ def test_pages_legacy_merge_ignores_hidden_of_disabled_row():
     cfg.update(mock=True, lan_mode=False, pages=[{"id": "claude", "enabled": False}, {"id": "reentry", "hidden": True}])
     with TestClient(server.create_app(cfg)) as c:
         d = c.get("/api/pages").json()
-    assert d["pages"] == [{"id": "work", "enabled": True, "hidden": True}]
+    assert d["pages"] == [{"id": "deck", "enabled": True, "hidden": False}, {"id": "work", "enabled": True, "hidden": True}]
 
 
 def test_badges_shape(client):
