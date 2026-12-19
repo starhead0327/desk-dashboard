@@ -404,6 +404,7 @@ class KakaoService:
         self._parked: dict[int, dict] = {}
         self._parked_at: dict[int, float] = {}   # 옮긴 시각: 막 옮겨 아직 복원 중인 창을 정리에서 건드리지 않게
         self._parked_seen: dict[int, float] = {} # 태블릿이 마지막으로 그 창을 요청한 시각
+        self._parked_done: dict[int, float] = {} # 화면 밖으로 옮기기를 마친 시각(직후 초점이 넘어갔는지 판단용)
         self._park_fail: dict[int, float] = {}   # 옮기기에 실패한 창: 이 시각까지 다시 시도하지 않음
         self._returning: dict[int, float] = {}   # 막 원래 자리로 보낸 창(비동기로 옮겨지는 중)
         self._move_locks: dict[int, threading.RLock] = {}   # 창마다 하나: 같은 창을 동시에 옮기지 않되, 한 창을 옮기는 동안 다른 창 되돌리기는 막지 않게
@@ -632,11 +633,16 @@ class KakaoService:
         if not self._win:
             return {"ok": False, "error": self._reason or "사용할 수 없습니다"}
         with self._open_lock:
-            have = {x["title"]: x["id"] for x in self.windows()["windows"]}
-            if name in have:  # 이미 열려 있으면 그 창을 쓴다(최소화돼 있으면 복원)
+            listed = self.windows()["windows"]
+            have = {x["title"]: x["id"] for x in listed}
+            hidden = {x["id"] for x in listed if x["minimized"] or x.get("parked")}   # PC 화면에 안 보이던 창
+            if name in have:  # 이미 열려 있으면 그 창을 쓴다
                 h = have[name]
-                if self._win.u.IsIconic(h) and not (self.keep_visible and self._park(h) is None):
-                    self._win.u.ShowWindow(h, 4)  # SW_SHOWNOACTIVATE
+                if self._win.u.IsIconic(h):
+                    if self.keep_visible:
+                        self._park(h)   # PC 화면에는 띄우지 않는다(못 옮기면 태블릿에 안내가 뜨고 다시 시도)
+                    else:
+                        self._win.u.ShowWindow(h, 4)  # SW_SHOWNOACTIVATE(설정을 끄면 예전처럼 PC 화면에 복원)
                 self._touch_recent([name], front=True)
                 return {"ok": True, "id": h, "title": name, "already": True}
             if not self._kakao_pids(max_age=0):
@@ -662,12 +668,16 @@ class KakaoService:
                     if new:
                         exact = next((x for x in new if x["title"] == name), new[0])
                         self._touch_recent([exact["title"]], front=True)
+                        if self.keep_visible:
+                            self._hide_from_pc(exact["id"])   # 카톡이 PC 화면 앞에 띄운 새 창을 태블릿에만 보이게
                         return {"ok": True, "id": exact["id"], "title": exact["title"]}
                     # 이름 일부가 이미 열린 방과 맞으면 새 창 없이 그 창이 앞으로 온다
                     fg = int(self._win.u.GetForegroundWindow() or 0)
                     if fg != fg0 and fg in before:
                         hit = next(x for x in now if x["id"] == fg) if any(x["id"] == fg for x in now) else None
                         if hit:
+                            if self.keep_visible and fg in hidden:
+                                self._hide_from_pc(fg)   # 안 보이던 창이 앞으로 왔으면 다시 PC 화면에서 내린다
                             return {"ok": True, "id": fg, "title": hit["title"], "already": True}
                 return {"ok": False, "error": f"'{name}' 방을 찾지 못했습니다"}
             finally:
@@ -750,6 +760,7 @@ class KakaoService:
             self._parked.pop(h, None)
             self._parked_at.pop(h, None)
             self._parked_seen.pop(h, None)
+            self._parked_done.pop(h, None)
             self._save_parked()
 
     def _returning_now(self) -> set[int]:
@@ -786,12 +797,20 @@ class KakaoService:
                 self._parked_seen.setdefault(h, 0.0)
                 self._save_parked()
 
-    def _park(self, h: int) -> Optional[str]:
+    def _kakao_chat_fg(self, fg: int) -> bool:
+        """앞 창이 카톡 채팅창(입력칸 있음)인지: 그때 다른 채팅창을 복원하면 같은 카톡 스레드 안에서 입력이 넘어갈 수 있다."""
+        w = self._win
+        try:
+            return bool(fg) and w.cls(fg) == CHAT_CLASS and w.pid(fg) in self._kakao_pids() and w.has_child_class(fg, INPUT_CLASS)
+        except Exception:
+            return False
+
+    def _park(self, h: int, allow_kakao_fg: bool = False) -> Optional[str]:
         """최소화된 카톡 채팅창(_is_chat·응답 확인 뒤)을 활성화하지 않고 복원해 모든 모니터 바깥에 둔다. 성공하면 None, 아니면 안내 문구.
 
         SetWindowPlacement는 화면 밖 위치를 화면 안으로 당기므로, 오른쪽 아래 구석에 애니메이션 없이 복원한 뒤
-        곧바로 SetWindowPos로 바깥(z 순서 맨 아래)에 옮긴다. 키보드가 카톡 창에 있으면 옮기지 않는다:
-        입력이 보이지 않는 창으로 갈 수 있다(카톡 창은 한 스레드라 복원하면서 초점이 넘어갈 수 있음)."""
+        곧바로 SetWindowPos로 바깥(z 순서 맨 아래)에 옮긴다. 키보드가 그 창에 있으면 옮기지 않는다: 입력이 보이지 않는 창으로 갈 수 있다.
+        옮긴 직후 그 창이 앞 창이 되면(카톡이 복원하면서 초점을 가져간 경우) 감시가 PC 화면에 띄우지 않고 다시 최소화한다."""
         w = self._win
         with self._move_lock(h):
             now = time.monotonic()
@@ -803,8 +822,8 @@ class KakaoService:
             fg = w.foreground()
             if fg == h:
                 return "PC에서 다른 창을 한 번 누르면 보입니다(최소화한 창에 아직 키보드가 가 있음)"
-            if fg and w.pid(fg) in self._kakao_pids():
-                return "PC에서 카톡 창을 쓰는 중이라 기다립니다 · 다른 창을 누르면 보입니다"
+            if not allow_kakao_fg and self._kakao_chat_fg(fg):
+                return "PC에서 카톡 채팅창을 쓰는 중이라 기다립니다 · 다른 창을 누르면 보입니다"
             with self._park_lock:
                 pl = self._parked.get(h)   # 맡아 둔 창이 다시 최소화된 경우: 처음 기억한 원래 자리를 지킨다
             if pl is None:
@@ -834,18 +853,47 @@ class KakaoService:
                 self._park_fail[h] = time.monotonic() + PARK_RETRY_S
                 self._unpark(h, "min")
                 return "최소화된 창을 화면 밖으로 옮기지 못했습니다"
+            self._parked_done[h] = time.monotonic()
         time.sleep(0.15)   # 복원된 창이 한 번 그려질 시간
         self._ensure_watch()
         return None
 
+    def _hide_from_pc(self, h: int) -> None:
+        """태블릿에서 연 방: 카톡이 PC 화면 앞에 띄운 창을 최소화해(초점은 Windows가 다음 창으로 넘김) 화면 밖으로 옮긴다.
+        새 창이 뜨는 순간은 카톡이 그리므로 PC 화면에 잠깐 보일 수 있다."""
+        w = self._win
+        with self._move_lock(h):   # 감시 스레드가 같은 창을 동시에 되돌리지 않게
+            if not self._still_kakao(h):
+                return
+            w.no_transitions(h, True)
+            # 앞 창이면 SW_MINIMIZE(초점을 다음 창으로), 아니면 SW_SHOWMINNOACTIVE(엉뚱한 창을 활성화하지 않게)
+            w.u.ShowWindowAsync(h, 6 if w.foreground() == h else SW_SHOWMINNOACTIVE)
+            deadline = time.monotonic() + 1.0
+            while (not w.u.IsIconic(h) or w.foreground() == h) and time.monotonic() < deadline:
+                time.sleep(0.03)
+            # 앞 창은 이제 그 방을 띄웠던 카톡 창일 수 있어 카톡 앞 창 거부는 건너뛴다(옮긴 직후 초점이 오면 감시가 다시 최소화)
+            if w.u.IsIconic(h) and w.foreground() != h and self._park(h, allow_kakao_fg=True) is None:
+                return
+            w.no_transitions(h, False)   # 못 옮겼으면 최소화된 채로 둔다(태블릿이 다음 요청 때 다시 시도)
+
     def _unpark(self, h: int, how: str) -> bool:
-        """화면 밖에 옮겨 둔 창을 원래 자리로. how: show(사용자가 고름) | noact(활성화 없이) | min(다시 최소화).
-        실패하면 기록을 남겨 다음 감시 때 다시 시도한다."""
+        """화면 밖에 옮겨 둔 창을 원래 자리로. how: show(사용자가 고름) | noact(활성화 없이) | min(다시 최소화)
+        | pick(감시: 앞 창이 됨 → 잠금을 잡은 뒤 다시 보고 show 또는 min). 실패하면 기록을 남겨 다음 감시 때 다시 시도한다."""
         with self._move_lock(h):
             with self._park_lock:
                 pl = self._parked.get(h)
             if pl is None:
                 return False
+            if how == "pick":
+                if self._win.foreground() != h:
+                    return False   # 그 사이 앞 창에서 벗어났다(다시 옮겨졌거나 사용자가 다른 창을 누름)
+                done = self._parked_done.get(h)
+                if done is not None and time.monotonic() - done < 1.0:
+                    # 막 옮긴 창이 앞 창이 됨 = 사용자가 고른 게 아니라 카톡이 초점을 가져감: PC 화면에 띄우지 않고 다시 최소화, 잠시 쉼
+                    self._park_fail[h] = time.monotonic() + PARK_RETRY_S
+                    how = "min"
+                else:
+                    how = "show"
             if not self._still_kakao(h):   # 닫혔거나 다른 프로그램 창이 됨: 건드리지 않고 기록만 지운다
                 self._forget(h)
                 return False
@@ -875,7 +923,7 @@ class KakaoService:
         with self._park_lock:
             parked = set(self._parked)
         if fg and fg in parked:
-            self._unpark(fg, "show")
+            self._unpark(fg, "pick")
         elif fg and fg not in self._returning_now() and w.cls(fg) == CHAT_CLASS and self._offscreen(fg) and self._is_chat(fg):
             self._adopt(fg)          # 주인 없는 화면 밖 카톡 창이 앞으로 왔다(서버가 강제로 꺼졌던 경우 등)
             self._unpark(fg, "show")

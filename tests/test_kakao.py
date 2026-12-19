@@ -144,7 +144,14 @@ class _U:
 
     def ShowWindowAsync(self, h, cmd):
         self.fw.calls.append(("show_async", h, cmd))
+        if cmd == 6:   # SW_MINIMIZE: 최소화하고 초점은 다음 창(30)으로
+            self.fw.st[h]["iconic"], self.fw.st[h]["rect"] = True, [-32000, -32000, -31840, -31970]
+            if self.fw.fg == h:
+                self.fw.fg = 30
         return True
+
+    def GetForegroundWindow(self):
+        return self.fw.fg
 
     def SetForegroundWindow(self, h):
         self.fw.fg = h
@@ -267,6 +274,7 @@ def test_parked_window_returns_home_when_user_picks_it(tmp_path, monkeypatch):
     monkeypatch.setattr("collectors.kakao.time.sleep", lambda s: None)
     s, fw = _svc(tmp_path)
     s.shot(10)
+    s._parked_done[10] = 0.0         # 옮기고 시간이 지난 뒤
     fw.fg = 10                       # 작업 표시줄·Alt+Tab으로 그 창을 고름
     s._watch_tick()
     assert fw.st[10]["rect"] == [100, 100, 520, 820] and not fw.st[10]["iconic"]
@@ -382,11 +390,37 @@ def test_reminimized_parked_window_keeps_original_home(tmp_path, monkeypatch):
     assert fw.st[10]["normal"] == [100, 100, 520, 820]
 
 
-def test_not_parked_while_any_kakao_window_has_keyboard(tmp_path):
+def test_not_parked_while_kakao_chat_window_has_keyboard(tmp_path):
     s, fw = _svc(tmp_path)
     fw.fg = 20                      # 다른 카톡 채팅창에 입력 중
     r = s.shot(10)
     assert r["status"] == "minimized" and "카톡" in r["error"] and not fw.calls
+
+
+def test_parked_window_activated_right_after_park_is_reminimized_not_shown(tmp_path, monkeypatch):
+    """옮긴 직후 초점이 그 창으로 넘어가면 PC 화면에 띄우지 않고 다시 최소화, 10초 쉰다."""
+    monkeypatch.setattr("collectors.kakao.time.sleep", lambda s: None)
+    s, fw = _svc(tmp_path)
+    assert s.shot(10)["status"] == "ok"
+    fw.fg = 10                      # 카톡이 복원하면서 초점을 넘김
+    s._watch_tick()
+    assert fw.st[10]["iconic"] and fw.st[10]["normal"] == [100, 100, 520, 820] and 10 not in s._parked
+    fw.fg = 30
+    fw.calls.clear()
+    s._cache.clear()
+    assert s.shot(10)["status"] == "minimized" and not fw.calls   # 되풀이하지 않음
+
+
+def test_adopted_window_is_shown_when_picked(tmp_path):
+    """주인 없는 화면 밖 창을 맡은 직후 사용자가 고르면 다시 최소화하지 않고 보여 준다."""
+    s, fw = _svc(tmp_path)
+    fw.st[20]["rect"] = [5000, 0, 5420, 720]
+    s.windows()
+    assert 20 in s._parked
+    fw.fg = 20
+    s._watch_tick()
+    l, t, r, b = fw.st[20]["rect"]
+    assert not fw.st[20]["iconic"] and 0 <= l and r <= 1920
 
 
 def test_idle_parked_window_goes_back_to_minimized(tmp_path, monkeypatch):
@@ -407,6 +441,7 @@ def test_failed_unpark_is_retried(tmp_path, monkeypatch):
     s.shot(10)
     orig = fw.set_placement
     fw.set_placement = lambda *a, **k: False
+    s._parked_done[10] = 0.0
     fw.fg = 10
     s._watch_tick()
     assert 10 in s._parked          # 기록을 남겨 두고
@@ -455,6 +490,50 @@ def test_maximized_original_is_maximized_again_when_picked(tmp_path, monkeypatch
     fw.st[10]["flags"] = 2          # 최대화한 채로 최소화했던 창
     s.shot(10)
     assert fw.calls[1][0] == "place" and fw.st[10]["rect"][2] - fw.st[10]["rect"][0] == 420   # 화면 밖에서는 보통 크기
+    s._parked_done[10] = 0.0
     fw.fg = 10
     s._watch_tick()
     assert ("show_async", 10, 3) in fw.calls
+
+
+
+def _open_env(s, fw, monkeypatch, new_id=40):
+    """open()의 검색·Enter 경로: Enter를 누르면 카톡이 새 채팅창을 PC 화면 앞에 띄운다."""
+    monkeypatch.setattr("collectors.kakao.time.sleep", lambda t: None)
+    s._main_window = lambda: 99
+    s._search_box = lambda m: 98
+    fw.u.IsHungAppWindow = lambda h: False
+    fw.set_text = lambda box, text: True
+    def enter(box):
+        fw.st[new_id] = {"iconic": False, "rect": [300, 100, 720, 820], "normal": [300, 100, 720, 820], "flags": 0, "kakao": True}
+        fw.fg = new_id
+    fw.press_enter = enter
+
+
+def test_room_opened_from_tablet_is_hidden_from_pc(tmp_path, monkeypatch):
+    s, fw = _svc(tmp_path)
+    _open_env(s, fw, monkeypatch)
+    r = s.open("방40")
+    assert r["ok"] and r["id"] == 40
+    st = fw.st[40]
+    assert not st["iconic"] and st["rect"][0] >= FakeWin.VS[2]   # PC 화면 밖(태블릿에서만 보임)
+    assert fw.fg == 30                                          # 키보드는 원래 쓰던 창으로
+    assert s._parked[40]["normal"] == [300, 100, 720, 820]      # PC에서 고르면 카톡이 띄운 자리로
+
+
+def test_opening_minimized_room_never_restores_on_pc(tmp_path, monkeypatch):
+    monkeypatch.setattr("collectors.kakao.time.sleep", lambda t: None)
+    s, fw = _svc(tmp_path)
+    fw.fg = 10                      # 옮길 수 없는 상황(최소화한 창에 키보드)
+    r = s.open("방10")
+    assert r["ok"] and r.get("already")
+    assert fw.st[10]["iconic"] and not any(c[0] == "show" for c in fw.calls)   # 예전처럼 PC 화면에 복원하지 않는다
+    fw.fg = 30
+    assert s.open("방10")["ok"] and fw.st[10]["rect"][0] >= FakeWin.VS[2]
+
+
+def test_open_keeps_pc_behavior_when_setting_off(tmp_path, monkeypatch):
+    s, fw = _svc(tmp_path, keep_minimized_visible=False)
+    _open_env(s, fw, monkeypatch)
+    assert s.open("방40")["ok"]
+    assert fw.st[40]["rect"] == [300, 100, 720, 820] and fw.fg == 40   # 설정을 끄면 카톡이 띄운 그대로
