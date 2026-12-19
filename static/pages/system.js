@@ -440,6 +440,7 @@ const QA_ICON = {
   league_of_legends: SVG('<path d="M5 3h6v15h8v3H5z"/>'),
   discord: SVG('<path d="M5 7.5C7 6 9 5.5 9.5 5.5l.5 1.2h4l.5-1.2c.5 0 2.5.5 4.5 2 1.5 3 2 6 1.8 9-1.6 1.3-3.2 2-4.8 2.3l-1-1.8m-6 0l-1 1.8C6.4 18.5 4.8 17.8 3.2 16.5 3 13.5 3.5 10.5 5 7.5z"/><circle cx="9.5" cy="12.5" r="1.2"/><circle cx="14.5" cy="12.5" r="1.2"/>'),
   monitor_off: SVG('<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4M3 3l18 14"/>'),
+  power_off: SVG('<path d="M12 3v9"/><path d="M6.3 6.8a8 8 0 1 0 11.4 0"/>'),
   task_manager: SVG('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M6 13h3l2-4 2 7 2-3h3"/>'),
   file_explorer: SVG('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'),
   // 실행 파일이 없는 동작: 다른 프로그램 아이콘과 어울리게 색을 채운 그림

@@ -40,6 +40,16 @@ def _monitor_off():
     ctypes.windll.user32.PostMessageW(HWND_BROADCAST, WM_SYSCOMMAND, SC_MONITORPOWER, 2)
 
 
+def _power_off():
+    # Windows 기본 종료(shutdown /s). 경로는 고정이고 인자도 바꿀 수 없다. 저장 안 한 문서가 있으면 Windows가 묻는다.
+    import subprocess
+    exe = _windows_file("System32", "shutdown.exe")
+    if not exe:
+        raise FileNotFoundError("shutdown.exe를 찾지 못했습니다")
+    subprocess.Popen([exe, "/s", "/t", "0"], creationflags=0x08000000, close_fds=True,   # CREATE_NO_WINDOW
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 def _key_combo(*vks: int):
     import ctypes
     kb = ctypes.windll.user32.keybd_event
@@ -220,6 +230,7 @@ def _open(target: str) -> Callable[[], None]:
 BUILTINS: dict[str, tuple[str, Callable[[], None], bool]] = {
     "lock_workstation": ("화면 잠금", _lock_workstation, True),
     "monitor_off": ("모니터 끄기", _monitor_off, True),
+    "power_off": ("전원 끄기", _power_off, True),
     "task_manager": ("작업 관리자", _open("taskmgr.exe"), False),
     "file_explorer": ("파일 탐색기", _open("explorer.exe"), False),
     "show_desktop": ("바탕화면 보기", _show_desktop, False),

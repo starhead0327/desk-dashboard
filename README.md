@@ -342,6 +342,7 @@ DASHBOARD_CALENDAR_ICS_URL=https://...    # 구글 캘린더 설정 → '비공�
 |---|---|---|---|
 | `lock_workstation` | 화면 잠금 | Windows 잠금 | 예 |
 | `monitor_off` | 모니터 끄기 | 모니터 절전 신호 | 예 |
+| `power_off` | 전원 끄기 | `shutdown.exe /s /t 0`(고정 인자, 저장 안 한 문서는 Windows가 물음) | 예 |
 | `task_manager` | 작업 관리자 | `taskmgr.exe` 열기 | 아니요 |
 | `file_explorer` | 파일 탐색기 | `explorer.exe` 새 창 | 아니요 |
 | `show_desktop` | 바탕화면 보기 | Win+D (한 번 더 누르면 창 복귀) | 아니요 |

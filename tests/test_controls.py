@@ -129,3 +129,19 @@ def test_icon_from_png_file(tmp_path):
     ic = IconCache(None, enabled=True)
     assert ic.resolve_now("k1", "a.png", str(good)) == png      # 스토어 앱 아이콘 그림은 그대로
     assert ic.resolve_now("k2", "b.png", str(bad)) is None       # PNG가 아니면 쓰지 않음
+
+
+def test_power_off_is_fixed_shutdown_and_needs_double_press(monkeypatch):
+    import subprocess
+    from controllers import quick_actions as qa
+    from controllers.deck import Deck
+    label, fn, confirm = qa.BUILTINS["power_off"]
+    assert label == "전원 끄기" and confirm is True
+    calls = []
+    monkeypatch.setattr(qa, "_windows_file", lambda *p: r"C:\Windows\System32\shutdown.exe")
+    monkeypatch.setattr(subprocess, "Popen", lambda args, **kw: calls.append(args))
+    fn()
+    assert calls == [[r"C:\Windows\System32\shutdown.exe", "/s", "/t", "0"]]
+    d = Deck({"pages": [{"name": "a", "buttons": [
+        {"slot": 0, "label": "끄기", "steps": [{"type": "action", "action": "power_off"}]}]}]}, mock=True)
+    assert d.view(local=False)["pages"][0]["buttons"][0]["confirm"] is True
