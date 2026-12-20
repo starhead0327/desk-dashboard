@@ -55,7 +55,10 @@ WATCH_S = 0.1            # 화면 밖에 둔 창이 있을 때 앞 창 감시 �
 WATCH_IDLE_S = 0.5       # 없을 때(주인 없는 화면 밖 카톡 창만 살핌)
 PARK_IDLE_S = 20.0       # 태블릿이 이만큼 그 방을 요청하지 않으면 원래대로 최소화
 PARK_RETRY_S = 10.0      # 옮기기에 실패한 창은 이만큼 다시 시도하지 않는다(복원·최소화가 되풀이되지 않게)
-NARROW_MIN_W = 320       # 숨긴 창을 좁힐 때 이보다 좁게는 하지 않는다(카톡도 더 좁게는 안 줄어든다)
+NARROW_MIN_W = 320       # 숨긴 창을 칸에 맞춰 좁힐 때 이보다 좁게는 하지 않는다(카톡도 더 좁게는 안 줄어든다)
+FIT_MIN_H = 300          # 칸에 맞춰 창 높이를 바꿀 때 최소
+FIT_EXTRA_W, FIT_EXTRA_H = 24, 200   # 대화 목록 밖(테두리·방 이름 줄·입력칸) 어림값: 한 번 찍으면 실제 값으로
+FIT_SLACK = 6            # 이만큼 차이는 크기를 다시 바꾸지 않는다(크기가 오락가락하지 않게)
 
 
 # ---------------- PNG (표준 라이브러리만) ----------------
@@ -568,12 +571,6 @@ class KakaoService:
         cfg = cfg or {}
         self.enabled = bool(cfg.get("enabled", True))
         self.keep_visible = bool(cfg.get("keep_minimized_visible", True))
-        # 투명하게 숨긴 창은 PC에 안 보이므로 폭을 이만큼 줄여 찍는다: 태블릿 칸에 같은 폭으로 보이니 대화 글씨가 그만큼 커진다
-        # (줄바꿈만 늘고 잘리는 곳은 없음). PC로 되돌릴 때는 원래 크기. 1이면 끔
-        try:
-            self.narrow = max(1.0, min(3.0, float(cfg.get("hidden_text_scale", 2.0))))
-        except (TypeError, ValueError):
-            self.narrow = 2.0
         self.mock = mock
         self._lock = threading.Lock()
         self._open_lock = threading.Lock()
@@ -762,8 +759,9 @@ class KakaoService:
             rows.append(bytes(base) * 100 + px * 100 + bytes(base) * 10)
         return w, hgt, b"".join(rows)
 
-    def shot(self, h: int, max_w: int = 0, since: Optional[int] = None) -> dict:
-        """{status: ok|same|minimized|gone|error, sig, png?}. since가 지금 서명과 같으면 그림 없이 same."""
+    def shot(self, h: int, max_w: int = 0, since: Optional[int] = None, fit: Optional[tuple[int, int]] = None) -> dict:
+        """{status: ok|same|minimized|gone|error, sig, png?}. since가 지금 서명과 같으면 그림 없이 same.
+        fit=(폭, 높이): 태블릿 칸에 맞는 대화 목록 크기(PC 픽셀). PC에서 숨겨 둔 창이면 창 크기를 거기에 맞춘다(PC에 보이는 창은 그대로)."""
         if not self.mock and not self._win:
             return {"status": "error", "error": self._reason or "사용할 수 없습니다"}
         # 카톡이 멈춰 캡처가 오래 걸려도 요청이 줄줄이 쌓여 서버 전체가 멈추지 않게 2초만 기다린다
@@ -798,6 +796,8 @@ class KakaoService:
                             return {"status": "minimized", "error": err}
                     elif h in self._parked:
                         self._parked_seen[h] = now   # 태블릿이 아직 보고 있음(안 보면 PARK_IDLE_S 뒤 원래대로 최소화)
+                    if fit and h in self._parked:
+                        self._fit_hidden(h, *fit)
                     if h == self._kb:
                         self._kb_seen = now
                     got = self._win.capture(h, with_input=self._kb == h)
@@ -1172,11 +1172,6 @@ class KakaoService:
                     pl["ex"] = ex       # 투명하게 숨기기(원래 스타일을 기억해 되돌린다)
             ghost = "ex" in pl
             normal = {**pl, "flags": pl["flags"] & ~WPF_RESTORETOMAXIMIZED}   # 최대화로 복원되면 화면을 덮으므로 보통 크기로
-            if ghost and self.narrow > 1:   # 안 보이는 동안만 좁게(왼쪽 위 그대로): 태블릿에서 글씨가 커진다
-                l, t, r, b = pl["normal"]
-                nw = max(NARROW_MIN_W, int((r - l) / self.narrow))
-                if nw < r - l:
-                    normal["normal"] = [l, t, l + nw, b]
             if not ghost:
                 vl, vt, vr, vb = w.virtual_screen()
                 l, t, r, b = pl["normal"]
@@ -1212,6 +1207,37 @@ class KakaoService:
         time.sleep(0.15)   # 복원된 창이 한 번 그려질 시간
         self._ensure_watch()
         return None
+
+    def _fit_hidden(self, h: int, fw: int, fh: int) -> None:
+        """투명하게 숨긴 창의 크기를 태블릿 칸에 맞춘다: 대화 목록이 fw×fh(PC 픽셀)가 되게. PC 창 크기와 상관없이 태블릿 글씨가 같아진다.
+        PC에 안 보이는 창만 건드리고, 원래 크기는 기록(_parked)에 그대로 있어 되돌릴 때 돌아간다."""
+        w = self._win
+        with self._move_lock(h):
+            with self._park_lock:
+                rec = self._parked.get(h)
+            if not rec or "ex" not in rec or w.u.IsIconic(h) or not w.is_ghost(h):
+                return
+            cw, ch = w.rect(h)
+            lb = self._list_box.get(h)
+            ow, oh = (cw - (lb[2] - lb[0]), ch - (lb[3] - lb[1])) if lb else (FIT_EXTRA_W, FIT_EXTRA_H)   # 창 테두리·방 이름 줄·입력칸
+            l0, t0, r0, b0 = w.work_area()
+            tw = max(NARROW_MIN_W, min(r0 - l0, int(fw) + max(0, ow)))
+            th = max(FIT_MIN_H, min(b0 - t0, int(fh) + max(0, oh)))
+            if abs(tw - cw) <= FIT_SLACK and abs(th - ch) <= FIT_SLACK:
+                return
+            pl = w.placement(h)
+            if not pl:
+                return
+            l, t = pl["normal"][:2]
+            w.set_placement(h, {**pl, "flags": pl["flags"] & ~WPF_RESTORETOMAXIMIZED, "normal": [l, t, l + tw, t + th]},
+                            SW_SHOWNOACTIVATE, wait=False)
+            deadline = time.monotonic() + 0.4
+            while time.monotonic() < deadline:
+                x, y = w.rect(h)
+                if abs(x - tw) <= 2 and abs(y - th) <= 2:
+                    break
+                time.sleep(0.03)
+            self._cache.pop(h, None)
 
     def _hide_from_pc(self, h: int) -> None:
         """태블릿에서 연 방: 카톡이 PC 화면 앞에 띄운 창을 최소화해(초점은 Windows가 다음 창으로 넘김) 화면 밖으로 옮긴다.

@@ -25,7 +25,12 @@
   while (S.slots.length < 4) S.slots.push(null);
   const save = () => localStorage.setItem(KEY, JSON.stringify({ n: S.n, slots: S.slots, fit: S.fit, zoom: S.zoom, pan: S.pan }));
   const ZOOMS = [[1, "보통"], [1.35, "크게"], [1.7, "아주 크게"]];
-  const SHOT_MAX_W = 2400;   // 서버 /api/kakao/shot의 w 상한(카톡 창은 보통 이보다 좁아 더 받을 것도 없다)
+  const SHOT_MAX_W = 2400;
+  // 글씨 크기를 PC 카톡 창 크기와 상관없이 일정하게: PC 화면 1픽셀을 태블릿 몇 CSS 픽셀로 그릴지(글씨 크기 버튼이 곱해짐).
+  // PC에서 숨겨 둔 방은 서버가 창 크기를 칸에 맞춰 바꿔 찍으므로 잘리지 않는다. PC에 띄운 창은 이 배율로 확대·축소(넓으면 좌우로 끌기)
+  const BASE_SCALE = 1.25;
+  const scaleOf = () => BASE_SCALE * S.zoom;
+  const picW = (i, img) => { const b = S.view[i]?.box; return b && b[2] > b[0] ? b[2] - b[0] : (img?.naturalWidth || 0); };   // 그림의 PC 픽셀 폭   // 서버 /api/kakao/shot의 w 상한(카톡 창은 보통 이보다 좁아 더 받을 것도 없다)
   const ICON_FRONT = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3"/></svg>`;
   const ICON_HAND = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11V5a1.5 1.5 0 0 1 3 0v5M12 10V4a1.5 1.5 0 0 1 3 0v6M15 10V6a1.5 1.5 0 0 1 3 0v7a7 7 0 0 1-7 7h-.5a6 6 0 0 1-4.6-2.2L3.3 14.6a1.5 1.5 0 0 1 2.3-1.9L9 15V11"/></svg>`;
   const ICON_KB = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg>`;
@@ -57,6 +62,7 @@
       loop.now();
     });
     $("kkOpenBtn").onclick = () => openPicker(firstEmpty());
+    addEventListener("resize", () => { for (let i = 0; i < S.n; i++) applyZoom(i); });   // 화면 회전: 같은 배율로 다시 맞춤
     layout();
   }
 
@@ -94,17 +100,23 @@
 
   // ---------- 글씨 크기: 그림을 키우고, 잘린 좌우는 손가락(마우스)으로 끌어서 본다 ----------
   const panOf = (i) => (isNum(S.pan[i]) ? S.pan[i] : 0.5);
+  function zoomOf(i, view, img) {   // 그림 폭 / 칸 폭(1보다 크면 좌우가 잘려 끌어서 봄, 작으면 가운데)
+    const pw = picW(i, img); if (!pw || !view.clientWidth) return 1;
+    return (pw * scaleOf()) / view.clientWidth;
+  }
   function applyZoom(i) {
     const view = $("kkView" + i); if (!view) return;
-    const zoomed = S.zoom > 1 && !S.fit[i];
+    const img = view.querySelector("img");
+    const z = !S.fit[i] && img ? zoomOf(i, view, img) : 1;
+    const zoomed = z > 1.02 && !S.fit[i];
     view.classList.toggle("fit", !!S.fit[i]);
     view.classList.toggle("zoomed", zoomed);
     view.classList.toggle("ctl", !!S.ctl[i]);
     view.classList.toggle("noswipe", zoomed || !!S.ctl[i]);   // 확대·조작 중에는 이 칸에서 끌어도 페이지가 넘어가지 않게(위 막대에서 넘김)
-    const img = view.querySelector("img");
     if (!img) { view.classList.remove("zoomed", "noswipe", "ctl"); return; }   // 안내 문구만 있을 때는 평소처럼 밀어서 넘김
-    img.style.width = zoomed ? S.zoom * 100 + "%" : "";
-    img.style.left = zoomed ? -(S.zoom - 1) * panOf(i) * 100 + "%" : "";
+    view.dataset.z = z;
+    img.style.width = S.fit[i] ? "" : z * 100 + "%";
+    img.style.left = S.fit[i] ? "" : zoomed ? -(z - 1) * panOf(i) * 100 + "%" : (1 - z) / 2 * 100 + "%";
   }
   // 그림 위 화면 좌표 → 그림 안 (u, v)(0–1). 창 전체 보기(object-fit: contain)는 실제 그려진 부분 기준. 그림 밖이면 null
   function uvOf(i, x, y) {   // 계산은 kakao_geom.js(node로 시험)
@@ -174,7 +186,7 @@
         return;
       }
       if (!view.classList.contains("zoomed")) return;
-      S.pan[i] = Math.max(0, Math.min(1, d.pan - dx / (view.clientWidth * (S.zoom - 1))));
+      S.pan[i] = Math.max(0, Math.min(1, d.pan - dx / (view.clientWidth * ((+view.dataset.z || 1) - 1))));
       applyZoom(i);
     });
     const end = (e) => {
@@ -254,7 +266,7 @@
     if (v?.url && v.id === w.id) {
       const view = $("kkView" + i);
       let img = view.querySelector("img");
-      if (!img) { img = el("img"); img.draggable = false; view.replaceChildren(img); view.dataset.msg = ""; }
+      if (!img) { img = el("img"); img.draggable = false; img.onload = () => applyZoom(i); view.replaceChildren(img); view.dataset.msg = ""; }
       img.alt = title + " 채팅창";
       if (img.src !== v.url) img.src = v.url;
       applyZoom(i);
@@ -273,7 +285,7 @@
     autofill();
     const open = S.wins.length;
     $("kkNote").textContent = !S.available ? (S.reason || "") : !S.running ? "PC 카톡 꺼짐"
-      : `열린 채팅창 ${open}개 · 누르면 전체/최근 대화` + (S.zoom > 1 ? " · 좌우로 끌어 옮기기" : "");
+      : `열린 채팅창 ${open}개 · 누르면 전체/최근 대화` + (document.querySelector(".kk-view.zoomed") ? " · 좌우로 끌어 옮기기" : "");
     if (S.pickFor !== null) paintPicker();
   }
 
@@ -283,10 +295,14 @@
     if (w.minimized && f?.id === w.id && Date.now() - f.at < 5000) return;   // 옮기지 못한 창은 5초 쉬고 다시
     const view = $("kkView" + i); if (!view) return;
     const prev = S.view[i]?.id === w.id ? S.view[i] : null;
-    const z = S.zoom > 1 && !S.fit[i] ? S.zoom : 1;   // 확대한 만큼 큰 그림을 받아야 글씨가 흐리지 않다
-    const px = Math.min(SHOT_MAX_W, Math.round(view.clientWidth * z * (window.devicePixelRatio || 1)));   // 1칸·확대면 서버 한도를 넘을 수 있다
+    const sc = scaleOf();
+    const pw = prev?.box ? prev.box[2] - prev.box[0] : 0;
+    const css = Math.max(view.clientWidth, S.fit[i] ? 0 : pw * sc);   // 그려질 폭만큼 받아야 글씨가 흐리지 않다
+    const px = Math.min(SHOT_MAX_W, Math.round(css * (window.devicePixelRatio || 1)));   // 1칸·확대면 서버 한도를 넘을 수 있다
+    // PC에서 숨겨 둔 방이면 이 칸에 맞는 대화 목록 크기(PC 픽셀)로 창을 바꿔 찍어 달라고 한다(PC에 띄운 창은 서버가 건드리지 않음)
+    const fw = Math.round(view.clientWidth / sc), fh = Math.round(view.clientHeight / sc);
     const same = prev?.sig != null && prev.px >= px;   // 지난번보다 큰 그림이 필요하면 같은 화면이어도 다시 받음
-    const q = `?w=${px}` + (same ? `&since=${prev.sig}` : "");
+    const q = `?w=${px}` + (fw > 0 && fh > 0 ? `&fw=${fw}&fh=${fh}` : "") + (same ? `&since=${prev.sig}` : "");
     const my = ++S.seq[i];
     const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 8000);
     try {
