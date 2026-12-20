@@ -101,3 +101,78 @@ def test_firewall_check_never_raises(monkeypatch):
         raise subprocess.TimeoutExpired("powershell", 1)
     monkeypatch.setattr(subprocess, "run", boom)
     assert lan.windows_network_check(8000) == []
+
+
+# ---------------- 토큰 재발급(회전): 이 PC에서만, 예전 토큰은 바로 막힘, 새 토큰은 화면·로그에 내보내지 않음 ----------------
+def _lan_app(tmp_path):
+    p = _cfg_file(tmp_path, api_token="old-token-123")
+    cfg = server.load_config(p)
+    cfg.update(mock=True, lan_mode=True, _config_path=str(p))
+    return server.create_app(cfg), p
+
+
+TABLET = dict(base_url="http://192.168.0.10:8000", client=("192.168.0.20", 50000))
+PC = dict(base_url="http://127.0.0.1:8000", client=("127.0.0.1", 50000))
+
+
+def test_rotate_token_from_pc_blocks_old_token(tmp_path, monkeypatch, caplog):
+    monkeypatch.delenv("DASHBOARD_API_TOKEN", raising=False)
+    app, p = _lan_app(tmp_path)
+    with TestClient(app, **TABLET) as tab, TestClient(app, **PC) as pc:
+        old = {"X-API-Token": "old-token-123"}
+        assert tab.get("/api/deck", headers=old).status_code == 200
+        r = pc.post("/api/token/rotate")
+        assert r.status_code == 200 and r.json() == {"ok": True, "saved": True}   # 새 토큰은 응답에 없다
+        new = json.loads(p.read_text(encoding="utf-8"))["api_token"]
+        assert new and new != "old-token-123" and len(new) >= 24
+        assert tab.get("/api/deck", headers=old).status_code == 401             # 예전 토큰은 바로 막힘
+        assert tab.get("/api/deck", headers={"X-API-Token": new}).status_code == 200
+        pair = pc.get("/api/pair")
+        if pair.status_code == 200:                                               # LAN 주소가 있는 PC: QR에 새 토큰
+            assert new in pair.json()["url"]
+    assert new not in caplog.text                                                # 로그에 새 토큰을 남기지 않음
+
+
+def test_rotate_token_refused_from_tablet_even_with_token(tmp_path):
+    app, p = _lan_app(tmp_path)
+    with TestClient(app, **TABLET) as tab:
+        r = tab.post("/api/token/rotate", headers={"X-API-Token": "old-token-123"})
+        assert r.status_code == 403
+    assert json.loads(p.read_text(encoding="utf-8"))["api_token"] == "old-token-123"
+
+
+def test_rotate_token_refused_when_token_comes_from_env(tmp_path, monkeypatch):
+    monkeypatch.setenv("DASHBOARD_API_TOKEN", "env-token")
+    p = _cfg_file(tmp_path, api_token="x")
+    try:
+        lan.rotate_api_token({"api_token": "env-token"}, p)
+        assert False, "환경변수 토큰은 바꾸지 않아야 함"
+    except ValueError as e:
+        assert "DASHBOARD_API_TOKEN" in str(e)
+    assert json.loads(p.read_text(encoding="utf-8"))["api_token"] == "x"
+
+
+def test_rotate_token_command_offline_writes_file_without_printing(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("DASHBOARD_API_TOKEN", raising=False)
+    p = _cfg_file(tmp_path, api_token="old")
+    monkeypatch.setattr(server, "_post_local", lambda port, path, timeout=15.0: None)   # 서버 꺼짐
+    assert server.rotate_token_command({"api_token": "old"}, p, 8000) == 0
+    new = json.loads(p.read_text(encoding="utf-8"))["api_token"]
+    out = capsys.readouterr().out
+    assert new != "old" and new not in out and "태블릿 연결" in out
+    saved = json.loads(p.read_text(encoding="utf-8"))
+    assert saved["process"] == {"top_n": 5}                                       # 다른 설정은 그대로
+
+
+def test_rotate_token_command_uses_running_server(monkeypatch, capsys, tmp_path):
+    calls = []
+    monkeypatch.setattr(server, "_post_local", lambda port, path, timeout=15.0: calls.append(path) or {"ok": True, "saved": True})
+    assert server.rotate_token_command({}, tmp_path / "config.json", 8000) == 0
+    assert calls == ["/api/token/rotate"] and "실행 중인 서버" in capsys.readouterr().out
+
+
+def test_temporary_token_is_not_logged(caplog):
+    cfg = server.load_config(None)
+    cfg.update(mock=True, lan_mode=True, api_token="")
+    server.create_app(cfg)
+    assert cfg["api_token"] and cfg["api_token"] not in caplog.text

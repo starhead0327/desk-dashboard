@@ -338,9 +338,9 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
     cfg = cfg or load_config()
     mock = bool(cfg.get("mock"))
     if cfg.get("lan_mode") and not cfg.get("api_token"):
-        cfg["api_token"] = secrets.token_urlsafe(18)
-        log.warning("LAN 모드인데 api_token이 비어 있어 임시 토큰을 생성했습니다: %s", cfg["api_token"])
-    token: str = cfg.get("api_token") or ""
+        cfg["api_token"] = secrets.token_urlsafe(18)   # 값은 로그에 남기지 않는다(이 PC 화면의 '태블릿 연결' QR로 확인)
+        log.warning("LAN 모드인데 api_token이 비어 있어 이번 실행에서만 쓰는 임시 토큰을 만들었습니다")
+    tok = {"v": cfg.get("api_token") or ""}   # 토큰 재발급(/api/token/rotate)으로 바뀔 수 있다
 
     store = MockProcessStore() if mock else None
     procs = ProcessController(cfg["process"].get("kill_blocklist"), mock_store=store)
@@ -443,7 +443,8 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
         if not _token_required(request):
             return True
         given = request.headers.get("x-api-token", "")
-        return bool(token) and hmac.compare_digest(given.encode(), token.encode())
+        t = tok["v"]
+        return bool(t) and hmac.compare_digest(given.encode(), t.encode())
 
     # ---- LAN 모드: 모든 변경 요청과 개인 정보 조회(v3)에 토큰 요구 ----
     @app.middleware("http")
@@ -851,6 +852,7 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
         """
         if not is_local_request(request):
             return JSONResponse({"ok": False, "error": "이 PC에서 연 화면에서만 볼 수 있습니다."}, status_code=403)
+        token = tok["v"]
         if not cfg.get("lan_mode") or not token:
             return JSONResponse({"ok": False, "error": "LAN 모드가 아니라 태블릿 연결 주소가 없습니다."}, status_code=404)
         import lan
@@ -865,6 +867,22 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
         return JSONResponse({"ok": True, "address": base, "url": url, "svg": qr.svg(url),
                              "others": [f"http://{ip}:{port}" for ip in ips[1:]]},
                             headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/token/rotate")
+    def token_rotate(request: Request):
+        """토큰 재발급(회전). 이 PC(localhost)에서만. 새 토큰은 돌려주지 않는다: 이 PC 화면의 '태블릿 연결' QR로 다시 연결."""
+        if not is_local_request(request):
+            return JSONResponse({"ok": False, "error": "이 PC에서만 할 수 있습니다."}, status_code=403)
+        if not cfg.get("lan_mode"):
+            return JSONResponse({"ok": False, "error": "LAN 모드가 아니라 토큰을 쓰지 않습니다."}, status_code=409)
+        import lan
+        path = cfg.get("_config_path")
+        try:
+            new, saved = lan.rotate_api_token(cfg, Path(path) if path else None)
+        except ValueError as e:
+            return JSONResponse({"ok": False, "error": str(e)}, status_code=409)
+        tok["v"] = new
+        return {"ok": True, "saved": saved}
 
     def _media_app_icon(m: Optional[dict]) -> None:
         """썸네일이 없을 때 쓸 앱 아이콘: 미디어 세션 앱 이름(예: Chrome)과 같은 이름의 실행 중 프로세스에서."""
@@ -1166,6 +1184,31 @@ def show_kakao_windows(cfg: dict, port: int) -> int:
     return 0 if r.get("ok") else 1
 
 
+def rotate_token_command(cfg: dict, config_path: Path, port: int) -> int:
+    """토큰 재발급 명령: 서버가 켜져 있으면 서버에서 바로 바꾸고(예전 토큰이 곧바로 막힘), 꺼져 있으면 설정 파일만 바꾼다.
+    새 토큰 값은 화면에 출력하지 않는다."""
+    import lan
+    r = _post_local(port, "/api/token/rotate")
+    if r is None:
+        try:
+            _, saved = lan.rotate_api_token(cfg, config_path)
+        except ValueError as e:
+            print(f"토큰을 바꾸지 못했습니다: {e}", flush=True)
+            return 1
+        if not saved:
+            print("토큰을 설정 파일에 저장하지 못했습니다.", flush=True)
+            return 1
+        print(f"새 토큰을 {config_path.name}에 저장했습니다(서버 꺼짐: 다음에 켤 때부터 적용).", flush=True)
+    elif not r.get("ok"):
+        print(f"토큰을 바꾸지 못했습니다: {r.get('error') or '알 수 없는 오류'}", flush=True)
+        return 1
+    else:
+        print("실행 중인 서버의 토큰을 바꿨습니다. 예전 토큰을 가진 기기는 이제 조작할 수 없습니다."
+              + ("" if r.get("saved") else " (파일 저장 실패: 서버를 다시 켜면 예전 토큰으로 돌아갑니다)"), flush=True)
+    print(f"태블릿은 PC에서 http://localhost:{port} 을 열고 위쪽 '태블릿 연결' QR을 다시 찍으세요.", flush=True)
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser(description="desk-dashboard server")
     ap.add_argument("--mock", action="store_true", help="가짜 데이터로 실행")
@@ -1177,6 +1220,8 @@ def main():
     ap.add_argument("--config")
     ap.add_argument("--google-login", action="store_true",
                     help="구글 로그인 1회(브라우저) → secrets/token.json 저장 후 종료. secrets/credentials.json 필요")
+    ap.add_argument("--rotate-token", action="store_true",
+                    help="LAN 토큰 재발급(예전 토큰은 바로 막힘). 새 토큰은 출력하지 않음: PC에서 localhost의 '태블릿 연결' QR로 다시 연결")
     ap.add_argument("--show-kakao", action="store_true",
                     help="숨겨 둔 카톡 창을 모두 PC 화면에 보이게 하고 종료(서버가 켜져 있으면 서버에 맡김)")
     args = ap.parse_args()
@@ -1202,6 +1247,8 @@ def main():
         return
     if args.show_kakao:
         raise SystemExit(show_kakao_windows(cfg, args.port or int(cfg["port"])))
+    if args.rotate_token:
+        raise SystemExit(rotate_token_command(cfg, config_path, args.port or int(cfg["port"])))
     if args.mock:
         cfg["mock"] = True
     if args.lan:

@@ -226,7 +226,14 @@ Wi-Fi 대신 USB로 쓰려면 `.\start.ps1 -Usb` 로 실행합니다(`--local` +
   눌러서 `config.json`의 `api_token` 값을 붙여 넣으면 서버에 맞는지 확인한 뒤 이 브라우저에 기억합니다.
 - 기본 조회(GET `/api/state` 등)는 토큰 없이 가능하므로
   프로세스 이름·경로가 같은 네트워크에 보일 수 있습니다. 신뢰하는 집 네트워크에서만 쓰고, 방화벽 규칙은 위처럼 Private + LocalSubnet으로 제한하세요.
-- 토큰 교체: `config.json`의 `api_token`을 `""`로 비우고 서버를 다시 시작하면 새 토큰이 생성됩니다. 태블릿은 새 `?token=` 주소로 한 번 다시 접속하세요.
+- **암호화 없음(평문 HTTP)**: 태블릿과 PC 사이는 `http://`라서 토큰(`X-API-Token` 머리글, 처음 연결 주소의 `?token=`)과 화면 데이터(카톡 화면·일정 등)가
+  같은 Wi-Fi에서 암호화되지 않고 오갑니다. 같은 네트워크에서 패킷을 엿볼 수 있는 사람(공유기 관리자, 같은 Wi-Fi의 악성 기기)은 토큰을 가로채
+  버튼·카톡 조작·전원 끄기(10초 카운트다운)를 할 수 있습니다. **비밀번호가 걸린 집 Wi-Fi에서만** 쓰고, 카페·회사·공용 Wi-Fi에서는 LAN 모드를 켜지 마세요
+  (USB `adb reverse` 접속은 케이블로만 오가므로 해당 없음).
+- **토큰 재발급(회전)**: 토큰이 새어 나갔을 수 있거나 태블릿을 잃어버렸으면 PC에서 `.\.venv\Scripts\python server.py --rotate-token`을 실행하세요.
+  서버가 켜져 있으면 곧바로 바뀌어 예전 토큰은 막히고, 꺼져 있으면 `config.json`만 바꿔 다음 실행부터 적용됩니다.
+  새 토큰은 화면이나 로그에 출력하지 않습니다. 태블릿은 PC에서 `http://localhost:8000`을 열고 위쪽 **태블릿 연결** QR을 다시 찍으면 됩니다.
+  이 기능은 이 PC에서만 됩니다(`POST /api/token/rotate`는 localhost 전용). `config.json`의 `api_token`을 `""`로 비우고 서버를 다시 시작해도 새 토큰이 생깁니다.
 - 토큰은 `config.json`(git 제외)에만 저장됩니다. 환경변수 `DASHBOARD_API_TOKEN`으로 주면 파일에 쓰지 않습니다.
 
 환경변수로 설정을 덮어쓸 수 있습니다: `DASHBOARD_MOCK`, `DASHBOARD_LAN_MODE`, `DASHBOARD_API_TOKEN`, `DASHBOARD_PORT`, `DASHBOARD_CONFIG`.
@@ -681,6 +688,7 @@ Windows나 카카오톡을 업데이트한 뒤, 또는 어떤 카드가 멈춰 �
 | GET | `/api/health` | – | 헬스 체크 |
 | GET | `/api/auth` | – | 이 요청에 토큰이 필요한지(`token_required`), 보낸 토큰이 맞는지(`token_ok`). 토큰 값은 돌려주지 않음 |
 | GET | `/api/pair` | – | 태블릿 연결 QR(SVG)과 `http://<LAN IP>:<포트>/?token=…` 주소. **이 PC(localhost)에서만**, 그 외 403·LAN 모드 아니면 404 |
+| POST | `/api/token/rotate` | – | 토큰 재발급(예전 토큰 바로 막힘, 새 토큰은 돌려주지 않음). **이 PC(localhost)에서만**, `server.py --rotate-token`이 씀 |
 | GET | `/api/media/thumbnail?v=<버전>` | – | 지금 곡의 앨범 커버(없으면 404). `v`는 `/api/state`의 `media.thumb` |
 | GET | `/api/icon/{key}` | – | 실행 파일에서 뽑은 앱 아이콘 PNG(48px). `key`는 `/api/state`가 준 12자리 값만, 없으면 404 |
 | GET | `/api/pages` | – | 페이지 순서·표시 여부 |

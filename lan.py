@@ -42,6 +42,25 @@ def _write_json_atomic(path: Path, data: dict) -> None:
     os.replace(tmp, path)
 
 
+def _save_token(token: str, config_path: Optional[Path]) -> bool:
+    """config.json의 api_token만 바꿔 저장(다른 값은 그대로). 토큰 값은 로그·화면에 남기지 않는다."""
+    if not config_path:
+        return False
+    try:
+        data = {}
+        if config_path.exists():
+            with config_path.open(encoding="utf-8-sig") as f:
+                data = json.load(f)
+        if not isinstance(data, dict):
+            raise ValueError("config.json 최상위가 객체가 아님")
+        data["api_token"] = token
+        _write_json_atomic(config_path, data)
+        return True
+    except Exception as e:
+        log.warning("토큰을 %s 에 저장하지 못했습니다(%s).", config_path.name, e)
+        return False
+
+
 def ensure_api_token(cfg: dict, config_path: Path) -> Optional[str]:
     """LAN 모드인데 토큰이 비어 있으면 새로 만들어 cfg와 config.json에 저장한다.
 
@@ -53,19 +72,24 @@ def ensure_api_token(cfg: dict, config_path: Path) -> Optional[str]:
         return None
     token = secrets.token_urlsafe(24)
     cfg["api_token"] = token
-    try:
-        data = {}
-        if config_path.exists():
-            with config_path.open(encoding="utf-8-sig") as f:
-                data = json.load(f)
-        if not isinstance(data, dict):
-            raise ValueError("config.json 최상위가 객체가 아님")
-        data["api_token"] = token
-        _write_json_atomic(config_path, data)
+    if _save_token(token, config_path):
         log.info("API 토큰을 새로 만들어 %s 에 저장했습니다.", config_path.name)
-    except Exception as e:
-        log.warning("토큰을 %s 에 저장하지 못했습니다(%s). 이번 실행에서만 임시 토큰을 씁니다.", config_path.name, e)
+    else:
+        log.warning("이번 실행에서만 임시 토큰을 씁니다.")
     return token
+
+
+def rotate_api_token(cfg: dict, config_path: Optional[Path]) -> tuple[str, bool]:
+    """토큰 재발급(회전): 새 토큰을 만들어 cfg와 config.json에 넣는다. 반환 (새 토큰, 파일에 저장했는가).
+    예전 토큰을 가진 기기(태블릿·잃어버린 기기)는 바로 막힌다. 새 토큰은 이 PC 화면의 '태블릿 연결' QR로만 옮긴다.
+    DASHBOARD_API_TOKEN 환경변수로 토큰을 주고 있으면 그쪽을 바꿔야 하므로 ValueError."""
+    if os.environ.get("DASHBOARD_API_TOKEN"):
+        raise ValueError("토큰을 환경변수 DASHBOARD_API_TOKEN으로 주고 있어 여기서 바꿀 수 없습니다(그 값을 바꾸세요)")
+    token = secrets.token_urlsafe(24)
+    cfg["api_token"] = token
+    saved = _save_token(token, config_path)
+    log.warning("API 토큰을 새로 만들었습니다(예전 토큰은 더 이상 쓸 수 없음)%s", "" if saved else " · 파일 저장 실패: 서버를 다시 켜면 예전 토큰으로 돌아갑니다")
+    return token, saved
 
 
 def primary_ipv4() -> Optional[str]:
