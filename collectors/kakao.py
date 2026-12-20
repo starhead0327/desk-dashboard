@@ -55,6 +55,7 @@ WATCH_S = 0.1            # 화면 밖에 둔 창이 있을 때 앞 창 감시 �
 WATCH_IDLE_S = 0.5       # 없을 때(주인 없는 화면 밖 카톡 창만 살핌)
 PARK_IDLE_S = 20.0       # 태블릿이 이만큼 그 방을 요청하지 않으면 원래대로 최소화
 PARK_RETRY_S = 10.0      # 옮기기에 실패한 창은 이만큼 다시 시도하지 않는다(복원·최소화가 되풀이되지 않게)
+NARROW_MIN_W = 320       # 숨긴 창을 좁힐 때 이보다 좁게는 하지 않는다(카톡도 더 좁게는 안 줄어든다)
 
 
 # ---------------- PNG (표준 라이브러리만) ----------------
@@ -567,6 +568,12 @@ class KakaoService:
         cfg = cfg or {}
         self.enabled = bool(cfg.get("enabled", True))
         self.keep_visible = bool(cfg.get("keep_minimized_visible", True))
+        # 투명하게 숨긴 창은 PC에 안 보이므로 폭을 이만큼 줄여 찍는다: 태블릿 칸에 같은 폭으로 보이니 대화 글씨가 그만큼 커진다
+        # (줄바꿈만 늘고 잘리는 곳은 없음). PC로 되돌릴 때는 원래 크기. 1이면 끔
+        try:
+            self.narrow = max(1.0, min(3.0, float(cfg.get("hidden_text_scale", 2.0))))
+        except (TypeError, ValueError):
+            self.narrow = 2.0
         self.mock = mock
         self._lock = threading.Lock()
         self._open_lock = threading.Lock()
@@ -1165,6 +1172,11 @@ class KakaoService:
                     pl["ex"] = ex       # 투명하게 숨기기(원래 스타일을 기억해 되돌린다)
             ghost = "ex" in pl
             normal = {**pl, "flags": pl["flags"] & ~WPF_RESTORETOMAXIMIZED}   # 최대화로 복원되면 화면을 덮으므로 보통 크기로
+            if ghost and self.narrow > 1:   # 안 보이는 동안만 좁게(왼쪽 위 그대로): 태블릿에서 글씨가 커진다
+                l, t, r, b = pl["normal"]
+                nw = max(NARROW_MIN_W, int((r - l) / self.narrow))
+                if nw < r - l:
+                    normal["normal"] = [l, t, l + nw, b]
             if not ghost:
                 vl, vt, vr, vb = w.virtual_screen()
                 l, t, r, b = pl["normal"]
@@ -1230,8 +1242,18 @@ class KakaoService:
             while not w.u.IsIconic(h) and time.monotonic() < deadline:
                 time.sleep(0.03)
             # 최소화가 늦어도 스타일은 되돌린다: 안 보이는데 자리만 차지하는 창을 남기지 않게(그 사이 잠깐 보일 수 있음)
+        if how != "min" and not w.u.IsIconic(h):
+            # PC 화면에 보이게 되돌리기 전에(아직 투명할 때) 원래 크기로: 좁게 숨겼던 창이 좁은 채 보이지 않게
+            want = pl["normal"][2] - pl["normal"][0]
+            w.set_placement(h, {**pl, "flags": pl.get("flags", 0) & ~WPF_RESTORETOMAXIMIZED}, SW_SHOWNOACTIVATE, wait=False)
+            deadline = time.monotonic() + 0.5
+            while time.monotonic() < deadline:
+                l, _, r, _ = w.screen_rect(h)
+                if abs((r - l) - want) <= 2:
+                    break
+                time.sleep(0.03)
         ok = w.ghost(h, False, pl["ex"])
-        if how == "min":
+        if how == "min" or w.u.IsIconic(h):   # 최소화된 채 되돌리는 창도 복원 위치·크기는 원래대로(좁게 숨겼던 크기가 남지 않게)
             w.set_placement(h, pl, SW_SHOWMINNOACTIVE, wait=False)   # 복원 위치를 원래대로(최소화가 늦었다면 한 번 더 최소화)
         elif ok and how == "show" and pl.get("flags", 0) & WPF_RESTORETOMAXIMIZED:
             w.u.ShowWindowAsync(h, SW_SHOWMAXIMIZED)   # 원래 최대화였던 창은 다시 최대화

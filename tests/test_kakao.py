@@ -321,7 +321,7 @@ def test_minimized_window_is_ghosted_in_place_and_captured(tmp_path, monkeypatch
     assert all(w["id"] != 30 for w in d["windows"])          # 다른 프로그램 창은 목록에 없다
     r = s.shot(10, max_w=0)
     assert r["status"] == "ok" and r["w"] == 4
-    assert _ghosted(fw, 10) and fw.st[10]["rect"] == [100, 100, 520, 820]   # 화면 안 제자리, 투명·마우스 통과
+    assert _ghosted(fw, 10) and fw.st[10]["rect"] == [100, 100, 420, 820]   # 화면 안 제자리(폭만 좁게: 태블릿 글씨가 커짐), 투명·마우스 통과
     kinds = [c[0] for c in fw.calls]
     # 애니메이션 끄고, 최소화된 채 먼저 투명하게(PC 화면에 한 번도 안 비치게), 활성화 없이 복원, z 순서 맨 아래로
     assert kinds[:4] == ["anim_off", "ghost", "place", "bottom"] and fw.calls[2][2] == 4
@@ -601,7 +601,7 @@ def test_maximized_original_is_maximized_again_when_picked(tmp_path, monkeypatch
     s, fw = _svc(tmp_path)
     fw.st[10]["flags"] = 2          # 최대화한 채로 최소화했던 창
     s.shot(10)
-    assert fw.calls[2][0] == "place" and fw.st[10]["rect"][2] - fw.st[10]["rect"][0] == 420   # 숨긴 동안은 보통 크기
+    assert fw.calls[2][0] == "place" and fw.st[10]["rect"][2] - fw.st[10]["rect"][0] == 320   # 숨긴 동안은 보통 크기(폭은 좁게, 최소 320)
     s._parked_done[10] = 0.0
     fw.fg = 10
     s._watch_tick()
@@ -628,7 +628,7 @@ def test_room_opened_from_tablet_is_hidden_from_pc(tmp_path, monkeypatch):
     r = s.open("방40")
     assert r["ok"] and r["id"] == 40
     st = fw.st[40]
-    assert _ghosted(fw, 40) and st["rect"] == [300, 100, 720, 820]   # PC 화면에는 안 보이게(태블릿에서만 보임)
+    assert _ghosted(fw, 40) and st["rect"] == [300, 100, 620, 820]   # PC 화면에는 안 보이게(태블릿에서만 보임), 폭은 좁게
     assert fw.fg == 30                                          # 키보드는 원래 쓰던 창으로
     assert s._parked[40]["normal"] == [300, 100, 720, 820]      # PC에서 고르면 카톡이 띄운 자리로
 
@@ -1051,3 +1051,27 @@ def test_no_rehiding_after_close(tmp_path, monkeypatch):
     s._cache.clear()
     s.shot(10)
     assert fw.st[10]["iconic"] and fw.st[10]["ex"] == 0x110 and 10 not in s._parked
+
+
+def test_hidden_window_is_narrowed_and_restored_to_original_size(tmp_path, monkeypatch):
+    """숨긴 창은 폭을 줄여 찍는다(태블릿 글씨가 커짐). PC로 되돌릴 때는(다시 최소화·PC에 보이기·앞으로) 원래 크기."""
+    monkeypatch.setattr("collectors.kakao.time.sleep", lambda s: None)
+    for how in ("min", "noact"):
+        s, fw = _svc(tmp_path)
+        fw.st[10]["normal"] = [100, 50, 860, 1010]       # 실제 카톡 창처럼 폭 760
+        s.shot(10)
+        assert _ghosted(fw, 10) and fw.st[10]["rect"] == [100, 50, 480, 1010]   # 폭 절반, 높이·왼쪽 위 그대로
+        assert s.restore_all(how)["ok"]
+        assert fw.st[10]["normal"] == [100, 50, 860, 1010] and fw.st[10]["ex"] == 0x110
+        assert fw.st[10]["iconic"] == (how == "min")
+        if how == "noact":
+            kinds = [c[0] for c in fw.calls]
+            assert kinds.index("unghost") > max(i for i, c in enumerate(fw.calls) if c[0] == "place" and c[3] == [100, 50, 860, 1010])
+
+
+def test_narrowing_can_be_turned_off(tmp_path, monkeypatch):
+    monkeypatch.setattr("collectors.kakao.time.sleep", lambda s: None)
+    s, fw = _svc(tmp_path, hidden_text_scale=1)
+    fw.st[10]["normal"] = [100, 50, 860, 1010]
+    s.shot(10)
+    assert _ghosted(fw, 10) and fw.st[10]["rect"] == [100, 50, 860, 1010]
