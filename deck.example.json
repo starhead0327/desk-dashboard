@@ -1,0 +1,78 @@
+{
+  "_설명": "버튼 페이지(덱) 예시 3쪽: 기본 / 게임 / 작업. 열기 대상의 {이름}은 아래 apps의 후보 경로 중 이 PC에 있는 것으로 바뀝니다. 없으면 그 단계(또는 버튼)를 뺍니다. 적용: 서버를 켠 뒤 .\\.venv\\Scripts\\python -m tools.apply_deck (README 11-9, CLAUDE_SETUP.md 7단계)",
+  "apps": {
+    "chrome": ["%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe",
+               "%ProgramFiles(x86)%\\Google\\Chrome\\Application\\chrome.exe",
+               "%LOCALAPPDATA%\\Google\\Chrome\\Application\\chrome.exe"],
+    "vscode": ["%LOCALAPPDATA%\\Programs\\Microsoft VS Code\\Code.exe",
+               "%ProgramFiles%\\Microsoft VS Code\\Code.exe"],
+    "kakaotalk": ["%ProgramFiles%\\Kakao\\KakaoTalk\\KakaoTalk.exe",
+                  "%ProgramFiles(x86)%\\Kakao\\KakaoTalk\\KakaoTalk.exe"],
+    "notion": ["%LOCALAPPDATA%\\Programs\\Notion\\Notion.exe"],
+    "osu": ["%LOCALAPPDATA%\\osulazer\\osu!.exe",
+            "%LOCALAPPDATA%\\osu!\\osu!.exe"],
+    "claude": ["%LOCALAPPDATA%\\Microsoft\\WindowsApps\\claude-desktop.exe",
+               "%LOCALAPPDATA%\\AnthropicClaude\\claude.exe"],
+    "excel": ["%ProgramFiles%\\Microsoft Office\\root\\Office16\\EXCEL.EXE",
+              "%ProgramFiles(x86)%\\Microsoft Office\\root\\Office16\\EXCEL.EXE"],
+    "hwp": ["%ProgramFiles(x86)%\\HNC\\Office 2024\\HOffice130\\Bin\\Hwp.exe",
+            "%ProgramFiles%\\HNC\\Office 2024\\HOffice130\\Bin\\Hwp.exe",
+            "%ProgramFiles(x86)%\\HNC\\Office 2022\\HOffice120\\Bin\\Hwp.exe",
+            "%ProgramFiles%\\HNC\\Office 2022\\HOffice120\\Bin\\Hwp.exe",
+            "%ProgramFiles(x86)%\\HNC\\Office 2020\\HOffice110\\Bin\\Hwp.exe",
+            "%ProgramFiles(x86)%\\HNC\\Office 2018\\HOffice100\\Bin\\Hwp.exe"],
+    "documents": ["%USERPROFILE%\\Documents", "%USERPROFILE%\\OneDrive\\문서"]
+  },
+  "pages": [
+    {"name": "기본", "buttons": [
+      {"slot": 0, "label": "재생/일시정지", "color": "blue", "steps": [{"type": "action", "action": "media_play_pause"}]},
+      {"slot": 1, "label": "이전 곡", "color": "blue", "steps": [{"type": "action", "action": "media_prev"}]},
+      {"slot": 2, "label": "다음 곡", "color": "blue", "steps": [{"type": "action", "action": "media_next"}]},
+      {"slot": 3, "label": "소리 끄기/켜기", "color": "purple", "steps": [{"type": "action", "action": "volume_mute"}]},
+      {"slot": 4, "label": "마이크 켜기/끄기", "color": "purple", "steps": [{"type": "action", "action": "mic_mute"}]},
+      {"slot": 5, "label": "크롬", "steps": [{"type": "open", "target": "{chrome}"}]},
+      {"slot": 6, "label": "VS Code", "steps": [{"type": "open", "target": "{vscode}"}]},
+      {"slot": 7, "label": "카카오톡", "steps": [{"type": "open", "target": "{kakaotalk}"}]},
+      {"slot": 8, "label": "노션", "steps": [{"type": "open", "target": "{notion}"}]},
+      {"slot": 9, "label": "디스코드", "steps": [{"type": "action", "action": "discord"}]},
+      {"slot": 10, "label": "화면 캡처", "color": "green", "steps": [{"type": "action", "action": "screen_snip"}]},
+      {"slot": 11, "label": "바탕화면 보기", "color": "gray", "steps": [{"type": "action", "action": "show_desktop"}]},
+      {"slot": 12, "label": "창 전환", "color": "gray", "steps": [{"type": "keys", "keys": "alt+tab"}]},
+      {"slot": 13, "label": "전원 끄기", "color": "red", "steps": [{"type": "action", "action": "power_off"}]},
+      {"slot": 14, "label": "화면 잠금", "color": "red", "steps": [{"type": "action", "action": "lock_workstation"}]}
+    ]},
+    {"name": "게임", "buttons": [
+      {"slot": 0, "label": "오버워치", "steps": [{"type": "action", "action": "overwatch"}]},
+      {"slot": 1, "label": "롤/TFT", "steps": [{"type": "action", "action": "league_of_legends"}]},
+      {"slot": 2, "label": "osu!", "steps": [{"type": "open", "target": "{osu}"}]},
+      {"slot": 3, "label": "디스코드", "steps": [{"type": "action", "action": "discord"}]},
+      {"slot": 4, "label": "게임 시작", "color": "orange", "icon": "🎮", "steps": [
+        {"type": "action", "action": "discord"}, {"type": "wait", "ms": 2000}, {"type": "action", "action": "overwatch"}]},
+      {"slot": 5, "label": "볼륨 올리기", "color": "purple", "steps": [{"type": "action", "action": "volume_up"}]},
+      {"slot": 6, "label": "볼륨 내리기", "color": "purple", "steps": [{"type": "action", "action": "volume_down"}]},
+      {"slot": 7, "label": "마이크 켜기/끄기", "color": "purple", "steps": [{"type": "action", "action": "mic_mute"}]},
+      {"slot": 8, "label": "방금 장면 저장", "color": "green", "icon": "⏪", "steps": [{"type": "keys", "keys": "win+alt+g"}]},
+      {"slot": 9, "label": "녹화 시작/중지", "color": "green", "icon": "⏺", "steps": [{"type": "keys", "keys": "win+alt+r"}]},
+      {"slot": 10, "label": "게임 스크린샷", "color": "green", "icon": "📸", "steps": [{"type": "keys", "keys": "win+alt+printscreen"}]},
+      {"slot": 14, "label": "잘 준비", "color": "red", "icon": "🌙", "steps": [
+        {"type": "keys", "keys": "mediastop"}, {"type": "wait", "ms": 300}, {"type": "action", "action": "monitor_off"}]}
+    ]},
+    {"name": "작업", "buttons": [
+      {"slot": 0, "label": "작업 시작", "color": "orange", "icon": "🚀", "steps": [
+        {"type": "open", "target": "{vscode}"}, {"type": "wait", "ms": 500},
+        {"type": "open", "target": "{claude}"}, {"type": "wait", "ms": 500},
+        {"type": "open", "target": "{notion}"}, {"type": "wait", "ms": 500},
+        {"type": "open", "target": "{chrome}"}]},
+      {"slot": 1, "label": "Claude", "icon": "🤖", "steps": [{"type": "open", "target": "{claude}"}]},
+      {"slot": 2, "label": "엑셀", "steps": [{"type": "open", "target": "{excel}"}]},
+      {"slot": 3, "label": "한글", "steps": [{"type": "open", "target": "{hwp}"}]},
+      {"slot": 4, "label": "문서 폴더", "icon": "📁", "steps": [{"type": "open", "target": "{documents}"}]},
+      {"slot": 5, "label": "복사", "color": "green", "steps": [{"type": "keys", "keys": "ctrl+c"}]},
+      {"slot": 6, "label": "붙여넣기", "color": "green", "steps": [{"type": "keys", "keys": "ctrl+v"}]},
+      {"slot": 7, "label": "실행 취소", "color": "green", "steps": [{"type": "keys", "keys": "ctrl+z"}]},
+      {"slot": 8, "label": "작업 관리자", "steps": [{"type": "action", "action": "task_manager"}]},
+      {"slot": 9, "label": "파일 탐색기", "steps": [{"type": "action", "action": "file_explorer"}]},
+      {"slot": 10, "label": "구글", "icon": "🔎", "steps": [{"type": "open", "target": "https://www.google.com"}]}
+    ]}
+  ]
+}
