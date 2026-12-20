@@ -241,6 +241,9 @@ class FakeWin:
     def is_ghost(self, h):
         return self.exstyle(h) & 0x80020 == 0x80020
 
+    def alpha(self, h):
+        return self.st[h].get("alpha", 0 if self.is_ghost(h) else 255)
+
     def ghost(self, h, on, orig):
         if self.st[h].get("hung"):   # 실제 _Win.ghost처럼 바로 응답하지 않는 창은 건드리지 않는다
             return False
@@ -377,7 +380,8 @@ def test_keep_visible_off_keeps_old_behavior(tmp_path):
 
 
 def test_orphan_offscreen_window_is_adopted_and_recovered(tmp_path, monkeypatch):
-    """서버가 강제로 꺼져 화면 밖에 남은 창: 파일의 원래 자리로, 파일이 없으면 화면 가운데로."""
+    """서버가 강제로 꺼져 숨긴 채 남은 창: 새 서버가 시작하자마자 파일의 원래 자리·스타일로 되돌려 최소화한다.
+    시작 뒤에 생긴(기록 없는) 화면 밖 창은 앞으로 오면 작업 영역 가운데로."""
     monkeypatch.setattr("collectors.kakao.time.sleep", lambda s: None)
     s, fw = _svc(tmp_path)
     s.shot(10)
@@ -385,10 +389,8 @@ def test_orphan_offscreen_window_is_adopted_and_recovered(tmp_path, monkeypatch)
     s2._kakao_pids = lambda max_age=5.0: {7}
     s2._ensure_watch = lambda: None
     s2.start()
-    assert 10 in s2._parked
-    fw.fg = 10
-    s2._watch_tick()
-    assert fw.st[10]["rect"] == [100, 100, 520, 820] and _back(fw, 10)
+    assert fw.st[10]["iconic"] and _back(fw, 10) and 10 not in s2._parked
+    assert not (tmp_path / "kakao_parked.json").exists()
     # 기록이 없는 화면 밖 창은 앞으로 오면 작업 영역 가운데로
     fw.st[20]["rect"] = [5000, 0, 5420, 720]
     fw.fg = 20
@@ -758,7 +760,7 @@ def test_click_with_stale_picture_is_refused(tmp_path):
 
 
 def test_old_offscreen_record_keeps_old_behavior_after_restart(tmp_path, monkeypatch):
-    """예전 형식(ex 없음) 기록: 화면 밖에 남은 창을 다시 맡고, 고르면 원래 자리로 옮긴다(스타일은 건드리지 않음)."""
+    """예전 형식(ex 없음) 기록: 화면 밖에 남은 창을 시작하자마자 원래 자리로 되돌려 최소화한다(스타일은 건드리지 않음)."""
     import json
     monkeypatch.setattr("collectors.kakao.time.sleep", lambda s: None)
     fw = FakeWin()
@@ -768,10 +770,8 @@ def test_old_offscreen_record_keeps_old_behavior_after_restart(tmp_path, monkeyp
     s._kakao_pids = lambda max_age=5.0: {7}
     s._ensure_watch = lambda: None
     s.start()
-    assert 10 in s._parked and "ex" not in s._parked[10]
-    fw.fg = 10
-    s._watch_tick()
-    assert fw.st[10]["rect"] == [100, 100, 520, 820] and not any(c[0] in ("ghost", "unghost") for c in fw.calls)
+    assert fw.st[10]["iconic"] and fw.st[10]["normal"] == [100, 100, 520, 820] and 10 not in s._parked
+    assert not any(c[0] in ("ghost", "unghost") for c in fw.calls)
 
 
 def test_start_keeps_record_of_hung_minimized_ghost(tmp_path, monkeypatch):
@@ -810,7 +810,14 @@ class _RawU:
         return 1 if self.alive else 0
 
     def SetLayeredWindowAttributes(self, h, key, alpha, flags):
-        return self.slwa and alpha == 0 and flags == 2
+        self.alphas = getattr(self, "alphas", []) + [alpha]
+        return self.slwa and flags == 2
+
+    def GetLayeredWindowAttributes(self, h, key, pa, pf):
+        if not self.ex & 0x80000:
+            return 0
+        pa._obj.value, pf._obj.value = self.alphas[-1] if getattr(self, "alphas", None) else 255, 2
+        return 1
 
     def RedrawWindow(self, *a):
         self.redrawn += 1
@@ -824,8 +831,9 @@ class _RawU:
 def _raw_win(u):
     from collectors.kakao import _Win
     import ctypes
+    from ctypes import wintypes
     w = object.__new__(_Win)
-    w.u, w.ct = u, ctypes
+    w.u, w.ct, w.wt = u, ctypes, wintypes
     w._get_long = lambda h, i: u.ex
     def set_long(h, i, v):
         prev, u.ex = u.ex, v
@@ -848,3 +856,129 @@ def test_real_win_ghost_and_vscroll_logic():
     u.posted.clear()
     assert w.vscroll(7, -2) and u.posted == [(7, 0x115, 1)] * 2            # - 아래로 = SB_LINEDOWN
 
+
+
+# ---------------- 숨긴 창 복구: 종료·시작·수동 '모든 카톡 창 보이기' ----------------
+def test_real_win_unghost_makes_fully_opaque_and_reads_alpha():
+    u = _RawU()
+    w = _raw_win(u)
+    assert w.alpha(5) == 255                                  # 층 창이 아니면 255
+    assert w.ghost(5, True, 0x110) and w.alpha(5) == 0
+    assert w.ghost(5, False, 0x110) and u.alphas[-1] == 255   # 되돌리기 전에 투명도 255
+    assert u.ex == 0x110 and w.alpha(5) == 255
+
+
+def test_start_restores_orphan_ghost_without_record(tmp_path, monkeypatch):
+    """기록 파일 없이 투명하게 숨긴 채 남은 창(강제 종료 + 파일 삭제 등)도 시작하자마자 원래대로 최소화한다.
+    카톡이 스스로 쓰는 층 창(투명도 0이 아님)·최소화된 창·다른 프로그램 창은 건드리지 않는다."""
+    monkeypatch.setattr("collectors.kakao.time.sleep", lambda s: None)
+    fw = FakeWin()
+    fw.st[10].update(iconic=False, rect=[100, 100, 520, 820], ex=0x110 | 0x80020)   # 숨긴 채 남은 창
+    fw.st[20]["ex"], fw.st[20]["alpha"] = 0x110 | 0x80020, 200                     # 반투명하게 보이는 층 창
+    fw.st[30]["ex"] = 0x80020                                                         # 다른 프로그램
+    s = KakaoService({}, win=fw, parked_path=tmp_path / "kakao_parked.json")
+    s._kakao_pids = lambda max_age=5.0: {7}
+    s._ensure_watch = lambda: None
+    s.start()
+    assert fw.st[10]["iconic"] and fw.st[10]["ex"] == 0x110 and not s._parked
+    kinds = [c[0] for c in fw.calls if c[1] == 10]
+    assert kinds.index("show_async") < kinds.index("unghost")    # 안 보이는 채로 최소화한 다음 되돌린다
+    assert fw.st[20]["ex"] == 0x110 | 0x80020 and fw.st[30]["ex"] == 0x80020
+    assert not any(c[1] in (20, 30) for c in fw.calls if len(c) > 1)
+
+
+def test_restore_all_shows_hidden_windows_on_pc(tmp_path, monkeypatch):
+    """수동 '모든 카톡 창 보이기': 숨긴 창을 PC 화면에 보이게(활성화 없이). 태블릿이 다시 봐도 보이는 창은 숨기지 않는다."""
+    monkeypatch.setattr("collectors.kakao.time.sleep", lambda s: None)
+    s, fw = _svc(tmp_path)
+    s.shot(10)
+    assert _ghosted(fw, 10)
+    r = s.restore_all("noact")
+    assert r == {"ok": True, "restored": 1, "left": 0}
+    assert not fw.st[10]["iconic"] and fw.st[10]["ex"] == 0x110 and fw.fg == 30   # 보이게, 앞 창은 그대로
+    s._cache.clear()
+    assert s.shot(10)["status"] == "ok" and fw.st[10]["ex"] == 0x110 and 10 not in s._parked
+
+
+def test_restore_all_keeps_hung_window_for_retry(tmp_path, monkeypatch):
+    monkeypatch.setattr("collectors.kakao.time.sleep", lambda s: None)
+    s, fw = _svc(tmp_path)
+    s.shot(10)
+    fw.st[10]["hung"] = True
+    r = s.restore_all("noact")
+    assert r["ok"] is False and r["left"] == 1 and 10 in s._parked and (tmp_path / "kakao_parked.json").exists()
+    fw.st[10]["hung"] = False
+    assert s.restore_all("noact")["ok"] and fw.st[10]["ex"] == 0x110
+
+
+def test_close_twice_is_harmless(tmp_path, monkeypatch):
+    monkeypatch.setattr("collectors.kakao.time.sleep", lambda s: None)
+    s, fw = _svc(tmp_path)
+    s.shot(10)
+    s.close()
+    n = len(fw.calls)
+    s.close()                                  # atexit·콘솔 처리기·lifespan이 겹쳐 불러도
+    assert fw.st[10]["iconic"] and _back(fw, 10) and len(fw.calls) == n
+
+
+def test_restore_api_is_local_only(cfg):
+    app = server.create_app(cfg)
+    with TestClient(app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 50000)) as c:
+        r = c.post("/api/kakao/restore")
+        assert r.status_code == 200 and r.json()["ok"]
+    with TestClient(app) as c:
+        assert c.post("/api/kakao/restore").status_code == 403   # 이 PC가 아닌 곳(토큰 없는 로컬 모드라도)
+    cfg.update(lan_mode=True, api_token="tok123")
+    app = server.create_app(cfg)
+    with TestClient(app, base_url="http://192.168.0.10:8000", client=("192.168.0.20", 50000)) as c:
+        assert c.post("/api/kakao/restore", headers={"X-API-Token": "tok123"}).status_code == 403   # 토큰이 맞아도 태블릿에서는 안 됨
+
+
+def test_exit_guard_runs_cleanup_once_on_console_close():
+    calls = []
+    run_once, on_console = server.make_exit_guard(lambda: calls.append(1))
+    assert on_console(0) is False and on_console(1) is False and not calls   # Ctrl+C·Ctrl+Break는 uvicorn 정상 종료에 맡김
+    assert on_console(server.CTRL_CLOSE_EVENT) is True and calls == [1]       # 콘솔 창 닫기: 끝까지 정리한 뒤 돌아옴
+    run_once()                                                                # atexit가 또 불러도
+    assert on_console(server.CTRL_SHUTDOWN_EVENT) is True and calls == [1]
+
+
+def test_exit_guard_survives_cleanup_error():
+    def boom():
+        raise RuntimeError("x")
+    run_once, on_console = server.make_exit_guard(boom)
+    assert on_console(server.CTRL_LOGOFF_EVENT) is True                       # 정리가 실패해도 처리기는 멈추지 않음
+
+
+def test_install_exit_guards_registers_atexit(monkeypatch):
+    import atexit
+    got = []
+    monkeypatch.setattr(atexit, "register", lambda f: got.append(f))
+    import sys
+    monkeypatch.setattr(sys, "platform", "linux")   # 시험 중에는 이 프로세스에 콘솔 처리기를 실제로 달지 않는다
+    server.install_exit_guards(lambda: None)
+    assert len(got) == 1 and callable(got[0])
+
+
+def test_show_kakao_command_uses_running_server_first(monkeypatch, capsys):
+    monkeypatch.setattr(server, "_post_local", lambda port, path, timeout=15.0: {"ok": True, "restored": 2, "left": 0})
+    assert server.show_kakao_windows({"kakao": {}}, 8000) == 0
+    assert "실행 중인 서버" in capsys.readouterr().out
+
+
+def test_show_kakao_command_restores_directly_when_server_off(monkeypatch, capsys, tmp_path):
+    seen = {}
+
+    class K:
+        def __init__(self, cfg, parked_path=None):
+            seen["path"] = parked_path
+
+        def restore_all(self, how):
+            seen["how"] = how
+            return {"ok": True, "restored": 1, "left": 0}
+
+    monkeypatch.setattr(server, "_post_local", lambda port, path, timeout=15.0: None)
+    monkeypatch.setattr(server, "KakaoService", K)
+    assert server.show_kakao_windows({"kakao": {}, "data_dir": str(tmp_path)}, 8000) == 0
+    assert seen == {"path": tmp_path / "kakao_parked.json", "how": "noact"}
+    assert "서버 꺼짐" in capsys.readouterr().out

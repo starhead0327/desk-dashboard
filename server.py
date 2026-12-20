@@ -428,7 +428,7 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
     app.state.media, app.state.quick, app.state.icons = media, quick, icons
     app.state.providers, app.state.widgets, app.state.ai_widget = providers, widgets, ai_widget
     app.state.google, app.state.claude, app.state.recorder = google, claude, recorder
-    app.state.pen, app.state.deck = pen, deck
+    app.state.pen, app.state.deck, app.state.kakao = pen, deck, kakao
     app.state.badge_hooks = []  # v3 페이지 모듈이 배지 요약에 값을 더한다(claude_waiting, reentry_card)
 
     def _token_required(request: Request) -> bool:
@@ -719,6 +719,13 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
         """태블릿 그림 위 한 점을 그 채팅창에 누르기·휠로 보낸다(화면 밖 창도). 글자 입력은 보내지 않는다."""
         r = kakao.control(body.id, body.kind, body.u, body.v, body.n, body.box)
         return JSONResponse({**r, "ok": bool(r.get("ok"))}, status_code=200 if r.get("ok") else 409)
+
+    @app.post("/api/kakao/restore")
+    def kakao_restore(request: Request):
+        """모든 카톡 창 보이기(비상용): 숨겨 둔 창을 모두 PC 화면에 원래대로. 이 PC(localhost)에서만."""
+        if not is_local_request(request):
+            return JSONResponse({"ok": False, "error": "이 PC에서만 할 수 있습니다."}, status_code=403)
+        return kakao.restore_all("noact")
 
     @app.post("/api/kakao/keyboard")
     def kakao_keyboard(body: KakaoKeyboardIn):
@@ -1059,6 +1066,90 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
     return app
 
 
+# ---------------- 종료 처리: 어떻게 꺼지든 숨긴 카톡 창을 되돌린다 ----------------
+CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT = 2, 5, 6
+_EXIT_GUARD_REFS: list = []   # ctypes 콜백이 가비지 수집되지 않게
+
+
+def make_exit_guard(cleanup: Callable[[], Any], wait_s: float = 4.5):
+    """(run_once, on_console)를 만든다. run_once는 cleanup을 한 번만 돌린다(atexit·콘솔 처리기가 겹쳐도).
+    on_console(ctrl)은 Windows 콘솔 처리기: 콘솔 닫기·로그오프·종료면 cleanup을 끝까지(최대 wait_s초) 돌리고 True.
+    Ctrl+C·Ctrl+Break는 False(다음 처리기 → uvicorn의 정상 종료 → lifespan이 정리)."""
+    lock = threading.Lock()
+    done: list = []
+
+    def run_once() -> None:
+        with lock:
+            if done:
+                return
+            done.append(1)
+        try:
+            cleanup()
+        except Exception as e:
+            log.warning("종료 정리 실패: %s", e)
+
+    def on_console(ctrl: int) -> bool:
+        if ctrl not in (CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT):
+            return False
+        # 콘솔 닫기는 처리기가 돌아오면(또는 5초 뒤) Windows가 프로세스를 끝낸다: 그 전에 정리를 마친다
+        t = threading.Thread(target=run_once, name="exit-guard", daemon=True)
+        t.start()
+        t.join(wait_s)
+        return True
+
+    return run_once, on_console
+
+
+def install_exit_guards(cleanup: Callable[[], Any]) -> None:
+    """정상 종료·예외로 인한 종료(atexit)와 콘솔 창 닫기(SetConsoleCtrlHandler)에서 cleanup을 부른다.
+    강제 종료(작업 관리자 '작업 끝내기'·TerminateProcess)는 잡을 수 없다: 다음 서버 시작 때 복구한다."""
+    import atexit
+    import sys as _sys
+    run_once, on_console = make_exit_guard(cleanup)
+    atexit.register(run_once)
+    if _sys.platform == "win32":
+        import ctypes
+        handler_t = ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_uint)
+        cb = handler_t(lambda ctrl: 1 if on_console(int(ctrl)) else 0)
+        if ctypes.windll.kernel32.SetConsoleCtrlHandler(cb, True):
+            _EXIT_GUARD_REFS.append(cb)
+
+
+def _post_local(port: int, path: str, timeout: float = 15.0) -> Optional[dict]:
+    """이 PC에서 돌고 있는 서버에 POST(localhost 전용 기능). 서버가 꺼져 있으면 None. 프록시는 쓰지 않는다."""
+    import urllib.error
+    import urllib.request
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=b"", method="POST")
+    try:
+        with opener.open(req, timeout=timeout) as r:
+            return json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        try:
+            return {"ok": False, **json.loads(e.read() or b"{}")}
+        except ValueError:
+            return {"ok": False, "error": f"HTTP {e.code}"}
+    except (urllib.error.URLError, OSError, ValueError):
+        return None
+
+
+def show_kakao_windows(cfg: dict, port: int) -> int:
+    """'모든 카톡 창 보이기' 명령: 서버가 켜져 있으면 서버에 맡기고(감시가 다시 숨기지 않게), 꺼져 있으면 직접 되돌린다."""
+    r = _post_local(port, "/api/kakao/restore")
+    via, later = "실행 중인 서버", "카톡이 다시 응답하면 서버가 되돌립니다"
+    if r is None:
+        via, later = "이 명령(서버 꺼짐)", "카톡이 응답할 때 이 명령을 다시 실행하거나 서버를 켜면 되돌립니다"
+        data_dir = resolve_data_dir(cfg.get("data_dir"), BASE_DIR)
+        k = KakaoService(cfg.get("kakao") or {}, parked_path=data_dir / "kakao_parked.json")
+        r = k.restore_all("noact")
+    if not r.get("ok") and "left" not in r:
+        print(f"카톡 창을 되돌리지 못했습니다: {r.get('error') or '알 수 없는 오류'}", flush=True)
+        return 1
+    print(f"[{via}] 숨겨 둔 카톡 창 {r.get('restored', 0)}개를 PC 화면에 보이게 했습니다."
+          + (f" 응답하지 않는 창 {r['left']}개는 {later}." if r.get("left") else ""), flush=True)
+    return 0 if r.get("ok") else 1
+
+
 def main():
     ap = argparse.ArgumentParser(description="desk-dashboard server")
     ap.add_argument("--mock", action="store_true", help="가짜 데이터로 실행")
@@ -1070,6 +1161,8 @@ def main():
     ap.add_argument("--config")
     ap.add_argument("--google-login", action="store_true",
                     help="구글 로그인 1회(브라우저) → secrets/token.json 저장 후 종료. secrets/credentials.json 필요")
+    ap.add_argument("--show-kakao", action="store_true",
+                    help="숨겨 둔 카톡 창을 모두 PC 화면에 보이게 하고 종료(서버가 켜져 있으면 서버에 맡김)")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     # Windows Proactor 루프가 클라이언트가 먼저 끊은 연결을 정리할 때 내는 무해한 WinError 10022 로그를 숨긴다.
@@ -1091,6 +1184,8 @@ def main():
             raise SystemExit(1)
         print(f"구글 로그인 완료: {path} 에 저장했습니다(이 파일은 git에 올라가지 않습니다). 이제 서버를 실행하세요.", flush=True)
         return
+    if args.show_kakao:
+        raise SystemExit(show_kakao_windows(cfg, args.port or int(cfg["port"])))
     if args.mock:
         cfg["mock"] = True
     if args.lan:
@@ -1103,6 +1198,7 @@ def main():
     host = args.host or (cfg["lan_host"] if cfg.get("lan_mode") else cfg["host"])
     port = args.port or int(cfg["port"])
     app = create_app(cfg)
+    install_exit_guards(app.state.kakao.close)   # 콘솔 닫기·예외 종료에도 숨긴 카톡 창을 되돌린다(Ctrl+C는 lifespan이)
 
     import uvicorn
     print(lan.startup_banner(host, port, cfg, config_path, bool(new_token),

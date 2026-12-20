@@ -157,6 +157,8 @@ class _Win:
             ("SetFocus", [H], H),
             ("BringWindowToTop", [H], wt.BOOL),
             ("SetLayeredWindowAttributes", [H, wt.DWORD, ctypes.c_ubyte, wt.DWORD], wt.BOOL),
+            ("GetLayeredWindowAttributes", [H, ctypes.POINTER(wt.DWORD), ctypes.POINTER(ctypes.c_ubyte),
+                                            ctypes.POINTER(wt.DWORD)], wt.BOOL),
             ("RedrawWindow", [H, ctypes.c_void_p, ctypes.c_void_p, wt.UINT], wt.BOOL),
         ]:
             f = getattr(u, name)
@@ -390,6 +392,13 @@ class _Win:
     def is_ghost(self, h) -> bool:
         return self.exstyle(h) & GHOST_BITS == GHOST_BITS
 
+    def alpha(self, h) -> int:
+        """층 창의 투명도(0 = 완전히 투명). 층 창이 아니거나 투명도를 쓰지 않으면 255."""
+        a, fl = self.ct.c_ubyte(255), self.wt.DWORD(0)
+        if not self.u.GetLayeredWindowAttributes(h, None, self.ct.byref(a), self.ct.byref(fl)):
+            return 255
+        return int(a.value) if fl.value & LWA_ALPHA else 255
+
     def responsive(self, h, ms: int = 200) -> bool:
         """그 창이 지금 메시지를 받는지(WM_NULL, SMTO_ABORTIFHUNG). IsHungAppWindow는 5초쯤 멈춰야 참이 되므로
         막 바빠진 창은 이것으로 거른다: 스타일 변경은 그 창이 처리할 때까지 돌아오지 않는다."""
@@ -405,6 +414,8 @@ class _Win:
             return False
         cur = self.exstyle(h)
         want = (cur | GHOST_BITS) if on else ((cur & ~GHOST_BITS) | (orig & GHOST_BITS))
+        if not on and cur & WS_EX_LAYERED:
+            self.u.SetLayeredWindowAttributes(h, 0, 255, LWA_ALPHA)   # 층 창으로 남더라도 완전히 보이게(투명도 255)
         self._set_long(h, GWL_EXSTYLE, want)
         if on and not self.u.SetLayeredWindowAttributes(h, 0, 0, LWA_ALPHA):
             self._set_long(h, GWL_EXSTYLE, cur)   # 투명도를 못 정했으면 되돌린다(안 보이는 반쪽 상태로 두지 않게)
@@ -1311,8 +1322,52 @@ class KakaoService:
         self._watch_thread = threading.Thread(target=self._watch, name="kakao-park", daemon=True)
         self._watch_thread.start()
 
+    def _orphans(self) -> list[int]:
+        """기록 없이 숨김 상태로 남은 카톡 채팅창(최소화 아님): 투명하게 숨긴 채(층 창 + 마우스 통과 + 투명도 0)이거나
+        모든 모니터 바깥. 서버가 강제로 꺼졌거나 기록 파일이 지워진 경우. 다른 프로그램 창은 보지 않는다."""
+        w = self._win
+        pids = self._kakao_pids(max_age=0)
+        out = []
+        if not pids:
+            return out
+        for h in w.top_windows():
+            try:
+                if h in self._parked or w.pid(h) not in pids or w.cls(h) != CHAT_CLASS or not w.u.IsWindowVisible(h):
+                    continue
+                if w.u.IsIconic(h) or not w.has_child_class(h, INPUT_CLASS):
+                    continue
+                if (w.is_ghost(h) and w.alpha(h) == 0) or self._offscreen(h):
+                    out.append(h)
+            except Exception:
+                continue
+        return out
+
+    def restore_all(self, how: str = "min") -> dict:
+        """숨겨 둔 카톡 창을 모두 원래대로: 기록이 있는 창과 기록 없이 숨김 상태로 남은 창(_orphans) 모두.
+        how: min(다시 최소화 · 서버 시작·종료) | noact(PC 화면에 보이게, 활성화 없이 · 수동 '모든 카톡 창 보이기').
+        응답하지 않는 창은 기록을 남겨 감시가 다시 시도한다. 반환: {ok, restored, left}."""
+        if self.mock or not self._win:
+            return {"ok": True, "restored": 0, "left": 0}
+        for h in self._orphans():
+            self._adopt(h)   # 투명하게 숨긴 창은 지금 스타일에서 숨기기 비트만 뺀 것, 화면 밖 창은 작업 영역 가운데로
+        with self._park_lock:
+            hs = list(self._parked)
+        done = 0
+        for h in hs:
+            try:
+                if self._unpark(h, how):
+                    done += 1
+            except Exception as e:
+                log.debug("restore %s failed: %s", h, e)
+        with self._park_lock:
+            left = len(self._parked)
+        if left:
+            log.warning("숨긴 카톡 창 %d개를 아직 되돌리지 못했습니다(카톡 응답 없음 등) · 감시가 다시 시도합니다", left)
+        return {"ok": left == 0, "restored": done, "left": left}
+
     def start(self) -> None:
-        """서버 시작: 지난번에 숨겨 두고 강제로 꺼졌던 창을 다시 맡고(설정이 꺼져 있으면 바로 원래대로), 앞 창 감시를 시작한다."""
+        """서버 시작: 지난번에 숨겨 둔 채 꺼졌던 창(기록이 있든 없든)을 먼저 모두 원래대로 최소화하고, 앞 창 감시를 시작한다.
+        태블릿이 그 방을 다시 보면 그때 새로 숨긴다. 응답하지 않아 못 되돌린 창은 설정과 상관없이 감시가 다시 시도한다."""
         if self.mock or not self._win:
             return
         w = self._win
@@ -1320,40 +1375,26 @@ class KakaoService:
             try:
                 if not self._still_kakao(h):
                     continue
-                if "ex" in pl and w.u.IsIconic(h):
-                    # 숨기기 도중 꺼짐: 최소화된 채라 스타일만 되돌린다(복원하면 안 보이는 창이 되지 않게).
-                    # 카톡이 응답하지 않아 못 되돌리면 기록을 지키고 감시가 다시 시도한다
-                    if not w.is_ghost(h) or (not w.u.IsHungAppWindow(h) and w.ghost(h, False, pl["ex"])):
-                        continue
-                    with self._park_lock:
-                        self._parked[h] = pl
-                        self._parked_at[h] = 0.0
-                        self._parked_seen[h] = 0.0
-                    continue
-                if w.is_ghost(h) if "ex" in pl else self._offscreen(h):
-                    with self._park_lock:
-                        self._parked[h] = pl
-                        self._parked_at[h] = 0.0
-                        self._parked_seen[h] = 0.0   # 태블릿이 다시 보지 않으면 다음 정리 때 원래대로 최소화
+                if w.u.IsIconic(h) and not ("ex" in pl and w.is_ghost(h)):
+                    continue   # 이미 원래대로 최소화된 창: 되돌릴 것이 없다
+                with self._park_lock:
+                    self._parked[h] = pl
+                    self._parked_at[h] = 0.0
+                    self._parked_seen[h] = 0.0
             except Exception:
                 continue
         with self._park_lock:
             self._save_parked()   # 더는 없는 창은 파일에서 지운다
-        if not self.keep_visible:
-            for h in list(self._parked):
-                self._unpark(h, "min")
-            if not self._parked:
-                return   # 못 되돌린 창(응답 없는 카톡)이 남았으면 설정과 상관없이 감시가 다시 시도한다
-        self._ensure_watch()
+        self.restore_all("min")
+        if self.keep_visible or self._parked:
+            self._ensure_watch()
 
     def close(self) -> None:
-        """서버 종료: 숨겨 둔 창을 다시 최소화하고 원래 자리·스타일로 되돌린다."""
+        """서버 종료(정상 종료·Ctrl+C·콘솔 닫기·종료 처리기): 숨겨 둔 창을 다시 최소화하고 원래 자리·스타일로 되돌린다.
+        여러 번 불러도 된다(두 번째부터는 되돌릴 창이 없음)."""
         self._watch_stop.set()
-        if self._watch_thread:
+        if self._watch_thread and self._watch_thread is not threading.current_thread():
             self._watch_thread.join(timeout=2)
         if self.mock or not self._win:
             return
-        with self._park_lock:
-            hs = list(self._parked)
-        for h in hs:
-            self._unpark(h, "min")
+        self.restore_all("min")
