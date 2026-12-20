@@ -3,10 +3,12 @@
 - 열려 있는 KakaoTalk.exe 채팅창(입력칸 RICHEDIT50W가 있는 EVA_Window_Dblclk)만 찾는다. 다른 프로그램 창은 캡처하지 않는다.
 - PrintWindow(PW_RENDERFULLCONTENT)로 창 하나만 그리고, 대화 목록 부분(위 방 이름 줄·아래 입력칸·스크롤 막대 제외)만 잘라 보낸다.
   같은 칸에서 글씨가 더 커 보이게. 다른 창에 가려져 있어도 된다.
-- 최소화된 창은 Windows가 그리지 않으므로, 태블릿이 그 방을 보여 줄 때 '화면 밖 주차'를 한다(kakao.keep_minimized_visible, 기본 켬):
-  활성화하지 않고 복원하되 모든 모니터 바깥으로 옮겨 PC 화면에는 여전히 안 보이게 한다. 원래 위치는 기억해 두고,
-  사용자가 작업 표시줄·Alt+Tab으로 그 창을 고르면(앞 창이 되면) 곧바로 원래 자리로 돌려놓는다. 서버를 끌 때는 원래 자리로 되돌려 다시 최소화한다.
-  서버가 강제로 꺼져도 되찾을 수 있게 원래 위치는 데이터 폴더(kakao_parked.json)에 적어 둔다.
+- 최소화된 창은 Windows가 그리지 않으므로, 태블릿이 그 방을 보여 줄 때 '투명하게 숨기기'를 한다(kakao.keep_minimized_visible, 기본 켬):
+  먼저 창을 완전히 투명(알파 0)하고 마우스가 통과하게 만든 뒤 활성화하지 않고 제자리에 복원한다. PC 화면에는 안 보이고
+  클릭은 뒤 창으로 가지만, 화면 안에 있으므로 카톡이 계속 그려서 스크롤·누르기 결과가 바로 보인다
+  (예전 방식인 '모든 모니터 바깥으로 옮기기'는 카톡이 다시 그리지 않아 늦었다: NOTES §25. 이미 층 창인 경우에만 그 방식을 쓴다).
+  원래 위치·스타일은 기억해 두고, 사용자가 작업 표시줄·Alt+Tab으로 그 창을 고르면(앞 창이 되면) 곧바로 원래대로 보이게 한다.
+  서버를 끌 때는 다시 최소화한 뒤 원래 스타일로 되돌린다. 서버가 강제로 꺼져도 되찾을 수 있게 데이터 폴더(kakao_parked.json)에 적어 둔다.
 - 그림은 메모리에만 잠깐 두고 디스크에 저장하지 않는다. PNG는 표준 라이브러리 zlib로 직접 만든다(Pillow 불필요).
 - 읽음('1') 처리는 카카오톡이 스스로 정한다. 채팅창을 열면 그 방은 읽음 처리된다.
 - 방 열기: 메인 창 채팅 탭 검색창에 이름을 넣고 Enter. 메시지 입력·전송은 하지 않는다.
@@ -43,7 +45,12 @@ KB_GRACE_S = 1.5         # 연결 직후 앞 창이 바뀌는 중이라 끊긴 �
 # 화면 밖 주차(최소화된 창도 보이게)
 SW_SHOWNORMAL, SW_SHOWMAXIMIZED, SW_SHOWNOACTIVATE, SW_SHOWMINNOACTIVE = 1, 3, 4, 7
 WPF_RESTORETOMAXIMIZED, WPF_ASYNCWINDOWPLACEMENT = 0x2, 0x4
-PARK_GAP = 600           # 모든 모니터 오른쪽 끝에서 이만큼 더 바깥(작업 표시줄 두께만큼의 좌표 차이도 넉넉히 넘게)
+PARK_GAP = 600           # (예전 방식) 모든 모니터 오른쪽 끝에서 이만큼 더 바깥(작업 표시줄 두께만큼의 좌표 차이도 넉넉히 넘게)
+GWL_EXSTYLE = -20
+WS_EX_TRANSPARENT, WS_EX_LAYERED = 0x20, 0x80000
+GHOST_BITS = WS_EX_LAYERED | WS_EX_TRANSPARENT   # 투명하게 숨긴 창: 층 창 + 마우스 통과(알파 0)
+LWA_ALPHA = 0x2
+WHEEL_LINES = 4.5        # 태블릿 휠 한 칸 = 대화 목록 몇 줄(실측: 카톡 휠 한 칸 약 90픽셀, 스크롤 한 줄 20픽셀)
 WATCH_S = 0.1            # 화면 밖에 둔 창이 있을 때 앞 창 감시 주기(Windows가 그 창을 활성화하면 바로 되돌리게)
 WATCH_IDLE_S = 0.5       # 없을 때(주인 없는 화면 밖 카톡 창만 살핌)
 PARK_IDLE_S = 20.0       # 태블릿이 이만큼 그 방을 요청하지 않으면 원래대로 최소화
@@ -149,6 +156,8 @@ class _Win:
             ("AttachThreadInput", [wt.DWORD, wt.DWORD, wt.BOOL], wt.BOOL),
             ("SetFocus", [H], H),
             ("BringWindowToTop", [H], wt.BOOL),
+            ("SetLayeredWindowAttributes", [H, wt.DWORD, ctypes.c_ubyte, wt.DWORD], wt.BOOL),
+            ("RedrawWindow", [H, ctypes.c_void_p, ctypes.c_void_p, wt.UINT], wt.BOOL),
         ]:
             f = getattr(u, name)
             f.argtypes, f.restype = args, res
@@ -158,6 +167,12 @@ class _Win:
                         ("ptMinPosition", wt.POINT), ("ptMaxPosition", wt.POINT), ("rcNormalPosition", wt.RECT)]
 
         self.WP = WP
+        # 64비트는 GetWindowLongPtrW, 32비트 파이썬에는 그 이름이 없어 GetWindowLongW
+        get = getattr(u, "GetWindowLongPtrW", None) or u.GetWindowLongW
+        set_ = getattr(u, "SetWindowLongPtrW", None) or u.SetWindowLongW
+        get.argtypes, get.restype = [H, ctypes.c_int], ctypes.c_ssize_t
+        set_.argtypes, set_.restype = [H, ctypes.c_int, ctypes.c_ssize_t], ctypes.c_ssize_t
+        self._get_long, self._set_long = get, set_
         for name, args, res in [
             ("GetWindowPlacement", [H, ctypes.POINTER(WP)], wt.BOOL),
             ("SetWindowPlacement", [H, ctypes.POINTER(WP)], wt.BOOL),
@@ -364,6 +379,49 @@ class _Win:
         with self.aware():   # z 순서 맨 아래(HWND_BOTTOM): 앞 창을 닫았을 때 Windows가 이 창을 활성화할 가능성을 줄인다
             return bool(self.u.SetWindowPos(h, self.wt.HWND(1), x, y, 0, 0, flags))
 
+    def to_bottom(self, h) -> bool:
+        """z 순서 맨 아래로(활성화·이동 없이, 기다리지 않음): 앞 창을 닫았을 때 Windows가 이 창을 활성화할 가능성을 줄인다."""
+        flags = 0x0001 | 0x0002 | 0x0010 | 0x4000   # SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS
+        return bool(self.u.SetWindowPos(h, self.wt.HWND(1), 0, 0, 0, 0, flags))
+
+    def exstyle(self, h) -> int:
+        return int(self._get_long(h, GWL_EXSTYLE)) & 0xFFFFFFFF
+
+    def is_ghost(self, h) -> bool:
+        return self.exstyle(h) & GHOST_BITS == GHOST_BITS
+
+    def responsive(self, h, ms: int = 200) -> bool:
+        """그 창이 지금 메시지를 받는지(WM_NULL, SMTO_ABORTIFHUNG). IsHungAppWindow는 5초쯤 멈춰야 참이 되므로
+        막 바빠진 창은 이것으로 거른다: 스타일 변경은 그 창이 처리할 때까지 돌아오지 않는다."""
+        res = self.ct.c_size_t(0)
+        return bool(self.u.SendMessageTimeoutW(h, 0x0000, 0, None, 0x0002, ms, self.ct.byref(res)))
+
+    def ghost(self, h, on: bool, orig: int) -> bool:
+        """투명하게 숨기기: 창을 완전히 투명(알파 0)하고 마우스가 그대로 통과하게(WS_EX_LAYERED | WS_EX_TRANSPARENT).
+        on=False면 숨기기 비트만 원래(orig) 값으로 되돌리고 다시 그리게 한다(숨긴 동안 카톡이 바꾼 다른 비트는 그대로).
+        그 창이 바로 응답하지 않으면 건드리지 않고 False(다른 프로그램 창의 스타일 변경은 그 창에 메시지를 보내 기다린다).
+        바뀐 값을 다시 읽어 확인한다."""
+        if not self.responsive(h):
+            return False
+        cur = self.exstyle(h)
+        want = (cur | GHOST_BITS) if on else ((cur & ~GHOST_BITS) | (orig & GHOST_BITS))
+        self._set_long(h, GWL_EXSTYLE, want)
+        if on and not self.u.SetLayeredWindowAttributes(h, 0, 0, LWA_ALPHA):
+            self._set_long(h, GWL_EXSTYLE, cur)   # 투명도를 못 정했으면 되돌린다(안 보이는 반쪽 상태로 두지 않게)
+            return False
+        if not on:   # 층 창 비트를 뺀 뒤 다시 그리게(RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME)
+            self.u.RedrawWindow(h, None, None, 0x0001 | 0x0004 | 0x0080 | 0x0400)
+        return self.exstyle(h) & GHOST_BITS == want & GHOST_BITS
+
+    def vscroll(self, lst, lines: int) -> bool:
+        """대화 목록에 WM_VSCROLL 한 줄씩(+ 위로, - 아래로). 휠 메시지는 커서 위치가 그 창 위가 아니면 카톡이 무시하지만
+        (투명하게 숨긴 창은 마우스가 통과하므로 늘 무시됨) 스크롤 메시지는 위치와 상관없이 된다(실측 35ms 안에 다시 그림)."""
+        code = 0 if lines > 0 else 1   # SB_LINEUP : SB_LINEDOWN
+        ok = True
+        for _ in range(min(abs(int(lines)), 60)):
+            ok = bool(self.u.PostMessageW(lst, 0x0115, code, 0)) and ok
+        return ok
+
     def no_transitions(self, h, on: bool) -> None:
         """DWMWA_TRANSITIONS_FORCEDISABLED: 복원·최소화 애니메이션을 그 창만 잠시 끈다(실패해도 무시)."""
         try:
@@ -503,6 +561,7 @@ class KakaoService:
         self._returning: dict[int, float] = {}   # 막 원래 자리로 보낸 창(비동기로 옮겨지는 중)
         self.allow_control = bool(cfg.get("allow_control", True))   # 태블릿에서 누르기·스크롤·PC 키보드 연결
         self._geom: dict[int, tuple[int, int, int, int]] = {}      # 창 → 마지막 그림이 창 안 어디였는지(x0, y0, x1, y1)
+        self._wheel_carry: dict[int, float] = {}                   # 창 → 휠을 줄 수로 바꾸고 남은 소수(4.5줄씩이라 두 칸에 9줄)
         self._kb: Optional[int] = None        # PC 키보드를 연결한 창
         self._kb_prev = 0                     # 연결 전 앞 창(끊을 때 돌려줌)
         self._kb_at = 0.0                     # 연결한 시각(직후 오판 방지)
@@ -610,8 +669,8 @@ class KakaoService:
                     continue
                 cw, ch = w.rect(h)
                 iconic = bool(w.u.IsIconic(h))
-                if self.keep_visible and not iconic and h not in self._parked and self._offscreen(h):
-                    self._adopt(h)   # (막 되돌리는 중인 창은 _adopt가 건너뜀)   # 서버가 강제로 꺼져 화면 밖에 남은 창: 다시 맡아서 고를 때 화면 안으로 돌려놓는다
+                if self.keep_visible and not iconic and h not in self._parked and self._hidden(h):
+                    self._adopt(h)   # 서버가 강제로 꺼져 숨긴 채 남은 창: 다시 맡아서 고르면 보이게(막 되돌리는 중인 창은 _adopt가 건너뜀)
                 out.append({"id": h, "title": title, "minimized": iconic, "parked": h in self._parked, "w": cw, "h": ch,
                             "keyboard": self._kb == h and kb_fg})
             except Exception:
@@ -802,9 +861,9 @@ class KakaoService:
             return {"ok": h in (1001, 1002, 1003) or any(x["id"] == h for x in self._mock_open)}
         if not self._win or not self._is_chat(h):
             return {"ok": False, "error": "열려 있는 카카오톡 채팅창이 아닙니다"}
-        if self._unpark(h, "noact"):   # 화면 밖에 옮겨 둔 창이면 원래 자리로 먼저(비동기라 돌아온 것을 보고 앞으로)
+        if self._unpark(h, "noact"):   # 숨겨 둔 창이면 원래대로 먼저(화면 밖에 옮긴 창은 비동기라 돌아온 것을 보고 앞으로)
             deadline = time.monotonic() + 0.5
-            while self._offscreen(h) and time.monotonic() < deadline:
+            while self._hidden(h) and time.monotonic() < deadline:
                 time.sleep(0.03)
         return {"ok": self._win.bring_front(h)}
 
@@ -841,8 +900,17 @@ class KakaoService:
         l, t, r, b = w.screen_rect(h)
         sx = l + x0 + min(int(u * (x1 - x0)), x1 - x0 - 1)
         sy = t + y0 + min(int(v * (y1 - y0)), y1 - y0 - 1)
-        target = w.child_at(h, sx, sy)
-        ok = w.post_wheel(target, sx, sy, notches or 1) if kind == "wheel" else w.post_click(target, sx, sy)
+        if kind == "wheel":
+            lst = w.child(h, LIST_CLASS)
+            if lst:   # 휠 메시지는 투명하게 숨긴 창에서 무시되므로 대화 목록에 스크롤 메시지로(보이는 창도 같은 방식)
+                total = self._wheel_carry.get(h, 0.0) + (notches or 1) * WHEEL_LINES
+                lines = int(total)   # 0 쪽으로 버림: 남은 반 줄은 다음 휠에
+                self._wheel_carry[h] = total - lines
+                ok = w.vscroll(lst, lines) if lines else True
+            else:
+                ok = w.post_wheel(w.child_at(h, sx, sy), sx, sy, notches or 1)
+        else:
+            ok = w.post_click(w.child_at(h, sx, sy), sx, sy)
         with self._park_lock:
             if h in self._parked:
                 self._parked_seen[h] = time.monotonic()
@@ -859,6 +927,8 @@ class KakaoService:
         if not h or not w or w.foreground() != h:
             return
         if prev and w.u.IsWindow(prev) and not w.u.IsHungAppWindow(prev) and w.force_foreground(prev):
+            if h in self._parked:
+                w.to_bottom(h)   # 앞 창이 되며 맨 위로 올라온 숨긴 창을 다시 맨 아래로(다음에 Windows가 활성화하지 않게)
             return
         if h in self._parked:
             self._unpark(h, "show")
@@ -901,7 +971,14 @@ class KakaoService:
         self._cache.pop(h, None)
         return {"ok": True, "keyboard": True}
 
-    # ---- 화면 밖 주차: 최소화된 창도 태블릿에 보이게 ----
+    # ---- 투명하게 숨기기(또는 예전 방식인 화면 밖 주차): 최소화된 창도 태블릿에 보이게 ----
+    def _hidden(self, h: int) -> bool:
+        """PC 화면에 안 보이게 숨겨 둔 상태인지: 투명하게 숨겼거나 모든 모니터 바깥(최소화된 창은 아님)."""
+        w = self._win
+        if w.u.IsIconic(h):
+            return False
+        return w.is_ghost(h) or self._offscreen(h)
+
     def _offscreen(self, h: int) -> bool:
         """창이 모든 모니터 바깥에 있는지(최소화된 창은 아님)."""
         w = self._win
@@ -947,6 +1024,8 @@ class KakaoService:
                 if isinstance(n, list) and len(n) == 4 and all(isinstance(x, int) for x in n) and int(k) > 0:
                     out[int(k)] = {"flags": int(pl.get("flags", 0)), "normal": n,
                                    "min": list(pl.get("min", [0, 0]))[:2], "max": list(pl.get("max", [0, 0]))[:2]}
+                    if isinstance(pl.get("ex"), int):   # 투명하게 숨긴 창: 원래 확장 스타일
+                        out[int(k)]["ex"] = pl["ex"] & 0xFFFFFFFF & ~GHOST_BITS
             return out
         except Exception:
             return {}
@@ -991,6 +1070,10 @@ class KakaoService:
         with self._move_lock(h):
             if h in self._parked or h in self._returning_now():
                 return
+            w = self._win
+            if home is None and not w.u.IsIconic(h) and w.is_ghost(h):
+                pl = w.placement(h)   # 투명하게 숨긴 창은 이미 제자리에 있다: 스타일만 원래대로 되돌리면 된다
+                home = {**pl, "ex": w.exstyle(h) & ~GHOST_BITS} if pl else None
             home = home or self._home(h)
             if not home:
                 return
@@ -1009,11 +1092,13 @@ class KakaoService:
             return False
 
     def _park(self, h: int, allow_kakao_fg: bool = False) -> Optional[str]:
-        """최소화된 카톡 채팅창(_is_chat·응답 확인 뒤)을 활성화하지 않고 복원해 모든 모니터 바깥에 둔다. 성공하면 None, 아니면 안내 문구.
+        """최소화된 카톡 채팅창(_is_chat·응답 확인 뒤)을 PC 화면에는 안 보이게 숨긴 채 복원한다. 성공하면 None, 아니면 안내 문구.
 
-        SetWindowPlacement는 화면 밖 위치를 화면 안으로 당기므로, 오른쪽 아래 구석에 애니메이션 없이 복원한 뒤
-        곧바로 SetWindowPos로 바깥(z 순서 맨 아래)에 옮긴다. 키보드가 그 창에 있으면 옮기지 않는다: 입력이 보이지 않는 창으로 갈 수 있다.
-        옮긴 직후 그 창이 앞 창이 되면(카톡이 복원하면서 초점을 가져간 경우) 감시가 PC 화면에 띄우지 않고 다시 최소화한다."""
+        투명하게 숨기기: 최소화된 상태에서 먼저 완전히 투명·마우스 통과로 만든 뒤, 활성화하지 않고 애니메이션 없이
+        제자리(최대화였으면 보통 크기)에 복원해 z 순서 맨 아래에 둔다. 화면 안이라 카톡이 계속 그린다.
+        이미 층 창(WS_EX_LAYERED)인 창만 예전 방식: 오른쪽 아래 구석에 복원한 뒤 SetWindowPos로 모든 모니터 바깥에 옮긴다
+        (SetWindowPlacement는 화면 밖 위치를 화면 안으로 당기므로). 키보드가 그 창에 있으면 숨기지 않는다: 입력이 보이지 않는 창으로 갈 수 있다.
+        숨긴 직후 그 창이 앞 창이 되면(카톡이 복원하면서 초점을 가져간 경우) 감시가 PC 화면에 띄우지 않고 다시 최소화한다."""
         w = self._win
         with self._move_lock(h):
             now = time.monotonic()
@@ -1033,29 +1118,44 @@ class KakaoService:
                 pl = w.placement(h)
                 if not pl:
                     return "창 위치를 읽지 못했습니다"
-            vl, vt, vr, vb = w.virtual_screen()
-            l, t, r, b = pl["normal"]
-            corner = {**pl, "flags": pl["flags"] & ~WPF_RESTORETOMAXIMIZED,   # 최대화로 복원되면 화면을 덮으므로 보통 크기로
-                      "normal": [vr + PARK_GAP, vb + PARK_GAP, vr + PARK_GAP + (r - l), vb + PARK_GAP + (b - t)]}
+                ex = w.exstyle(h)
+                if ex & GHOST_BITS == GHOST_BITS:
+                    ex &= ~GHOST_BITS   # 지난번에 숨긴 채 강제로 꺼져 기록이 없는 창: 숨기기 비트만 뺀 것이 원래 스타일
+                if not ex & WS_EX_LAYERED:
+                    pl["ex"] = ex       # 투명하게 숨기기(원래 스타일을 기억해 되돌린다)
+            ghost = "ex" in pl
+            normal = {**pl, "flags": pl["flags"] & ~WPF_RESTORETOMAXIMIZED}   # 최대화로 복원되면 화면을 덮으므로 보통 크기로
+            if not ghost:
+                vl, vt, vr, vb = w.virtual_screen()
+                l, t, r, b = pl["normal"]
+                normal["normal"] = [vr + PARK_GAP, vb + PARK_GAP, vr + PARK_GAP + (r - l), vb + PARK_GAP + (b - t)]
             with self._park_lock:
                 self._parked[h] = pl
                 self._parked_at[h] = now
                 self._parked_seen[h] = now
                 self._save_parked()
             w.no_transitions(h, True)
-            # 모두 기다리지 않는 호출: 카톡이 막 멈췄어도 서버 요청이 붙잡히지 않는다
-            ok = w.set_placement(h, corner, SW_SHOWNOACTIVATE, wait=False)
+            # 투명하게 만든 뒤 복원해야 PC 화면에 한 번도 보이지 않는다. 복원·옮기기는 기다리지 않는 호출:
+            # 카톡이 막 멈췄어도 서버 요청이 붙잡히지 않는다
+            ok = w.ghost(h, True, pl["ex"]) if ghost else True
+            ok = ok and w.set_placement(h, normal, SW_SHOWNOACTIVATE, wait=False)
             deadline = time.monotonic() + 1.0
             while ok and w.u.IsIconic(h) and time.monotonic() < deadline:
                 time.sleep(0.03)
-            ok = ok and not w.u.IsIconic(h) and w.move(h, vr + PARK_GAP, vt)
-            deadline = time.monotonic() + 0.5
-            while ok and not self._offscreen(h) and time.monotonic() < deadline:
-                time.sleep(0.03)
-            if not ok or not self._offscreen(h) or w.foreground() == h:   # 실패했거나 앞 창이 돼 버렸으면 원래대로 최소화
+            ok = ok and not w.u.IsIconic(h)
+            if ghost:
+                ok = ok and w.to_bottom(h) and w.is_ghost(h)
+            else:
+                vl, vt, vr, vb = w.virtual_screen()
+                ok = ok and w.move(h, vr + PARK_GAP, vt)
+                deadline = time.monotonic() + 0.5
+                while ok and not self._offscreen(h) and time.monotonic() < deadline:
+                    time.sleep(0.03)
+                ok = ok and self._offscreen(h)
+            if not ok or w.foreground() == h:   # 실패했거나 앞 창이 돼 버렸으면 원래대로 최소화
                 self._park_fail[h] = time.monotonic() + PARK_RETRY_S
                 self._unpark(h, "min")
-                return "최소화된 창을 화면 밖으로 옮기지 못했습니다"
+                return "최소화된 창을 PC 화면에서 숨기지 못했습니다"
             self._parked_done[h] = time.monotonic()
         time.sleep(0.15)   # 복원된 창이 한 번 그려질 시간
         self._ensure_watch()
@@ -1079,8 +1179,26 @@ class KakaoService:
                 return
             w.no_transitions(h, False)   # 못 옮겼으면 최소화된 채로 둔다(태블릿이 다음 요청 때 다시 시도)
 
+    def _unghost(self, h: int, pl: dict, how: str) -> bool:
+        """투명하게 숨긴 창을 원래 스타일로. min이면 먼저 (안 보이는 채로) 최소화한 뒤 되돌려 PC 화면에 비치지 않게 한다."""
+        w = self._win
+        if w.u.IsHungAppWindow(h):
+            return False   # 스타일을 바꾸면 그 창이 응답할 때까지 같이 멈추므로 다음 감시 때 다시
+        if how == "min" and not w.u.IsIconic(h):
+            w.u.ShowWindowAsync(h, SW_SHOWMINNOACTIVE)
+            deadline = time.monotonic() + 1.0
+            while not w.u.IsIconic(h) and time.monotonic() < deadline:
+                time.sleep(0.03)
+            # 최소화가 늦어도 스타일은 되돌린다: 안 보이는데 자리만 차지하는 창을 남기지 않게(그 사이 잠깐 보일 수 있음)
+        ok = w.ghost(h, False, pl["ex"])
+        if how == "min":
+            w.set_placement(h, pl, SW_SHOWMINNOACTIVE, wait=False)   # 복원 위치를 원래대로(최소화가 늦었다면 한 번 더 최소화)
+        elif ok and how == "show" and pl.get("flags", 0) & WPF_RESTORETOMAXIMIZED:
+            w.u.ShowWindowAsync(h, SW_SHOWMAXIMIZED)   # 원래 최대화였던 창은 다시 최대화
+        return ok
+
     def _unpark(self, h: int, how: str) -> bool:
-        """화면 밖에 옮겨 둔 창을 원래 자리로. how: show(사용자가 고름) | noact(활성화 없이) | min(다시 최소화)
+        """숨겨 둔 창을 원래대로. how: show(사용자가 고름) | noact(활성화 없이) | min(다시 최소화)
         | pick(감시: 앞 창이 됨 → 잠금을 잡은 뒤 다시 보고 show 또는 min). 실패하면 기록을 남겨 다음 감시 때 다시 시도한다."""
         with self._move_lock(h):
             with self._park_lock:
@@ -1101,17 +1219,24 @@ class KakaoService:
                 self._forget(h)
                 return False
             w = self._win
+            ghost = "ex" in pl
             show = SW_SHOWMINNOACTIVE if how == "min" else SW_SHOWNORMAL if how == "show" else SW_SHOWNOACTIVATE
             try:
-                ok = w.set_placement(h, pl, show, wait=False)
-                if ok and how == "show" and pl.get("flags", 0) & WPF_RESTORETOMAXIMIZED:
-                    w.u.ShowWindowAsync(h, SW_SHOWMAXIMIZED)   # 원래 최대화였던 창은 제자리로 옮긴 뒤 최대화
+                if ghost:
+                    ok = self._unghost(h, pl, how)
+                else:
+                    ok = w.set_placement(h, pl, show, wait=False)
+                    if ok and how == "show" and pl.get("flags", 0) & WPF_RESTORETOMAXIMIZED:
+                        w.u.ShowWindowAsync(h, SW_SHOWMAXIMIZED)   # 원래 최대화였던 창은 제자리로 옮긴 뒤 최대화
                 # 다시 최소화(min)·noact일 때 최대화 정보는 되살리지 않는다: 그러려면 창을 활성화해야 해서(SW_SHOWMINIMIZED) 보통 크기로 둔다
-                w.no_transitions(h, False)   # 애니메이션을 다시 켠다
+                if ok or not ghost:
+                    w.no_transitions(h, False)   # 애니메이션을 다시 켠다(숨긴 창을 못 되돌렸으면 다시 시도할 때까지 꺼 둔 채)
             except Exception as e:
                 log.debug("unpark failed: %s", e)
                 ok = False
-            if not ok and w.u.IsIconic(h):   # 되돌리기가 막혀도(권한 등) 이미 최소화된 창은 화면에 남을 일이 없다: 기록만 지운다
+            # 되돌리기가 막혀도(권한 등) 이미 최소화된 창은 화면에 남을 일이 없다: 기록만 지운다.
+            # 투명하게 숨긴 창은 예외: 스타일을 못 되돌린 채 잊으면 나중에 복원했을 때 안 보이는 창이 된다(다음 감시 때 다시)
+            if not ok and not ghost and w.u.IsIconic(h):
                 self._forget(h)
             if ok:
                 self._forget(h)
@@ -1127,7 +1252,9 @@ class KakaoService:
             parked = set(self._parked)
         now = time.monotonic()
         if self._kb and fg != self._kb and now - self._kb_at > KB_GRACE_S:
-            self._kb = None          # 다른 창을 눌러 키보드 연결이 끊겼다
+            old, self._kb = self._kb, None   # 다른 창을 눌러 키보드 연결이 끊겼다
+            if old in parked:
+                w.to_bottom(old)     # 연결하며 맨 위로 올라온 숨긴 창을 다시 맨 아래로(앞 창을 닫았을 때 활성화되지 않게)
         if self._kb and fg == self._kb and now - self._kb_seen > KB_IDLE_S:
             self._kb_end()           # 태블릿이 그 방을 보지 않음: 보이지 않는 창에 키보드가 계속 붙어 있지 않게 끊는다
             fg = w.foreground()
@@ -1135,8 +1262,8 @@ class KakaoService:
             pass                     # 태블릿에서 PC 키보드를 연결한 창: 화면 밖에 둔 채로 입력받는다
         elif fg and fg in parked:
             self._unpark(fg, "pick")
-        elif fg and fg not in self._returning_now() and w.cls(fg) == CHAT_CLASS and self._offscreen(fg) and self._is_chat(fg):
-            self._adopt(fg)          # 주인 없는 화면 밖 카톡 창이 앞으로 왔다(서버가 강제로 꺼졌던 경우 등)
+        elif fg and fg not in self._returning_now() and w.cls(fg) == CHAT_CLASS and self._hidden(fg) and self._is_chat(fg):
+            self._adopt(fg)          # 주인 없는 숨긴 카톡 창이 앞으로 왔다(서버가 강제로 꺼졌던 경우 등)
             self._unpark(fg, "show")
         if not clean:
             return
@@ -1145,14 +1272,22 @@ class KakaoService:
             if now - self._parked_at.get(h, 0.0) < 3.0:   # 막 옮겨 아직 복원 중일 수 있다
                 continue
             try:
-                if not w.u.IsWindow(h):
-                    self._forget(h)
-                elif w.u.IsIconic(h):
-                    self._unpark(h, "min")   # 최소화 상태 그대로 복원 위치만 원래대로
-                elif not self._offscreen(h):
-                    self._forget(h)
-                elif now - self._parked_seen.get(h, 0.0) > PARK_IDLE_S:
-                    self._unpark(h, "min")   # 태블릿이 그 방을 더 보지 않음 → 원래대로 최소화
+                with self._move_lock(h):   # 그 사이 다시 숨겨졌을 수 있어 잠금 안에서 기록을 다시 본다
+                    with self._park_lock:
+                        rec = self._parked.get(h)
+                    if rec is None:
+                        continue
+                    ghost = "ex" in rec
+                    if not w.u.IsWindow(h):
+                        self._forget(h)
+                    elif w.u.IsIconic(h):
+                        self._unpark(h, "min")   # 최소화 상태 그대로 복원 위치(투명하게 숨긴 창은 스타일도)만 원래대로
+                    elif ghost and not w.is_ghost(h):
+                        self._unpark(h, "min")   # 숨기기 비트 일부가 풀림: 안 보이는데 클릭을 막는 반쪽 상태가 남지 않게 원래대로
+                    elif not ghost and not self._offscreen(h):
+                        self._forget(h)
+                    elif now - self._parked_seen.get(h, 0.0) > PARK_IDLE_S:
+                        self._unpark(h, "min")   # 태블릿이 그 방을 더 보지 않음 → 원래대로 최소화
             except Exception:
                 continue
 
@@ -1177,12 +1312,25 @@ class KakaoService:
         self._watch_thread.start()
 
     def start(self) -> None:
-        """서버 시작: 지난번에 화면 밖에 두고 강제로 꺼졌던 창을 다시 맡고(설정이 꺼져 있으면 바로 원래대로), 앞 창 감시를 시작한다."""
+        """서버 시작: 지난번에 숨겨 두고 강제로 꺼졌던 창을 다시 맡고(설정이 꺼져 있으면 바로 원래대로), 앞 창 감시를 시작한다."""
         if self.mock or not self._win:
             return
+        w = self._win
         for h, pl in self._load_parked().items():
             try:
-                if self._still_kakao(h) and self._offscreen(h):
+                if not self._still_kakao(h):
+                    continue
+                if "ex" in pl and w.u.IsIconic(h):
+                    # 숨기기 도중 꺼짐: 최소화된 채라 스타일만 되돌린다(복원하면 안 보이는 창이 되지 않게).
+                    # 카톡이 응답하지 않아 못 되돌리면 기록을 지키고 감시가 다시 시도한다
+                    if not w.is_ghost(h) or (not w.u.IsHungAppWindow(h) and w.ghost(h, False, pl["ex"])):
+                        continue
+                    with self._park_lock:
+                        self._parked[h] = pl
+                        self._parked_at[h] = 0.0
+                        self._parked_seen[h] = 0.0
+                    continue
+                if w.is_ghost(h) if "ex" in pl else self._offscreen(h):
                     with self._park_lock:
                         self._parked[h] = pl
                         self._parked_at[h] = 0.0
@@ -1194,11 +1342,12 @@ class KakaoService:
         if not self.keep_visible:
             for h in list(self._parked):
                 self._unpark(h, "min")
-            return
+            if not self._parked:
+                return   # 못 되돌린 창(응답 없는 카톡)이 남았으면 설정과 상관없이 감시가 다시 시도한다
         self._ensure_watch()
 
     def close(self) -> None:
-        """서버 종료: 화면 밖에 둔 창을 원래 자리로 되돌려 다시 최소화한다(기다리지 않는 호출)."""
+        """서버 종료: 숨겨 둔 창을 다시 최소화하고 원래 자리·스타일로 되돌린다."""
         self._watch_stop.set()
         if self._watch_thread:
             self._watch_thread.join(timeout=2)

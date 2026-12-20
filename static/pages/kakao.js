@@ -14,7 +14,7 @@
     ctl: [],                 // 칸별 조작 모드(누르기 = 카톡 클릭, 위아래 끌기 = 스크롤). 새로 열면 꺼진 상태
     wq: [],                  // 칸별 보낼 휠 {n, u, v, busy}
     control: false,          // 서버가 조작을 허락하는지(kakao.allow_control)
-    minFail: [],             // 칸별 {id, text}: 최소화된 창을 화면 밖에 옮겨 보여 주지 못함(안내를 띄우고 계속 다시 시도)
+    minFail: [],             // 칸별 {id, text}: 최소화된 창을 숨긴 채 복원해 보여 주지 못함(안내를 띄우고 계속 다시 시도)
     view: [],                // 칸별 {id, sig, url, at, state}
     pickFor: null, opening: false, listErr: "",
     lastList: 0, lastFull: 0,   // 마지막으로 창 목록·모든 칸 화면을 받은 시각(0이면 다음 주기에 바로)
@@ -209,7 +209,7 @@
     let changed = false;
     for (let i = 0; i < S.n; i++) {
       if (S.slots[i] !== null && S.slots[i] !== undefined) continue;   // 방이 있거나 사용자가 비운 칸
-      const w = S.wins.find(w => !S.slots.slice(0, S.n).includes(w.title) && !w.minimized);   // 최소화된 창은 사용자가 고를 때만(저절로 화면 밖으로 옮기지 않게)
+      const w = S.wins.find(w => !S.slots.slice(0, S.n).includes(w.title) && !w.minimized);   // 최소화된 창은 사용자가 고를 때만(저절로 숨긴 채 복원하지 않게)
       if (w) { S.slots[i] = w.title; changed = true; }
     }
     if (changed) save();
@@ -250,7 +250,7 @@
     if (!S.running) return msg(i, "PC에서 카카오톡이 실행 중이 아닙니다");
     if (!title) return msg(i, "이 칸에 보여 줄 채팅방을 고르세요", "방 고르기", () => openPicker(i));
     if (!w) { resetView(i); return msg(i, "PC에서 이 방이 닫혀 있습니다", "PC에서 열기", () => openRoom(title, i)); }
-    // 서버가 최소화된 창을 화면 밖에 옮겨 두고 보여 준다(kakao.keep_minimized_visible). 끄면 예전처럼 안내만
+    // 서버가 최소화된 창을 투명하게 숨긴 채 복원해 보여 준다(kakao.keep_minimized_visible). 끄면 예전처럼 안내만
     if (w.minimized && (!S.keepVisible || S.minFail[i]?.id === w.id)) {
       resetView(i);
       return msg(i, (S.keepVisible && S.minFail[i]?.text) || "PC에서 최소화되어 있어 화면을 딸 수 없습니다", "PC에서 복원", () => bringFront(i));
