@@ -55,6 +55,8 @@ python -m venv .venv
 
 AI 코딩 도우미(Claude 등)에게 설치를 맡길 때는 [CLAUDE_SETUP.md](CLAUDE_SETUP.md)를 먼저 읽게 하세요. 설치 순서와 사람이 직접 할 일(로그인·방화벽 등)이 정리되어 있습니다.
 
+친구에게 링크를 주기 전에 깨끗한 Windows에서 설치가 되는지 보고 싶으면 [docs/clean-install/checklist.md](docs/clean-install/checklist.md)를 따라 하세요(Pro는 Windows Sandbox, Home은 새 로컬 사용자 계정).
+
 ## 화면 구성
 
 PC에서 FastAPI 서버가 돌고, 태블릿 브라우저는 **같은 Wi-Fi**로 `http://<노트북IP>:8000`에 접속합니다(기본, LAN 모드).
