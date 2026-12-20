@@ -44,6 +44,7 @@ from collectors.widgets import WidgetService
 from controllers.deck import DEFAULT_DECK, Deck
 from controllers.pen_input import PenInput
 from controllers.media import MediaController, _thumb_version as thumb_version
+from controllers.power_guard import PowerCountdown
 from controllers.process_control import KillResult, ProcessController
 from controllers.quick_actions import DEFAULT_QUICK_ACTIONS, QuickActions
 from controllers.windows_audio import AudioController
@@ -351,7 +352,8 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
     widgets = WidgetService(cfg.get("widgets"), mock=mock)
     ai_widget = WidgetUsage(ai_cfg.get("widget"), mock=mock, base_dir=BASE_DIR)
     media = MediaController(mock=mock)
-    quick = QuickActions(cfg.get("quick_actions"), mock=mock)
+    power = PowerCountdown(mock=mock)   # 전원 끄기 등: 덱·빠른 실행이 같이 쓰는 취소 가능한 카운트다운(한 번에 하나)
+    quick = QuickActions(cfg.get("quick_actions"), mock=mock, countdown=power)
     google = GoogleWorkspace(cfg.get("google"), BASE_DIR, mock=mock)
     # mock 모드는 DB를 메모리에 두므로 폴더를 정하지도(옮기지도) 않는다
     data_dir = None if mock else resolve_data_dir(cfg.get("data_dir"), BASE_DIR)
@@ -393,7 +395,7 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
         "media_next": ("다음 곡", _media_step("next"), False),
         "media_prev": ("이전 곡", _media_step("prev"), False),
         "mic_mute": ("마이크 켜기/끄기", _mic_toggle, False),
-    })
+    }, countdown=power)
     for e in deck.errors:
         log.warning("deck 설정: %s", e)
     screen = ScreenGrabber(mock=mock)
@@ -420,7 +422,8 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
         claude.close()
         recorder.close()
         pen.close()
-        kakao.close()     # 화면 밖에 둔 카톡 창을 원래 자리로 되돌려 다시 최소화
+        kakao.close()     # 숨겨 둔 카톡 창을 원래 자리·스타일로 되돌려 다시 최소화
+        power.cancel("server")   # 서버가 꺼지면 걸려 있던 전원 끄기는 실행하지 않는다
 
     app = FastAPI(title="desk-dashboard", lifespan=lifespan)
     app.state.cfg, app.state.sampler, app.state.audio, app.state.ai, app.state.procs = cfg, sampler, audio, ai, procs
@@ -428,7 +431,7 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
     app.state.media, app.state.quick, app.state.icons = media, quick, icons
     app.state.providers, app.state.widgets, app.state.ai_widget = providers, widgets, ai_widget
     app.state.google, app.state.claude, app.state.recorder = google, claude, recorder
-    app.state.pen, app.state.deck, app.state.kakao = pen, deck, kakao
+    app.state.pen, app.state.deck, app.state.kakao, app.state.power = pen, deck, kakao, power
     app.state.badge_hooks = []  # v3 페이지 모듈이 배지 요약에 값을 더한다(claude_waiting, reentry_card)
 
     def _token_required(request: Request) -> bool:
@@ -974,6 +977,19 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
         """config.json quick_actions에 등록된 항목 id만 받는다(명령어·경로는 받지 않음)."""
         r = quick.run(item_id)
         return JSONResponse({k: v for k, v in r.items() if k != "status"}, status_code=r.get("status", 200))
+
+    # ---- 되돌릴 수 없는 동작(전원 끄기) 카운트다운: 태블릿·PC에서 취소 ----
+    @app.get("/api/power")
+    def power_status():
+        """걸려 있는 카운트다운(없으면 pending false). 동작 이름과 남은 초만."""
+        return {"ok": True, **power.status()}
+
+    @app.post("/api/power/cancel")
+    def power_cancel(request: Request):
+        """취소: LAN에서는 토큰이 필요하다(미들웨어). 이 PC 화면에서도 된다."""
+        ok = power.cancel("pc" if is_local_request(request) else "tablet")
+        return JSONResponse({"ok": ok, **({} if ok else {"error": "취소할 동작이 없습니다(이미 실행됐거나 취소됨)"}),
+                             **power.status()}, status_code=200 if ok else 409)
 
     # ---- 버튼 페이지(스트림덱처럼) ----
     deck_lock = threading.Lock()

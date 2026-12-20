@@ -151,6 +151,8 @@
       toast(r.data.error || "실행 실패", true);
       if (r.status === 404) { sig = ""; load(); }   // PC에서 지운 버튼: 목록을 새로 받는다
     } else if (r.data.mock) toast(`${b.label} 실행 (MOCK)`);
+    // 전원 끄기가 든 버튼: 서버가 바로 끄지 않고 카운트다운을 건다(앞 단계가 끝난 뒤). 걸리면 큰 [취소] 창
+    if (r.ok && (b.countdown || r.data.countdown)) DDPower.watch(20000);
   }
 
   // ---------- 고치기(이 PC 화면에서만) ----------

@@ -29,6 +29,7 @@ from collections import deque
 from typing import Any, Callable, Optional
 from urllib.parse import urlsplit
 
+from controllers.power_guard import IRREVERSIBLE, PowerCountdown
 from controllers.quick_actions import BUILTINS, ICON_EXE
 
 log = logging.getLogger(__name__)
@@ -157,8 +158,10 @@ def target_kind(t: str) -> str:
 class Deck:
     def __init__(self, cfg: Optional[dict] = None, mock: bool = False,
                  extra_actions: Optional[dict[str, tuple[str, Callable[[], None], bool]]] = None,
-                 exists_fn: Callable[[str], bool] = os.path.exists):
+                 exists_fn: Callable[[str], bool] = os.path.exists, countdown: Optional[PowerCountdown] = None):
         self.mock = mock
+        # 되돌릴 수 없는 동작(전원 끄기)은 바로 실행하지 않고 취소할 수 있는 카운트다운에 건다(서버가 빠른 실행과 같이 쓴다)
+        self.countdown = countdown or PowerCountdown(mock=mock)
         self._exists = exists_fn
         # 고를 수 있는 동작: 이름 → (라벨, 실행 함수, 두 번 눌러야 하는가)
         self.actions: dict[str, tuple[str, Callable[[], None], bool]] = {
@@ -314,6 +317,10 @@ class Deck:
         """사용자가 고른 값 + 화면 잠금·모니터 끄기처럼 위험한 동작은 언제나 두 번 누르기."""
         return bool(b.get("confirm")) or any(s["type"] == "action" and self.actions[s["action"]][2] for s in b["steps"])
 
+    def countdown_of(self, b: dict) -> bool:
+        """그 버튼에 되돌릴 수 없는 동작(전원 끄기 등)이 들어 있는가: 화면이 누른 뒤 카운트다운을 보여 준다."""
+        return any(s["type"] == "action" and s["action"] in IRREVERSIBLE for s in b["steps"])
+
     def view(self, local: bool) -> dict:
         """화면에 보낼 목록. 단계(경로·URL·단축키·글자)는 이 PC 화면(local)에만 보낸다."""
         pages = []
@@ -324,7 +331,7 @@ class Deck:
                 kind = s0["action"] if s0["type"] == "action" else (
                     target_kind(s0["target"]) if s0["type"] == "open" else s0["type"])
                 row = {"id": b["id"], "slot": b["slot"], "label": b["label"], "icon": b["icon"], "color": b["color"],
-                       "confirm": self.confirm_of(b), "kind": kind, "n": len(b["steps"])}
+                       "confirm": self.confirm_of(b), "countdown": self.countdown_of(b), "kind": kind, "n": len(b["steps"])}
                 if local:
                     row["steps"] = b["steps"]
                     row["confirm_set"] = b["confirm"]
@@ -383,7 +390,12 @@ class Deck:
         self.history.append((time.time(), bid, b["steps"]))
         if self.mock:
             self._busy.release()
-            return {"ok": True, "status": 200, "id": bid, "mock": True}
+            out = {"ok": True, "status": 200, "id": bid, "mock": True}
+            for s in b["steps"]:   # 가짜 모드도 카운트다운 화면은 보이게(실행 함수는 부르지 않음)
+                if s["type"] == "action" and s["action"] in IRREVERSIBLE:
+                    out["countdown"] = self.countdown.start(self.actions[s["action"]][0], lambda: None)
+                    break
+            return out
         if not IS_WINDOWS:
             self._busy.release()
             return {"ok": False, "status": 503, "error": "Windows 전용"}
@@ -410,7 +422,10 @@ class Deck:
         if not done.wait(REPLY_WAIT_S):
             return {"ok": True, "status": 200, "id": bid, "running": True}
         if res.get("ok"):
-            return {"ok": True, "status": 200, "id": bid}
+            out = {"ok": True, "status": 200, "id": bid}
+            if self.countdown_of(b):
+                out["countdown"] = self.countdown.status()   # 마지막 단계가 전원 끄기면 지금 카운트다운 중
+            return out
         return {"ok": False, "status": 503, "error": res.get("error") or "실행 실패"}
 
     def _do(self, s: dict) -> None:
@@ -423,7 +438,11 @@ class Deck:
                 raise FileNotFoundError(f"없는 파일·폴더: {os.path.basename(target) or target}")
             os.startfile(target)  # type: ignore[attr-defined]  # 인자 없이 기본 프로그램으로 연다
         elif t == "action":
-            self.actions[s["action"]][1]()
+            label, fn = self.actions[s["action"]][0], self.actions[s["action"]][1]
+            if s["action"] in IRREVERSIBLE:
+                self.countdown.start(label, fn)   # 바로 실행하지 않는다: 취소할 수 있게 COUNTDOWN_S초 뒤에
+            else:
+                fn()
         elif t == "wait":
             time.sleep(s["ms"] / 1000)
         elif t == "text":

@@ -146,3 +146,51 @@ const DD = window.DD = {
     return { start() { on = true; run(); }, stop() { on = false; clearTimeout(timer); }, now() { if (on) run(); } };
   },
 };
+
+// ---------- 되돌릴 수 없는 동작(전원 끄기) 카운트다운: 이 화면에서 취소 ----------
+// 서버가 그 동작을 바로 실행하지 않고 몇 초 뒤로 걸어 둔다(controllers/power_guard.py). PC 화면에도 확인 창이 뜬다.
+// 그 동작이 든 버튼을 누른 뒤(watch)와 처음 열 때 한 번 /api/power를 보고, 걸려 있으면 큰 [취소] 창을 띄운다.
+const DDPower = window.DDPower = {
+  box: null, until: 0, polling: false, shownId: null,
+  async watch(ms = 15000) {
+    this.until = Math.max(this.until, Date.now() + ms);
+    if (this.polling) return;
+    this.polling = true;
+    try {
+      for (;;) {
+        const r = await api("/api/power");
+        const st = r.ok ? r.data : null;
+        if (st && st.pending) { this.show(st); this.until = Math.max(this.until, Date.now() + 2000); }
+        else { this.hide(st); if (Date.now() > this.until) break; }
+        await new Promise(res => setTimeout(res, 500));
+      }
+    } finally { this.polling = false; }
+  },
+  show(st) {
+    if (!this.box) {
+      const o = el("div", "pcd"); o.setAttribute("role", "alertdialog");
+      const card = el("div", "pcd-card");
+      const t = el("div", "pcd-title"), n = el("div", "pcd-num"), s = el("div", "pcd-sub", "PC 화면의 확인 창에서도 취소할 수 있습니다");
+      const b = el("button", "pcd-cancel", "취소"); b.type = "button";
+      b.onclick = () => this.cancel();
+      card.append(t, n, s, b); o.append(card); document.body.append(o);
+      this.box = { o, t, n };
+    }
+    this.shownId = st.id;
+    this.box.t.textContent = `${st.label} 예정`;
+    this.box.n.textContent = `${Math.max(0, Math.ceil(st.left))}초`;
+  },
+  hide(st) {
+    if (!this.box) return;
+    this.box.o.remove(); this.box = null;
+    const last = st && st.last;
+    if (last && last.result === "cancelled") toast(`${last.label}을(를) 취소했습니다`);
+    this.shownId = null;
+  },
+  async cancel() {
+    const r = await api("/api/power/cancel", {});
+    if (!r.ok) toast(r.data.error || "취소하지 못했습니다", true);
+    this.hide(r.data);
+  },
+};
+setTimeout(() => DDPower.watch(0), 800);   // 다른 기기·PC에서 걸어 둔 카운트다운도 보이게(처음 열 때 한 번)

@@ -344,7 +344,7 @@ DASHBOARD_CALENDAR_ICS_URL=https://...    # 구글 캘린더 설정 → '비공�
 |---|---|---|---|
 | `lock_workstation` | 화면 잠금 | Windows 잠금 | 예 |
 | `monitor_off` | 모니터 끄기 | 모니터 절전 신호 | 예 |
-| `power_off` | 전원 끄기 | `shutdown.exe /s /t 0`(고정 인자, 저장 안 한 문서는 Windows가 물음) | 예 |
+| `power_off` | 전원 끄기 | **10초 취소 카운트다운** 뒤 `shutdown.exe /s /t 0`(고정 인자, 저장 안 한 문서는 Windows가 물음). 아래 '되돌릴 수 없는 동작' 참고 | 예 |
 | `task_manager` | 작업 관리자 | `taskmgr.exe` 열기 | 아니요 |
 | `file_explorer` | 파일 탐색기 | `explorer.exe` 새 창 | 아니요 |
 | `show_desktop` | 바탕화면 보기 | Win+D (한 번 더 누르면 창 복귀) | 아니요 |
@@ -647,6 +647,12 @@ Windows나 카카오톡을 업데이트한 뒤, 또는 어떤 카드가 멈춰 �
 - **예시 3쪽(기본 / 게임 / 작업)**: [deck.example.json](deck.example.json). `.\.venv\Scripts\python -m tools.apply_deck`로 미리 보고 `--apply`로 넣습니다(처음 넣을 때의 덱을 `%LOCALAPPDATA%\desk-dashboard\deck.backup.json`에 한 번만 백업, `--restore`로 되돌림). 이 PC에 없는 프로그램 버튼은 빠집니다.
 - 태블릿은 **누르기만** 합니다. 실행 API는 버튼 id만 받고, 단축키·경로·글자는 태블릿에 보내지도 않습니다. 저장은 `config.json`의 `deck`.
 - 화면 잠금·모니터 끄기·전원 끄기가 든 버튼은 언제나 두 번 눌러야 실행됩니다(서버가 확인: 첫 누름 뒤 4초 안에 다시). 한 번에 버튼 하나만 실행합니다.
+- **되돌릴 수 없는 동작(전원 끄기)**: 두 번 누른 뒤에도 바로 실행하지 않고 **10초 카운트다운**을 겁니다. '잘 준비'처럼 여러 단계를 묶은 버튼은
+  앞 단계를 다 한 뒤 마지막 전원 끄기에서 카운트다운이 시작됩니다.
+  - 태블릿에는 남은 초와 큰 **[취소]** 창이 뜨고, PC 화면 맨 위에도 확인 창이 떠서 **[취소]**(또는 창 닫기)로 멈출 수 있습니다.
+    PC에서 연 대시보드(localhost)의 창에서도 취소됩니다. 확인 창의 [확인]은 창만 닫고 그대로 진행합니다.
+  - 한 번에 하나만 걸리고, 서버가 그 사이 꺼지면 실행하지 않습니다. LAN 토큰을 가진 누군가가 API로 불러도 PC 앞에서 보고 멈출 시간이 생깁니다.
+  - 빠른 실행(1번 페이지)에 `power_off`를 넣어도 똑같이 동작합니다. API: `GET /api/power`(남은 초), `POST /api/power/cancel`(취소, LAN에서는 토큰 필요).
 - 열기에 실패해도 태블릿에는 경로·주소 없이 이유만 보냅니다("1번째 동작(열기) 실패: 파일·폴더를 찾지 못했습니다").
 - 외장 드라이브를 뺀 채 켜도 그 버튼은 지워지지 않습니다(누를 때 없으면 실패로 알림). 없는 경로는 새로 넣을 때만 거절합니다.
 - USB(`adb reverse`)로 붙은 태블릿은 주소가 localhost라 이 PC 화면으로 취급되어, 그 태블릿에서도 버튼을 고칠 수 있습니다.
@@ -665,6 +671,8 @@ Windows나 카카오톡을 업데이트한 뒤, 또는 어떤 카드가 멈춰 �
 | POST | `/api/quick/{id}` | – | 빠른 실행(등록된 id만) |
 | GET | `/api/deck` | – | 버튼 페이지 목록. 단계(경로·URL·키·글자)는 이 PC(localhost) 화면에만 |
 | POST | `/api/deck/run/{id}` | – | 버튼 누르기(등록된 id만). 다른 버튼 실행 중이면 409, 1.5초 넘게 걸리면 `running: true`로 먼저 답함 |
+| GET | `/api/power` | – | 전원 끄기 카운트다운 상태(`pending`, 동작 이름, 남은 초, 마지막 결과) |
+| POST | `/api/power/cancel` | – | 걸려 있는 카운트다운 취소(LAN에서는 토큰 필요, PC 확인 창에서도 취소 가능) |
 | POST | `/api/deck/save` | `{"pages": [{"name": "기본", "buttons": [{"slot": 0, "label": "", "icon": "", "color": "blue", "confirm": false, "steps": [...]}]}]}` | 버튼 저장(**localhost에서만**, 잘못된 단계가 있으면 400·저장 안 함) |
 | POST | `/api/volume` | `{"level": 0-100}` | 볼륨 설정 |
 | POST | `/api/mute` | `{"muted": true/false}` 또는 생략(토글) | 음소거 |

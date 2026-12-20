@@ -113,3 +113,12 @@ input.tok { width: 100%; font: inherit; font-size: var(--fs-m); padding: 14px; b
   .card { min-height: 190px; }
   .sheet, .sheet.wide { width: 94vw; }
 }
+
+/* 전원 끄기 등 카운트다운: 화면 전체를 덮는 큰 [취소] */
+.pcd { position: fixed; inset: 0; z-index: 90; background: rgba(8, 10, 16, .82); display: flex; align-items: center; justify-content: center; }
+.pcd-card { background: #1a1f2b; border: 2px solid #8a3a40; border-radius: 18px; padding: 28px 40px; text-align: center; min-width: 360px; }
+.pcd-title { font-size: 26px; font-weight: 700; color: #ffd2d2; }
+.pcd-num { font-size: 84px; font-weight: 800; line-height: 1.1; margin: 8px 0; font-variant-numeric: tabular-nums; }
+.pcd-sub { color: var(--muted, #9aa3b2); font-size: 15px; margin-bottom: 18px; }
+.pcd-cancel { font-size: 30px; font-weight: 700; padding: 16px 64px; border-radius: 14px; border: 0; background: #e5484d; color: #fff; cursor: pointer; }
+.pcd-cancel:active { transform: scale(.97); }

@@ -262,8 +262,10 @@ DEFAULT_QUICK_ACTIONS = [
 
 
 class QuickActions:
-    def __init__(self, items: Optional[list] = None, mock: bool = False):
+    def __init__(self, items: Optional[list] = None, mock: bool = False, countdown=None):
+        from controllers.power_guard import PowerCountdown
         self.mock = mock
+        self.countdown = countdown or PowerCountdown(mock=mock)   # 전원 끄기 등은 취소할 수 있는 카운트다운을 거친다
         self.items: list[dict] = []
         self.errors: list[str] = []
         self.history: list[tuple[float, str]] = []  # mock/테스트용 실행 기록
@@ -284,7 +286,9 @@ class QuickActions:
                                "confirm": bool(BUILTINS[action][2])})
 
     def list(self) -> list[dict]:
-        return [{"id": i["id"], "label": i["label"], "icon": i["icon"], "confirm": i["confirm"]} for i in self.items]
+        from controllers.power_guard import IRREVERSIBLE
+        return [{"id": i["id"], "label": i["label"], "icon": i["icon"], "confirm": i["confirm"],
+                 "countdown": i["action"] in IRREVERSIBLE} for i in self.items]
 
     def icon_sources(self) -> dict[str, tuple[str, Optional[str]]]:
         """항목 id → (아이콘 캐시 이름, 실행 파일 경로). 경로는 서버 안에서만 쓰고 화면에는 보내지 않는다."""
@@ -302,11 +306,18 @@ class QuickActions:
         it = next((i for i in self.items if i["id"] == item_id), None)
         if it is None:
             return {"ok": False, "status": 404, "error": "등록되지 않은 빠른 실행 항목"}
+        from controllers.power_guard import IRREVERSIBLE
         self.history.append((time.time(), it["id"]))
         if self.mock:
-            return {"ok": True, "status": 200, "id": it["id"], "mock": True}
+            out = {"ok": True, "status": 200, "id": it["id"], "mock": True}
+            if it["action"] in IRREVERSIBLE:   # 가짜 모드도 카운트다운 화면은 보이게(실행 함수는 부르지 않음)
+                out["countdown"] = self.countdown.start(it["label"], lambda: None)
+            return out
         if not IS_WINDOWS:
             return {"ok": False, "status": 503, "error": "Windows 전용"}
+        if it["action"] in IRREVERSIBLE:   # 바로 실행하지 않는다: 취소할 수 있게 몇 초 뒤에
+            return {"ok": True, "status": 200, "id": it["id"],
+                    "countdown": self.countdown.start(it["label"], BUILTINS[it["action"]][1])}
         try:
             BUILTINS[it["action"]][1]()
         except Exception as e:

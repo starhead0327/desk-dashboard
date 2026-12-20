@@ -469,6 +469,7 @@ function renderQuick(list) {
     let armTimer = null;
     const run = async () => {
       const r = await api("/api/quick/" + encodeURIComponent(q.id), {});
+      if (r.ok && r.data.countdown) { DDPower.watch(15000); return; }   // 전원 끄기 등: 바로 실행하지 않고 취소 창
       toast(r.ok ? `${q.label} 실행` + (r.data.mock ? " (MOCK)" : "") : (r.data.error || "실행 실패"), !r.ok);
     };
     b.onclick = () => {
