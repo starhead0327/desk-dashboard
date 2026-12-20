@@ -41,10 +41,12 @@ class _MessageBoxNotice:
 
     def show(self, label: str, seconds: float, on_cancel: Callable[[], None]):
         state = {"closing": False, "hwnd": None}
+        done = threading.Event()   # MessageBox가 돌아옴(창이 닫힘)
         title = f"{self.TITLE} · {label} 예정 {secrets.token_hex(2)}"   # 이번 창만 찾을 수 있게
         text = (f"{int(seconds)}초 뒤에 '{label}'을(를) 실행합니다.\n\n"
                 "취소하려면 [취소]를 누르세요(태블릿에서도 취소할 수 있습니다).\n[확인]은 이 창만 닫고 그대로 진행합니다.")
-        MB = 0x1 | 0x30 | 0x1000 | 0x10000 | 0x40000   # OKCANCEL | ICONWARNING | SYSTEMMODAL | SETFOREGROUND | TOPMOST
+        # OKCANCEL | ICONWARNING | DEFBUTTON2([취소]가 기본: 치던 Enter·Space가 [확인]을 누르지 않게) | SYSTEMMODAL | SETFOREGROUND | TOPMOST
+        MB = 0x1 | 0x30 | 0x100 | 0x1000 | 0x10000 | 0x40000
 
         def run():
             try:
@@ -52,6 +54,8 @@ class _MessageBoxNotice:
             except Exception as e:   # pragma: no cover - 창을 못 띄우면 태블릿 취소만
                 log.warning("확인 창을 띄우지 못했습니다: %s", e)
                 return
+            finally:
+                done.set()
             if r == 2 and not state["closing"]:   # IDCANCEL(사용자가 [취소]·X)
                 on_cancel()
 
@@ -66,9 +70,21 @@ class _MessageBoxNotice:
 
             def close(_) -> None:
                 state["closing"] = True
-                h = state["hwnd"] or self.u.FindWindowW("#32770", title)
-                if h:
-                    self.u.PostMessageW(h, 0x0010, 0, 0)   # WM_CLOSE
+
+                def post() -> None:   # 창이 아직 안 떴을 수 있다(막 걸자마자 취소): 잠깐 기다리며 찾는다
+                    deadline = time.monotonic() + 3.0
+                    while True:
+                        h = state["hwnd"] or self.u.FindWindowW("#32770", title)
+                        if h:
+                            self.u.PostMessageW(h, 0x0010, 0, 0)   # WM_CLOSE
+                            return
+                        if not done.is_set() and time.monotonic() < deadline:
+                            time.sleep(0.05)
+                            continue
+                        return
+
+                if not done.is_set():
+                    threading.Thread(target=post, name="power-notice-close", daemon=True).start()
 
         return Handle()
 
@@ -80,6 +96,7 @@ class PowerCountdown:
         self._p: Optional[dict] = None   # 걸려 있는 것: {id, label, until(monotonic), at(벽시계), ev, notice}
         self._last: Optional[dict] = None   # 마지막 결과 {label, result: done|cancelled|failed, by, at}
         self.history: list[tuple[float, str, str]] = []   # (시각, label, 결과) 시험용
+        self._closed = False   # 서버 종료 중: 새로 걸지 않는다
         if notice is None and not mock and sys.platform == "win32":
             try:
                 notice = _MessageBoxNotice()
@@ -90,6 +107,8 @@ class PowerCountdown:
     def start(self, label: str, fn: Callable[[], None]) -> dict:
         """seconds초 뒤에 fn을 실행하도록 건다. 이미 걸려 있으면 새로 걸지 않는다(started False)."""
         with self._lock:
+            if self._closed:
+                return {"started": False, "error": "서버를 끄는 중이라 실행하지 않습니다", **self._status_locked()}
             if self._p:
                 return {"started": False, **self._status_locked()}
             p = {"id": secrets.token_hex(4), "label": label, "until": time.monotonic() + self.seconds,
@@ -98,9 +117,18 @@ class PowerCountdown:
         log.warning("%s: %d초 뒤 실행 예정(취소 가능)", label, int(self.seconds))
         if self._notice:
             try:
-                p["notice"] = self._notice.show(label, self.seconds, lambda: self.cancel("pc_notice", p["id"]))
+                n = self._notice.show(label, self.seconds, lambda: self.cancel("pc_notice", p["id"]))
             except Exception as e:
                 log.warning("확인 창 실패: %s", e)
+                n = None
+            with self._lock:   # 창을 띄우는 사이 취소됐으면 cancel은 창을 못 봤다: 여기서 닫는다
+                p["notice"] = n
+                gone = p["ev"].is_set()
+            if n and gone:
+                try:
+                    n.close()
+                except Exception:
+                    pass
         threading.Thread(target=self._run, args=(p, fn), name="power-countdown", daemon=True).start()
         return {"started": True, **self.status()}
 
@@ -145,7 +173,7 @@ class PowerCountdown:
                 return False
             p["ev"].set()
             self._p = None
-        n = p["notice"]
+            n = p["notice"]   # 아직 None이면 start가 창을 띄운 뒤 닫는다
         if n and by != "pc_notice":
             try:
                 n.close()   # 태블릿에서 취소하면 PC 확인 창도 닫는다
@@ -154,6 +182,12 @@ class PowerCountdown:
         log.warning("%s 취소됨(%s)", p["label"], by)
         self._finish(p, "cancelled", by)
         return True
+
+    def close(self, by: str = "server") -> bool:
+        """서버 종료: 걸려 있던 것을 취소하고 이후로는 새로 걸지 않는다. 취소한 것이 있으면 True."""
+        with self._lock:
+            self._closed = True
+        return self.cancel(by)
 
     def _status_locked(self) -> dict:
         p = self._p

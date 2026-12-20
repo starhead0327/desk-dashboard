@@ -977,12 +977,77 @@ def test_show_kakao_command_restores_directly_when_server_off(monkeypatch, capsy
         def __init__(self, cfg, parked_path=None):
             seen["path"] = parked_path
 
-        def restore_all(self, how):
+        def recover(self, how):   # 기록 파일까지 읽어 되돌린다(restore_all만으로는 파일 속 최소화된 창을 모름)
             seen["how"] = how
             return {"ok": True, "restored": 1, "left": 0}
 
     monkeypatch.setattr(server, "_post_local", lambda port, path, timeout=15.0: None)
+    monkeypatch.setattr(server, "_port_listening", lambda port: False)
     monkeypatch.setattr(server, "KakaoService", K)
     assert server.show_kakao_windows({"kakao": {}, "data_dir": str(tmp_path)}, 8000) == 0
     assert seen == {"path": tmp_path / "kakao_parked.json", "how": "noact"}
     assert "서버 꺼짐" in capsys.readouterr().out
+
+
+def test_show_kakao_command_does_not_race_a_server_it_cannot_reach(monkeypatch, capsys):
+    """127.0.0.1로는 안 닿지만 그 포트를 누가 듣고 있으면(--host로 LAN 주소만 연 서버 등) 직접 건드리지 않는다."""
+    monkeypatch.setattr(server, "_post_local", lambda port, path, timeout=15.0: None)
+    monkeypatch.setattr(server, "_port_listening", lambda port: True)
+    monkeypatch.setattr(server, "KakaoService", lambda *a, **k: pytest.fail("서버와 같은 창을 동시에 건드림"))
+    assert server.show_kakao_windows({"kakao": {}}, 8000) == 1
+    assert "듣고 있어" in capsys.readouterr().out
+
+
+def test_offline_recover_reads_record_of_minimized_ghost(tmp_path, monkeypatch):
+    """서버가 숨긴 채 강제로 꺼지고 그 창이 최소화된 경우: 서버 없이 --show-kakao(recover)가 기록 파일을 읽어 스타일을 되돌린다.
+    기록을 덮어써 지우지 않는다(예전에는 restore_all만 불러 고아 창만으로 파일을 다시 썼다)."""
+    monkeypatch.setattr("collectors.kakao.time.sleep", lambda s: None)
+    s, fw = _svc(tmp_path)
+    s.shot(10)
+    assert _ghosted(fw, 10) and (tmp_path / "kakao_parked.json").exists()
+    fw.st[10]["iconic"], fw.st[10]["rect"] = True, [-32000, -32000, -31840, -31970]   # 강제 종료 뒤 최소화됨
+    s2 = KakaoService({}, win=fw, parked_path=tmp_path / "kakao_parked.json")   # start()를 부르지 않은 새 프로세스
+    s2._kakao_pids = lambda max_age=5.0: {7}
+    s2._ensure_watch = lambda: None
+    r = s2.recover("noact")
+    assert r == {"ok": True, "restored": 1, "left": 0}
+    assert fw.st[10]["ex"] == 0x110 and fw.st[10]["normal"] == [100, 100, 520, 820]
+    assert not (tmp_path / "kakao_parked.json").exists()
+
+
+def test_start_restores_minimized_orphan_ghost_without_record(tmp_path, monkeypatch):
+    """기록 파일 없이 숨김 스타일(투명도 0)이 남은 채 최소화된 창도 시작 때 되돌린다: 그대로 두면 복원했을 때 안 보이고 클릭이 통과한다."""
+    monkeypatch.setattr("collectors.kakao.time.sleep", lambda s: None)
+    fw = FakeWin()
+    fw.st[10]["ex"] = 0x110 | 0x80020          # 최소화 + 숨김 스타일
+    s = KakaoService({}, win=fw, parked_path=tmp_path / "kakao_parked.json")
+    s._kakao_pids = lambda max_age=5.0: {7}
+    s._ensure_watch = lambda: None
+    s.start()
+    assert fw.st[10]["iconic"] and fw.st[10]["ex"] == 0x110 and fw.st[10]["normal"] == [100, 100, 520, 820]
+    assert not s._parked
+
+
+def test_start_fixes_restore_position_of_minimized_offscreen_record(tmp_path, monkeypatch):
+    """예전 방식(화면 밖)으로 숨긴 뒤 최소화된 창: 기록을 버리지 않고 복원 위치를 원래 자리로 되돌린다."""
+    import json
+    monkeypatch.setattr("collectors.kakao.time.sleep", lambda s: None)
+    fw = FakeWin()
+    fw.st[10]["normal"] = [1940, 1100, 2360, 1820]   # 화면 밖 복원 위치가 남은 최소화된 창
+    (tmp_path / "kakao_parked.json").write_text(json.dumps({"10": {"flags": 0, "normal": [100, 100, 520, 820]}}), encoding="utf-8")
+    s = KakaoService({}, win=fw, parked_path=tmp_path / "kakao_parked.json")
+    s._kakao_pids = lambda max_age=5.0: {7}
+    s._ensure_watch = lambda: None
+    s.start()
+    assert fw.st[10]["iconic"] and fw.st[10]["normal"] == [100, 100, 520, 820] and not s._parked
+
+
+def test_no_rehiding_after_close(tmp_path, monkeypatch):
+    """종료 정리 중·뒤에 태블릿 요청이 와도 다시 숨기지 않는다(되돌린 창을 숨긴 채 꺼지지 않게)."""
+    monkeypatch.setattr("collectors.kakao.time.sleep", lambda s: None)
+    s, fw = _svc(tmp_path)
+    s.shot(10)
+    s.close()
+    s._cache.clear()
+    s.shot(10)
+    assert fw.st[10]["iconic"] and fw.st[10]["ex"] == 0x110 and 10 not in s._parked

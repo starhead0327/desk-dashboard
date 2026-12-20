@@ -156,12 +156,42 @@ def test_rotate_token_command_offline_writes_file_without_printing(tmp_path, mon
     monkeypatch.delenv("DASHBOARD_API_TOKEN", raising=False)
     p = _cfg_file(tmp_path, api_token="old")
     monkeypatch.setattr(server, "_post_local", lambda port, path, timeout=15.0: None)   # 서버 꺼짐
+    monkeypatch.setattr(server, "_port_listening", lambda port: False)
     assert server.rotate_token_command({"api_token": "old"}, p, 8000) == 0
     new = json.loads(p.read_text(encoding="utf-8"))["api_token"]
     out = capsys.readouterr().out
     assert new != "old" and new not in out and "태블릿 연결" in out
     saved = json.loads(p.read_text(encoding="utf-8"))
     assert saved["process"] == {"top_n": 5}                                       # 다른 설정은 그대로
+
+
+def test_rotate_token_command_refuses_when_port_busy_but_unreachable(tmp_path, monkeypatch, capsys):
+    """127.0.0.1로 안 닿는데 포트는 쓰이는 중(--host로 LAN 주소만 연 서버 등): 파일만 바꾸면 그 서버는 예전 토큰을 계속 받으므로 바꾸지 않는다."""
+    monkeypatch.delenv("DASHBOARD_API_TOKEN", raising=False)
+    p = _cfg_file(tmp_path, api_token="old")
+    monkeypatch.setattr(server, "_post_local", lambda port, path, timeout=15.0: None)
+    monkeypatch.setattr(server, "_port_listening", lambda port: True)
+    assert server.rotate_token_command({"api_token": "old"}, p, 8000) == 1
+    assert json.loads(p.read_text(encoding="utf-8"))["api_token"] == "old"
+    assert "바꾸지 않았습니다" in capsys.readouterr().out
+
+
+def test_post_local_tells_refused_from_timeout():
+    """연결 거부 = 서버 없음(None). 받아 놓고 답이 없으면 = 서버가 바쁨(오류): 이때 '서버 꺼짐' 경로로 가면 안 된다."""
+    import socket
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    free = s.getsockname()[1]
+    s.close()
+    assert server._post_local(free, "/x", timeout=1.0) is None   # Windows는 거부까지 2초쯤 걸려도 None
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)                 # 받기만 하고 답하지 않는 서버
+    try:
+        r = server._post_local(srv.getsockname()[1], "/x", timeout=0.5)
+        assert r is not None and r["ok"] is False and "답하지" in r["error"]
+    finally:
+        srv.close()
 
 
 def test_rotate_token_command_uses_running_server(monkeypatch, capsys, tmp_path):

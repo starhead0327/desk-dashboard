@@ -415,6 +415,7 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
         kakao.start()     # 최소화된 카톡 창을 화면 밖에 둘 때 쓰는 앞 창 감시
         log.info("desk-dashboard 시작 (mock=%s, lan_mode=%s)", mock, cfg.get("lan_mode"))
         yield
+        power.close("server")   # 맨 먼저: 정리가 몇 초 걸리는 사이 카운트다운이 끝나 전원이 꺼지지 않게(새로 걸리지도 않게)
         sampler.stop()
         widgets.stop()
         audio.close()
@@ -423,7 +424,6 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
         recorder.close()
         pen.close()
         kakao.close()     # 숨겨 둔 카톡 창을 원래 자리·스타일로 되돌려 다시 최소화
-        power.cancel("server")   # 서버가 꺼지면 걸려 있던 전원 끄기는 실행하지 않는다
 
     app = FastAPI(title="desk-dashboard", lifespan=lifespan)
     app.state.cfg, app.state.sampler, app.state.audio, app.state.ai, app.state.procs = cfg, sampler, audio, ai, procs
@@ -1107,7 +1107,8 @@ _EXIT_GUARD_REFS: list = []   # ctypes 콜백이 가비지 수집되지 않게
 
 def make_exit_guard(cleanup: Callable[[], Any], wait_s: float = 4.5):
     """(run_once, on_console)를 만든다. run_once는 cleanup을 한 번만 돌린다(atexit·콘솔 처리기가 겹쳐도).
-    on_console(ctrl)은 Windows 콘솔 처리기: 콘솔 닫기·로그오프·종료면 cleanup을 끝까지(최대 wait_s초) 돌리고 True.
+    on_console(ctrl)은 Windows 콘솔 처리기: 콘솔 닫기면 cleanup을 끝까지(최대 wait_s초) 돌리고 True.
+    로그오프·종료 이벤트도 받게 해 두었지만 user32를 쓰는 프로세스에는 Windows가 보내지 않는다(그때는 카톡도 함께 꺼진다).
     Ctrl+C·Ctrl+Break는 False(다음 처리기 → uvicorn의 정상 종료 → lifespan이 정리)."""
     lock = threading.Lock()
     done: list = []
@@ -1150,9 +1151,15 @@ def install_exit_guards(cleanup: Callable[[], Any]) -> None:
 
 
 def _post_local(port: int, path: str, timeout: float = 15.0) -> Optional[dict]:
-    """이 PC에서 돌고 있는 서버에 POST(localhost 전용 기능). 서버가 꺼져 있으면 None. 프록시는 쓰지 않는다."""
+    """이 PC에서 돌고 있는 서버에 POST(localhost 전용 기능). 서버가 꺼져 있으면 None. 프록시는 쓰지 않는다.
+    연결부터 따로 해 본다: 연결이 안 되면 서버 없음(None), 연결은 됐는데 답이 늦으면 서버가 바쁜 것(오류)."""
+    import socket
     import urllib.error
     import urllib.request
+    try:   # Windows는 닫힌 포트에도 2초쯤 다시 시도한 뒤 거부한다
+        socket.create_connection(("127.0.0.1", port), timeout=5.0).close()
+    except OSError:
+        return None
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=b"", method="POST")
     try:
@@ -1163,19 +1170,40 @@ def _post_local(port: int, path: str, timeout: float = 15.0) -> Optional[dict]:
             return {"ok": False, **json.loads(e.read() or b"{}")}
         except ValueError:
             return {"ok": False, "error": f"HTTP {e.code}"}
-    except (urllib.error.URLError, OSError, ValueError):
-        return None
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        reason = getattr(e, "reason", e)
+        if isinstance(reason, ConnectionRefusedError):
+            return None   # 방금 꺼졌다
+        return {"ok": False, "error": f"서버가 {int(timeout)}초 안에 답하지 않았습니다 · 잠시 후 다시 실행하세요"
+                if isinstance(reason, TimeoutError) else f"서버에 보내지 못했습니다: {reason}"}
+
+
+def _port_listening(port: int) -> bool:
+    """이 PC의 어느 주소에서든 port를 듣고 있는 프로그램이 있는지(--host로 LAN IP만 연 서버 포함)."""
+    try:
+        import psutil
+        return any(c.status == psutil.CONN_LISTEN and c.laddr and c.laddr.port == port
+                   for c in psutil.net_connections(kind="tcp"))
+    except Exception:
+        return False
+
+
+_BUSY_PORT = ("포트 {port}에서 다른 프로그램(또는 --host로 LAN 주소만 연 서버)이 듣고 있어 이 PC(127.0.0.1)에서 닿지 않습니다. "
+              "이 명령에 서버와 같은 --port를 주었는지 확인하고, --host로 LAN 주소만 열었다면 서버를 기본 주소로 다시 켠 뒤 실행하세요.")
 
 
 def show_kakao_windows(cfg: dict, port: int) -> int:
     """'모든 카톡 창 보이기' 명령: 서버가 켜져 있으면 서버에 맡기고(감시가 다시 숨기지 않게), 꺼져 있으면 직접 되돌린다."""
     r = _post_local(port, "/api/kakao/restore")
     via, later = "실행 중인 서버", "카톡이 다시 응답하면 서버가 되돌립니다"
+    if r is None and _port_listening(port):
+        print("카톡 창을 되돌리지 않았습니다: " + _BUSY_PORT.format(port=port), flush=True)
+        return 1   # 실행 중인 서버와 이 명령이 같은 창·기록 파일을 동시에 건드리지 않게
     if r is None:
         via, later = "이 명령(서버 꺼짐)", "카톡이 응답할 때 이 명령을 다시 실행하거나 서버를 켜면 되돌립니다"
         data_dir = resolve_data_dir(cfg.get("data_dir"), BASE_DIR)
         k = KakaoService(cfg.get("kakao") or {}, parked_path=data_dir / "kakao_parked.json")
-        r = k.restore_all("noact")
+        r = k.recover("noact")   # 기록 파일의 창(최소화된 채 숨김 스타일이 남은 창 포함)과 기록 없는 숨긴 창
     if not r.get("ok") and "left" not in r:
         print(f"카톡 창을 되돌리지 못했습니다: {r.get('error') or '알 수 없는 오류'}", flush=True)
         return 1
@@ -1189,6 +1217,9 @@ def rotate_token_command(cfg: dict, config_path: Path, port: int) -> int:
     새 토큰 값은 화면에 출력하지 않는다."""
     import lan
     r = _post_local(port, "/api/token/rotate")
+    if r is None and _port_listening(port):
+        print("토큰을 바꾸지 않았습니다: " + _BUSY_PORT.format(port=port), flush=True)
+        return 1   # 파일만 바꾸면 실행 중인 서버는 예전 토큰을 계속 받아 준다
     if r is None:
         try:
             _, saved = lan.rotate_api_token(cfg, config_path)
@@ -1261,7 +1292,10 @@ def main():
     host = args.host or (cfg["lan_host"] if cfg.get("lan_mode") else cfg["host"])
     port = args.port or int(cfg["port"])
     app = create_app(cfg)
-    install_exit_guards(app.state.kakao.close)   # 콘솔 닫기·예외 종료에도 숨긴 카톡 창을 되돌린다(Ctrl+C는 lifespan이)
+    def _exit_cleanup() -> None:   # 콘솔 닫기·예외 종료(Ctrl+C는 lifespan이): 걸린 전원 끄기를 먼저 취소, 그다음 숨긴 카톡 창
+        app.state.power.close("server")
+        app.state.kakao.close()
+    install_exit_guards(_exit_cleanup)
 
     import uvicorn
     print(lan.startup_banner(host, port, cfg, config_path, bool(new_token),

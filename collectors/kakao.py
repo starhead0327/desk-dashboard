@@ -1107,8 +1107,8 @@ class KakaoService:
             if h in self._parked or h in self._returning_now():
                 return
             w = self._win
-            if home is None and not w.u.IsIconic(h) and w.is_ghost(h):
-                pl = w.placement(h)   # 투명하게 숨긴 창은 이미 제자리에 있다: 스타일만 원래대로 되돌리면 된다
+            if home is None and w.is_ghost(h):
+                pl = w.placement(h)   # 투명하게 숨긴 창은 이미 제자리에 있다(최소화돼 있어도): 스타일만 원래대로 되돌리면 된다
                 home = {**pl, "ex": w.exstyle(h) & ~GHOST_BITS} if pl else None
             home = home or self._home(h)
             if not home:
@@ -1136,7 +1136,11 @@ class KakaoService:
         (SetWindowPlacement는 화면 밖 위치를 화면 안으로 당기므로). 키보드가 그 창에 있으면 숨기지 않는다: 입력이 보이지 않는 창으로 갈 수 있다.
         숨긴 직후 그 창이 앞 창이 되면(카톡이 복원하면서 초점을 가져간 경우) 감시가 PC 화면에 띄우지 않고 다시 최소화한다."""
         w = self._win
+        if self._watch_stop.is_set():
+            return "서버를 끄는 중이라 숨기지 않습니다"   # 종료 정리가 되돌린 창을 다시 숨긴 채 꺼지지 않게
         with self._move_lock(h):
+            if self._watch_stop.is_set():
+                return "서버를 끄는 중이라 숨기지 않습니다"
             now = time.monotonic()
             if now < self._park_fail.get(h, 0.0):
                 return "최소화된 창을 화면 밖으로 옮기지 못했습니다 · 잠시 후 다시"
@@ -1348,8 +1352,8 @@ class KakaoService:
         self._watch_thread.start()
 
     def _orphans(self) -> list[int]:
-        """기록 없이 숨김 상태로 남은 카톡 채팅창(최소화 아님): 투명하게 숨긴 채(층 창 + 마우스 통과 + 투명도 0)이거나
-        모든 모니터 바깥. 서버가 강제로 꺼졌거나 기록 파일이 지워진 경우. 다른 프로그램 창은 보지 않는다."""
+        """기록 없이 숨김 상태로 남은 카톡 채팅창: 투명하게 숨긴 채(층 창 + 마우스 통과 + 투명도 0, 최소화돼 있어도)이거나
+        최소화되지 않은 채 모든 모니터 바깥. 서버가 강제로 꺼졌거나 기록 파일이 지워진 경우. 다른 프로그램 창은 보지 않는다."""
         w = self._win
         pids = self._kakao_pids(max_age=0)
         out = []
@@ -1359,9 +1363,11 @@ class KakaoService:
             try:
                 if h in self._parked or w.pid(h) not in pids or w.cls(h) != CHAT_CLASS or not w.u.IsWindowVisible(h):
                     continue
-                if w.u.IsIconic(h) or not w.has_child_class(h, INPUT_CLASS):
+                if not w.has_child_class(h, INPUT_CLASS):
                     continue
-                if (w.is_ghost(h) and w.alpha(h) == 0) or self._offscreen(h):
+                if w.is_ghost(h) and w.alpha(h) == 0:
+                    out.append(h)   # 최소화돼 있어도: 그대로 두면 작업 표시줄에서 복원했을 때 안 보이고 클릭이 통과하는 창
+                elif not w.u.IsIconic(h) and self._offscreen(h):
                     out.append(h)
             except Exception:
                 continue
@@ -1395,24 +1401,34 @@ class KakaoService:
         태블릿이 그 방을 다시 보면 그때 새로 숨긴다. 응답하지 않아 못 되돌린 창은 설정과 상관없이 감시가 다시 시도한다."""
         if self.mock or not self._win:
             return
-        w = self._win
+        self.recover("min")
+        if self.keep_visible or self._parked:
+            self._ensure_watch()
+
+    def _reclaim_records(self) -> None:
+        """기록 파일의 창 가운데 아직 카톡 채팅창인 것을 다시 맡는다(최소화된 창도: 숨김 스타일이나 화면 밖 복원 위치가 남아 있을 수 있음).
+        더는 없는 창은 파일에서 지운다. 이미 맡고 있는 창의 기록은 덮어쓰지 않는다."""
         for h, pl in self._load_parked().items():
             try:
                 if not self._still_kakao(h):
                     continue
-                if w.u.IsIconic(h) and not ("ex" in pl and w.is_ghost(h)):
-                    continue   # 이미 원래대로 최소화된 창: 되돌릴 것이 없다
                 with self._park_lock:
+                    if h in self._parked:
+                        continue
                     self._parked[h] = pl
                     self._parked_at[h] = 0.0
                     self._parked_seen[h] = 0.0
             except Exception:
                 continue
         with self._park_lock:
-            self._save_parked()   # 더는 없는 창은 파일에서 지운다
-        self.restore_all("min")
-        if self.keep_visible or self._parked:
-            self._ensure_watch()
+            self._save_parked()
+
+    def recover(self, how: str = "min") -> dict:
+        """지난번에 숨겨 둔 채 꺼졌던 창(기록이 있든 없든)을 모두 원래대로. 서버 시작과, 서버가 꺼져 있을 때의 --show-kakao."""
+        if self.mock or not self._win:
+            return {"ok": True, "restored": 0, "left": 0}
+        self._reclaim_records()
+        return self.restore_all(how)
 
     def close(self) -> None:
         """서버 종료(정상 종료·Ctrl+C·콘솔 닫기·종료 처리기): 숨겨 둔 창을 다시 최소화하고 원래 자리·스타일로 되돌린다.

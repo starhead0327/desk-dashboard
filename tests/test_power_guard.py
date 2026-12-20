@@ -208,3 +208,79 @@ def test_api_deck_button_reports_countdown_flag():
         r = c.post(f"/api/deck/run/{b['id']}").json()
         assert r["countdown"]["pending"] and c.get("/api/power").json()["pending"]
         assert c.post("/api/power/cancel").status_code == 200
+
+
+# ---------------- 리뷰 뒤 보강 ----------------
+def test_close_cancels_and_blocks_new_ones():
+    pc, n = _pc(0.3)
+    ran = []
+    assert pc.start("전원 끄기", lambda: ran.append(1))["started"]
+    assert pc.close("server")
+    r = pc.start("전원 끄기", lambda: ran.append(2))      # 종료 중에 들어온 요청
+    assert not r["started"] and not r["pending"] and "끄는 중" in r["error"]
+    time.sleep(0.5)
+    assert ran == [] and pc.status()["last"]["by"] == "server" and n.closed == 1
+
+
+def test_cancel_while_notice_is_opening_still_closes_it():
+    """PC 확인 창을 띄우는 사이 취소가 들어와도 창이 남지 않는다(cancel이 아직 창을 모를 때)."""
+    pc_box = {}
+
+    class SlowNotice(FakeNotice):
+        def show(self, label, seconds, on_cancel):
+            assert pc_box["pc"].cancel("server")            # 창을 만드는 도중 취소
+            return super().show(label, seconds, on_cancel)
+
+    n = SlowNotice()
+    pc = PowerCountdown(seconds=0.3, notice=n)
+    pc_box["pc"] = pc
+    ran = []
+    pc.start("전원 끄기", lambda: ran.append(1))
+    time.sleep(0.5)
+    assert n.closed == 1 and ran == [] and not pc.status()["pending"]
+
+
+def test_shutdown_cancels_before_slow_cleanup():
+    """서버 종료 정리(카톡 창 되돌리기 등)가 몇 초 걸려도 그 전에 취소된다."""
+    app = _lan_app()
+    seen = {}
+    with TestClient(app, base_url="http://127.0.0.1:8000", client=LOCAL) as c:
+        assert c.post("/api/quick/off").json()["countdown"]["pending"]
+        orig = app.state.kakao.close
+        app.state.kakao.close = lambda: (seen.setdefault("pending", app.state.power.status()["pending"]), orig())
+    assert seen == {"pending": False} and app.state.power.status()["last"]["by"] == "server"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows MessageBox")
+def test_pc_notice_defaults_to_cancel_and_closes_even_before_it_appears():
+    """확인 창의 기본 버튼은 [취소](치던 Enter가 [확인]을 누르지 않게). 창이 뜨기 전에 닫으라고 해도 뜨면 닫는다. 진짜 창은 띄우지 않는다."""
+    from controllers.power_guard import _MessageBoxNotice
+    posted, flags, gone = [], [], threading.Event()
+    finds = {"n": 0}
+
+    class U:
+        def MessageBoxW(self, h, text, title, f):
+            flags.append(f)
+            gone.wait(3)
+            return 2
+
+        def FindWindowW(self, cls, title):
+            finds["n"] += 1
+            return 555 if finds["n"] >= 4 else 0           # 처음 몇 번은 아직 창이 없음
+
+        def PostMessageW(self, h, msg, w, l):
+            posted.append((h, msg))
+            gone.set()
+
+        def SetWindowTextW(self, h, t):
+            pass
+
+    nb = object.__new__(_MessageBoxNotice)
+    nb.u = U()
+    cancelled = []
+    h = nb.show("전원 끄기", 10, lambda: cancelled.append(1))
+    h.close()
+    assert _wait(lambda: posted == [(555, 0x0010)])
+    assert flags and flags[0] & 0x300 == 0x100          # MB_DEFBUTTON2
+    time.sleep(0.1)
+    assert cancelled == []                              # 우리가 닫은 것은 사용자 취소로 세지 않는다
