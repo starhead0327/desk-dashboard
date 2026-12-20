@@ -1098,3 +1098,20 @@ def test_shot_api_passes_fit(cfg, monkeypatch):
         assert seen["fit"] == (384, 400)
         c.get("/api/kakao/shot/5?w=800")
         assert seen["fit"] is None
+
+
+def test_real_win_rect_is_measured_dpi_aware():
+    """창 크기는 캡처·대화 목록 위치와 같은 기준(DPI 인식, 실제 픽셀)으로 잰다: 배율 150% 화면에서 창 크기 맞추기가 어긋나지 않게."""
+    u = _RawU()
+    w = _raw_win(u)
+    ctx = []
+    w.set_dpi = lambda c: ctx.append(getattr(c, "value", c)) or 1
+
+    def GetWindowRect(h, pr):
+        assert ctx and ctx[-1] % 2 ** 64 == 2 ** 64 - 4   # 재는 동안 PER_MONITOR_AWARE_V2(-4)
+        r = pr._obj
+        r.left, r.top, r.right, r.bottom = 100, 50, 1240, 1760   # 실제 픽셀(150%면 논리 760×1140)
+        return 1
+    u.GetWindowRect = GetWindowRect
+    assert w.rect(9) == (1140, 1710)
+    assert ctx[-1] == 1                                   # 원래 문맥으로 되돌림

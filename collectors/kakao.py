@@ -260,8 +260,10 @@ class _Win:
         return out
 
     def rect(self, h) -> tuple[int, int]:
+        """창 크기(실제 픽셀). 화면 배율이 100%가 아니어도 캡처·대화 목록 위치·창 옮기기와 같은 기준이 되게 늘 DPI 인식 상태로 잰다."""
         r = self.wt.RECT()
-        self.u.GetWindowRect(h, self.ct.byref(r))
+        with self.aware():
+            self.u.GetWindowRect(h, self.ct.byref(r))
         return r.right - r.left, r.bottom - r.top
 
     def content_box(self, h) -> Optional[tuple[int, int, int, int]]:

@@ -102,7 +102,10 @@
   const panOf = (i) => (isNum(S.pan[i]) ? S.pan[i] : 0.5);
   function zoomOf(i, view, img) {   // 그림 폭 / 칸 폭(1보다 크면 좌우가 잘려 끌어서 봄, 작으면 가운데)
     const pw = picW(i, img); if (!pw || !view.clientWidth) return 1;
-    return (pw * scaleOf()) / view.clientWidth;
+    const z = (pw * scaleOf()) / view.clientWidth;
+    // '보통'에서는 좌우를 자르지 않는다: 카톡 창이 더 좁아지지 않거나(카톡 최소 폭) PC에 넓게 띄운 창이면 칸 폭에 맞춰 줄여 그린다.
+    // '크게·아주 크게'를 고르면 그 배율을 지키고 잘린 좌우는 끌어서 본다
+    return S.zoom > 1 ? z : Math.min(z, 1);
   }
   function applyZoom(i) {
     const view = $("kkView" + i); if (!view) return;
