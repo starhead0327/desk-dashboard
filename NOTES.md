@@ -367,7 +367,7 @@ Claude Code hook → 대시보드는 127.0.0.1 안에서만 오간다. 활동 �
 
 ### 10-7. 구글 실제 계정 연결 (2026-12-18)
 
-- Google Cloud 프로젝트 `desk-dashboard`(ID `<프로젝트 ID>`)를 만들고 Calendar API·Tasks API를 켰다.
+- Google Cloud 프로젝트 `desk-dashboard`(ID는 각자 다름)를 만들고 Calendar API·Tasks API를 켰다.
 - Google Auth Platform: 대상 외부(External), 게시 상태 **테스트**, 테스트 사용자는 본인 계정 1명.
   프로덕션 게시는 브랜딩에 소유 도메인의 홈페이지·개인정보처리방침 주소가 필요해 보류했다. 따라서 **7일마다 `python server.py --google-login` 재로그인**이 필요하다.
 - OAuth 클라이언트(데스크톱 앱) `desk-dashboard`의 JSON을 `secrets/credentials.json`으로 저장(git 제외 확인), 다운로드 폴더 원본은 이동으로 남기지 않음.
