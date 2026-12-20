@@ -55,7 +55,7 @@
       {"slot": 9, "label": "녹화 시작/중지", "color": "green", "icon": "⏺", "steps": [{"type": "keys", "keys": "win+alt+r"}]},
       {"slot": 10, "label": "게임 스크린샷", "color": "green", "icon": "📸", "steps": [{"type": "keys", "keys": "win+alt+printscreen"}]},
       {"slot": 14, "label": "잘 준비", "color": "red", "icon": "🌙", "steps": [
-        {"type": "keys", "keys": "mediastop"}, {"type": "wait", "ms": 300}, {"type": "action", "action": "monitor_off"}]}
+        {"type": "keys", "keys": "mediastop"}, {"type": "wait", "ms": 300}, {"type": "action", "action": "power_off"}]}
     ]},
     {"name": "작업", "buttons": [
       {"slot": 0, "label": "작업 시작", "color": "orange", "icon": "🚀", "steps": [

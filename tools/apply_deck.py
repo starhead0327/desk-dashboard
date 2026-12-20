@@ -13,10 +13,12 @@ from __future__ import annotations
 
 import argparse
 import copy
+import http.client
 import json
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -76,16 +78,22 @@ def _call(base: str, method: str, path: str, body: dict | None = None) -> tuple[
     """(상태 코드, JSON). 서버에 닿지 못하면 (0, {"error": …})."""
     data = json.dumps(body).encode("utf-8") if body is not None else None
     req = urllib.request.Request(base + path, data=data, method=method, headers={"Content-Type": "application/json"})
-    try:
-        with _OPENER.open(req, timeout=15) as r:
-            return r.status, json.loads(r.read() or b"{}")
-    except urllib.error.HTTPError as e:
+    for attempt in range(3):   # 이 PC 서버가 가끔 연결을 끊는다(같은 요청을 다시 보내도 결과가 같은 요청만 씀)
         try:
-            return e.code, json.loads(e.read() or b"{}")
-        except ValueError:
-            return e.code, {}
-    except (urllib.error.URLError, OSError, ValueError):
-        return 0, {"error": f"서버에 연결하지 못했습니다({base}). 서버가 켜져 있는지 확인하세요."}
+            with _OPENER.open(req, timeout=15) as r:
+                return r.status, json.loads(r.read() or b"{}")
+        except (ConnectionResetError, http.client.RemoteDisconnected):
+            if attempt == 2:
+                break
+            time.sleep(0.3)
+        except urllib.error.HTTPError as e:
+            try:
+                return e.code, json.loads(e.read() or b"{}")
+            except ValueError:
+                return e.code, {}
+        except (urllib.error.URLError, OSError, ValueError):
+            break
+    return 0, {"error": f"서버에 연결하지 못했습니다({base}). 서버가 켜져 있는지 확인하세요."}
 
 
 def _save(base: str, pages: list[dict]) -> int:
