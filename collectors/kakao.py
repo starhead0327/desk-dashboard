@@ -114,6 +114,20 @@ def downscale_rgb(width: int, height: int, rgb: bytes, max_w: int) -> tuple[int,
     return nw, nh, b"".join(rows)
 
 
+# ---------------- 태블릿 누르기 → 창 좌표 ----------------
+def tap_point(u: float, v: float, box: tuple[int, int, int, int]) -> tuple[int, int]:
+    """보낸 그림(창 안 box = x0, y0, x1, y1, 실제 픽셀) 위 (u, v)(0–1) → 창 왼쪽 위 기준 픽셀. 오른쪽·아래 끝은 그림 안 마지막 픽셀."""
+    x0, y0, x1, y1 = box
+    return x0 + min(int(u * (x1 - x0)), x1 - x0 - 1), y0 + min(int(v * (y1 - y0)), y1 - y0 - 1)
+
+
+def in_box(box: Optional[tuple[int, int, int, int]], x: int, y: int) -> bool:
+    return bool(box) and box[0] <= x < box[2] and box[1] <= y < box[3]
+
+
+CLICK_OUTSIDE = "대화 목록 안만 누를 수 있습니다 · 입력칸·전송·파일·통화 버튼은 PC에서 눌러 주세요"
+
+
 # ---------------- Win32 ----------------
 class _Win:
     def __init__(self) -> None:
@@ -299,9 +313,13 @@ class _Win:
                 self.g.SelectObject(mdc, prev)
                 if self.g.GetDIBits(mdc, bmp, 0, hgt, buf, ct.byref(bih), 0) != hgt:
                     return None
-                box = self.content_box(h) if content_only else None   # 같은 DPI 문맥에서 재야 좌표가 맞다
+                lst_box = self.content_box(h) if content_only else None   # 같은 DPI 문맥에서 재야 좌표가 맞다
+                box = lst_box
                 if box and with_input:
                     box = (0, box[1], w, hgt)   # 방 이름 줄만 빼고 입력칸까지(키보드 연결 중 친 글자가 보이게)
+                # 태블릿 누르기를 받는 곳: 대화 목록만(입력칸·전송·파일·통화 버튼 등은 그림에 보여도 누르지 않음)
+                self.last_list = (max(0, lst_box[0]), max(0, lst_box[1]), min(w, lst_box[2]), min(hgt, lst_box[3])) \
+                    if lst_box else None
                 out = crop_bgra(w, hgt, buf.raw, box) if box else (w, hgt, buf.raw)
                 if box and (out[0], out[1]) != (w, hgt):
                     x0, y0 = max(0, min(box[0], w)), max(0, min(box[1], hgt))
@@ -572,6 +590,7 @@ class KakaoService:
         self._returning: dict[int, float] = {}   # 막 원래 자리로 보낸 창(비동기로 옮겨지는 중)
         self.allow_control = bool(cfg.get("allow_control", True))   # 태블릿에서 누르기·스크롤·PC 키보드 연결
         self._geom: dict[int, tuple[int, int, int, int]] = {}      # 창 → 마지막 그림이 창 안 어디였는지(x0, y0, x1, y1)
+        self._list_box: dict[int, Optional[tuple]] = {}            # 창 → 대화 목록 위치(누르기는 이 안만 받는다)
         self._wheel_carry: dict[int, float] = {}                   # 창 → 휠을 줄 수로 바꾸고 남은 소수(4.5줄씩이라 두 칸에 9줄)
         self._kb: Optional[int] = None        # PC 키보드를 연결한 창
         self._kb_prev = 0                     # 연결 전 앞 창(끊을 때 돌려줌)
@@ -778,6 +797,7 @@ class KakaoService:
                     if not got:
                         return {"status": "error", "error": "화면을 그리지 못했습니다"}
                     self._geom[h] = getattr(self._win, "last_box", (0, 0, got[0], got[1]))
+                    self._list_box[h] = getattr(self._win, "last_list", None)   # 대화 목록을 못 찾았으면 누르기를 받지 않는다
                     w, hgt, bgra = got
                     rgb = bgra_to_rgb(bgra)
                 sig = zlib.crc32(rgb) & 0x7FFFFFFF
@@ -907,10 +927,12 @@ class KakaoService:
             # 누른 기기가 보던 그림과 지금 그림의 위치가 다름(키보드 연결로 입력칸이 붙었거나 창 크기가 바뀜): 엉뚱한 곳을 누르지 않게
             return {"ok": False, "error": "화면이 바뀌었습니다 · 새 화면에서 다시 눌러 주세요", "stale": True}
         w = self._win
-        x0, y0, x1, y1 = g
+        px, py = tap_point(u, v, g)
+        if kind == "click" and not in_box(self._list_box.get(h), px, py):
+            # 키보드 연결 중에는 그림에 입력칸·버튼까지 보이지만 누르기는 대화 목록 안만(실수로 전송·통화가 눌리지 않게)
+            return {"ok": False, "error": CLICK_OUTSIDE, "outside": True}
         l, t, r, b = w.screen_rect(h)
-        sx = l + x0 + min(int(u * (x1 - x0)), x1 - x0 - 1)
-        sy = t + y0 + min(int(v * (y1 - y0)), y1 - y0 - 1)
+        sx, sy = l + px, t + py
         if kind == "wheel":
             lst = w.child(h, LIST_CLASS)
             if lst:   # 휠 메시지는 투명하게 숨긴 창에서 무시되므로 대화 목록에 스크롤 메시지로(보이는 창도 같은 방식)
@@ -921,7 +943,10 @@ class KakaoService:
             else:
                 ok = w.post_wheel(w.child_at(h, sx, sy), sx, sy, notches or 1)
         else:
-            ok = w.post_click(w.child_at(h, sx, sy), sx, sy)
+            lst, target = w.child(h, LIST_CLASS), w.child_at(h, sx, sy)
+            if not lst or not (int(target) == int(lst) or w.u.IsChild(lst, target)):
+                return {"ok": False, "error": CLICK_OUTSIDE, "outside": True}   # 그 자리 창이 대화 목록(또는 그 안)이 아님
+            ok = w.post_click(target, sx, sy)
         with self._park_lock:
             if h in self._parked:
                 self._parked_seen[h] = time.monotonic()

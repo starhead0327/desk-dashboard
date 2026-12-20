@@ -133,6 +133,9 @@ class _U:
     def IsHungAppWindow(self, h):
         return self.fw.st.get(h, {}).get("hung", False)
 
+    def IsChild(self, parent, c):   # 가짜 창 번호: 자식은 부모 번호 뒤에 두 자리를 붙인 것(2001 → 200101)
+        return c // 100 == parent
+
     def ShowWindow(self, h, cmd):
         self.fw.calls.append(("show", h, cmd))
         if cmd == 4:
@@ -263,7 +266,8 @@ class FakeWin:
     def capture(self, h, content_only=True, with_input=False):
         assert self.st[h]["kakao"] and not self.st[h]["iconic"]   # 카톡 창만, 최소화 아닌 상태에서만 그린다
         self.with_input = with_input
-        self.last_box = (10, 90, 410, 820 if with_input else 700)   # 대화 목록(키보드 연결 중엔 입력칸까지)
+        self.last_box = (0, 90, 420, 820) if with_input else (10, 90, 410, 700)   # 대화 목록(키보드 연결 중엔 창 폭 전체 + 입력칸까지)
+        self.last_list = (10, 90, 410, 700)                                         # 누르기를 받는 대화 목록
         return 4, 4, b"\x10\x20\x30\xff" * 16
 
     # 태블릿 조작

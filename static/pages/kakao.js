@@ -106,15 +106,9 @@
     img.style.left = zoomed ? -(S.zoom - 1) * panOf(i) * 100 + "%" : "";
   }
   // 그림 위 화면 좌표 → 그림 안 (u, v)(0–1). 창 전체 보기(object-fit: contain)는 실제 그려진 부분 기준. 그림 밖이면 null
-  function uvOf(i, x, y) {
+  function uvOf(i, x, y) {   // 계산은 kakao_geom.js(node로 시험)
     const img = $("kkView" + i)?.querySelector("img"); if (!img || !img.naturalWidth) return null;
-    let r = img.getBoundingClientRect();
-    if (S.fit[i]) {
-      const k = Math.min(r.width / img.naturalWidth, r.height / img.naturalHeight), w = img.naturalWidth * k, h = img.naturalHeight * k;
-      r = { left: r.left + (r.width - w) / 2, top: r.top + (r.height - h) / 2, width: w, height: h };
-    }
-    const u = (x - r.left) / r.width, v = (y - r.top) / r.height;
-    return u >= 0 && u <= 1 && v >= 0 && v <= 1 ? { u, v } : null;
+    return KakaoGeom.uvIn(img.getBoundingClientRect(), img.naturalWidth, img.naturalHeight, !!S.fit[i], x, y);
   }
   // 조작 중인 칸(조작 모드·키보드 연결·방금 누름)은 HOT_MS마다, 나머지는 FULL_MS마다 화면을 받는다
   const hot = (i) => !!S.ctl[i] || !!winOf(S.slots[i])?.keyboard || Date.now() < (S.hotUntil[i] || 0);
