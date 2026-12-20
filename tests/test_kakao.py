@@ -1092,10 +1092,10 @@ def test_fit_never_resizes_window_visible_on_pc(tmp_path, monkeypatch):
 def test_shot_api_passes_fit(cfg, monkeypatch):
     app = server.create_app(cfg)
     seen = {}
-    monkeypatch.setattr(app.state.kakao, "shot", lambda wid, max_w=0, since=None, fit=None: seen.update(fit=fit) or {"status": "gone"})
+    monkeypatch.setattr(app.state.kakao, "shot", lambda wid, max_w=0, since=None, fit=None, viewer="": seen.update(fit=fit, viewer=viewer) or {"status": "gone"})
     with TestClient(app) as c:
-        c.get("/api/kakao/shot/5?w=800&fw=384&fh=400")
-        assert seen["fit"] == (384, 400)
+        c.get("/api/kakao/shot/5?w=800&fw=384&fh=400&v=tab1")
+        assert seen["fit"] == (384, 400) and seen["viewer"].endswith("/tab1")
         c.get("/api/kakao/shot/5?w=800")
         assert seen["fit"] is None
 
@@ -1115,3 +1115,24 @@ def test_real_win_rect_is_measured_dpi_aware():
     u.GetWindowRect = GetWindowRect
     assert w.rect(9) == (1140, 1710)
     assert ctx[-1] == 1                                   # 원래 문맥으로 되돌림
+
+
+def test_two_viewers_do_not_fight_over_window_size(tmp_path, monkeypatch):
+    """같은 숨긴 방을 두 기기가 보면 먼저 보던 기기 칸에 맞춘다. 그 기기가 15초 쉬면 다음 기기로."""
+    monkeypatch.setattr("collectors.kakao.time.sleep", lambda s: None)
+    clock = [1000.0]
+    monkeypatch.setattr("collectors.kakao.time.monotonic", lambda: clock[0])
+    s, fw = _svc(tmp_path)
+    s.shot(10)
+    s._cache.clear()
+    s.shot(10, fit=(300, 300), viewer="tablet")
+    size = fw.st[10]["rect"][:]
+    for dt in (2, 4, 6):
+        clock[0] += dt
+        s._cache.clear()
+        s.shot(10, fit=(600, 700), viewer="pc")          # 다른 기기: 크기를 바꾸지 않는다
+        assert fw.st[10]["rect"] == size
+    clock[0] += 16
+    s._cache.clear()
+    s.shot(10, fit=(600, 700), viewer="pc")              # 먼저 보던 기기가 쉬면 넘겨받는다
+    assert fw.st[10]["rect"] != size

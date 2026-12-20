@@ -689,12 +689,13 @@ def create_app(cfg: Optional[dict] = None) -> FastAPI:
         return {"ok": True, **r, "recent": kakao.recent()}
 
     @app.get("/api/kakao/shot/{wid}")
-    def kakao_shot(wid: int, w: int = Query(0, ge=0, le=2400), since: Optional[int] = Query(None, ge=0),
-                   fw: int = Query(0, ge=0, le=4000), fh: int = Query(0, ge=0, le=4000)):
+    def kakao_shot(request: Request, wid: int, w: int = Query(0, ge=0, le=2400), since: Optional[int] = Query(None, ge=0),
+                   fw: int = Query(0, ge=0, le=4000), fh: int = Query(0, ge=0, le=4000), v: str = Query("", max_length=16)):
         """채팅창 하나의 화면(PNG). since가 지금 화면 서명과 같으면 204(그림 없음). 저장·캐시하지 않는다."""
         if not 0 < wid < 2 ** 63:   # 창 번호 범위 밖(ctypes 변환 오류 방지)
             return JSONResponse({"ok": False, "status": "gone", "error": "창이 닫혔습니다"}, status_code=404)
-        r = kakao.shot(wid, max_w=w, since=since, fit=(fw, fh) if fw and fh else None)   # fw·fh: 칸에 맞는 대화 목록 크기(숨긴 창만)
+        viewer = f"{request.client.host if request.client else ''}/{v}"   # 기기(같은 기기의 탭은 v로 구분)
+        r = kakao.shot(wid, max_w=w, since=since, fit=(fw, fh) if fw and fh else None, viewer=viewer)   # fw·fh: 칸에 맞는 대화 목록 크기(숨긴 창만)
         st = r.get("status")
         hdr = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
         if st == "ok":

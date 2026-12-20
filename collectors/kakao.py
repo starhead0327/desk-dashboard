@@ -59,6 +59,7 @@ NARROW_MIN_W = 320       # 숨긴 창을 칸에 맞춰 좁힐 때 이보다 좁�
 FIT_MIN_H = 300          # 칸에 맞춰 창 높이를 바꿀 때 최소
 FIT_EXTRA_W, FIT_EXTRA_H = 24, 200   # 대화 목록 밖(테두리·방 이름 줄·입력칸) 어림값: 한 번 찍으면 실제 값으로
 FIT_SLACK = 6            # 이만큼 차이는 크기를 다시 바꾸지 않는다(크기가 오락가락하지 않게)
+FIT_HOLD_S = 15.0        # 다른 기기가 같은 방을 보고 있으면 그 기기가 이만큼 쉬기 전에는 창 크기를 바꾸지 않는다
 
 
 # ---------------- PNG (표준 라이브러리만) ----------------
@@ -597,6 +598,7 @@ class KakaoService:
         self.allow_control = bool(cfg.get("allow_control", True))   # 태블릿에서 누르기·스크롤·PC 키보드 연결
         self._geom: dict[int, tuple[int, int, int, int]] = {}      # 창 → 마지막 그림이 창 안 어디였는지(x0, y0, x1, y1)
         self._list_box: dict[int, Optional[tuple]] = {}            # 창 → 대화 목록 위치(누르기는 이 안만 받는다)
+        self._fit_owner: dict[int, tuple[str, float]] = {}         # 창 → (크기를 맞추는 기기, 마지막 요청 시각)
         self._wheel_carry: dict[int, float] = {}                   # 창 → 휠을 줄 수로 바꾸고 남은 소수(4.5줄씩이라 두 칸에 9줄)
         self._kb: Optional[int] = None        # PC 키보드를 연결한 창
         self._kb_prev = 0                     # 연결 전 앞 창(끊을 때 돌려줌)
@@ -761,7 +763,8 @@ class KakaoService:
             rows.append(bytes(base) * 100 + px * 100 + bytes(base) * 10)
         return w, hgt, b"".join(rows)
 
-    def shot(self, h: int, max_w: int = 0, since: Optional[int] = None, fit: Optional[tuple[int, int]] = None) -> dict:
+    def shot(self, h: int, max_w: int = 0, since: Optional[int] = None, fit: Optional[tuple[int, int]] = None,
+             viewer: str = "") -> dict:
         """{status: ok|same|minimized|gone|error, sig, png?}. since가 지금 서명과 같으면 그림 없이 same.
         fit=(폭, 높이): 태블릿 칸에 맞는 대화 목록 크기(PC 픽셀). PC에서 숨겨 둔 창이면 창 크기를 거기에 맞춘다(PC에 보이는 창은 그대로)."""
         if not self.mock and not self._win:
@@ -798,7 +801,7 @@ class KakaoService:
                             return {"status": "minimized", "error": err}
                     elif h in self._parked:
                         self._parked_seen[h] = now   # 태블릿이 아직 보고 있음(안 보면 PARK_IDLE_S 뒤 원래대로 최소화)
-                    if fit and h in self._parked:
+                    if fit and h in self._parked and self._fit_turn(h, viewer, now):
                         self._fit_hidden(h, *fit)
                     if h == self._kb:
                         self._kb_seen = now
@@ -1209,6 +1212,14 @@ class KakaoService:
         time.sleep(0.15)   # 복원된 창이 한 번 그려질 시간
         self._ensure_watch()
         return None
+
+    def _fit_turn(self, h: int, viewer: str, now: float) -> bool:
+        """창 크기를 맞출 기기: 먼저 보던 기기. 그 기기가 FIT_HOLD_S초 동안 요청하지 않으면 다음 기기로(두 기기가 번갈아 크기를 바꾸지 않게)."""
+        own = self._fit_owner.get(h)
+        if own and own[0] != viewer and now - own[1] < FIT_HOLD_S:
+            return False
+        self._fit_owner[h] = (viewer, now)
+        return True
 
     def _fit_hidden(self, h: int, fw: int, fh: int) -> None:
         """투명하게 숨긴 창의 크기를 태블릿 칸에 맞춘다: 대화 목록이 fw×fh(PC 픽셀)가 되게. PC 창 크기와 상관없이 태블릿 글씨가 같아진다.

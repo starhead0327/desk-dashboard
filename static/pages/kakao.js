@@ -29,6 +29,7 @@
   // 글씨 크기를 PC 카톡 창 크기와 상관없이 일정하게: PC 화면 1픽셀을 태블릿 몇 CSS 픽셀로 그릴지(글씨 크기 버튼이 곱해짐).
   // PC에서 숨겨 둔 방은 서버가 창 크기를 칸에 맞춰 바꿔 찍으므로 잘리지 않는다. PC에 띄운 창은 이 배율로 확대·축소(넓으면 좌우로 끌기)
   const BASE_SCALE = 1.25;
+  const VIEWER = Math.random().toString(36).slice(2, 10);   // 이 화면(탭) 구분: 같은 방을 두 기기가 보면 먼저 보던 쪽이 창 크기를 정한다
   const scaleOf = () => BASE_SCALE * S.zoom;
   const picW = (i, img) => { const b = S.view[i]?.box; return b && b[2] > b[0] ? b[2] - b[0] : (img?.naturalWidth || 0); };   // 그림의 PC 픽셀 폭
   const picH = (i, img) => { const b = S.view[i]?.box; return b && b[3] > b[1] ? b[3] - b[1] : (img?.naturalHeight || 0); };   // 서버 /api/kakao/shot의 w 상한(카톡 창은 보통 이보다 좁아 더 받을 것도 없다)
@@ -103,12 +104,12 @@
   const panOf = (i) => (isNum(S.pan[i]) ? S.pan[i] : 0.5);
   function zoomOf(i, view, img) {   // 그림 폭 / 칸 폭(1보다 크면 좌우가 잘려 끌어서 봄, 작으면 가운데)
     const pw = picW(i, img), ph = picH(i, img); if (!pw || !view.clientWidth) return 1;
-    const z = (pw * scaleOf()) / view.clientWidth;
-    if (S.zoom > 1) return z;   // '크게·아주 크게': 그 배율을 지키고 잘린 곳은 끌어서 본다
-    // '보통': 어느 쪽도 자르지 않는다. PC 창 크기가 방마다 달라도(카톡 최소 폭, PC에 크게 띄운 창) 그림 전체가 칸 안에 들어가게
-    // 정해진 글씨 크기에서 필요한 만큼만 줄인다(숨긴 방은 서버가 창을 칸에 맞추므로 보통 줄이지 않음)
+    // 칸에 꽉 차게(자르지 않고): 숨긴 방은 서버가 창을 이 칸 크기·정해진 글씨 크기에 맞춰 찍으므로 그대로 꽉 차고,
+    // PC에 띄워 둔 방(크기를 바꾸지 않음)이나 카톡 최소 폭에 걸린 방은 칸에 맞춰 늘이거나 줄인다. 방마다 칸이 비거나 잘리지 않게
     const byH = ph && view.clientHeight ? (view.clientHeight * pw / ph) / view.clientWidth : 1;
-    return Math.min(z, 1, byH);
+    const fill = Math.min(1, byH);
+    if (S.zoom > 1) return Math.max(fill, (pw * scaleOf()) / view.clientWidth);   // '크게·아주 크게': 그 배율로, 잘린 곳은 끌어서 본다
+    return fill;
   }
   function applyZoom(i) {
     const view = $("kkView" + i); if (!view) return;
@@ -308,7 +309,7 @@
     // PC에서 숨겨 둔 방이면 이 칸에 맞는 대화 목록 크기(PC 픽셀)로 창을 바꿔 찍어 달라고 한다(PC에 띄운 창은 서버가 건드리지 않음)
     const fw = Math.round(view.clientWidth / sc), fh = Math.round(view.clientHeight / sc);
     const same = prev?.sig != null && prev.px >= px;   // 지난번보다 큰 그림이 필요하면 같은 화면이어도 다시 받음
-    const q = `?w=${px}` + (fw > 0 && fh > 0 ? `&fw=${fw}&fh=${fh}` : "") + (same ? `&since=${prev.sig}` : "");
+    const q = `?w=${px}` + (fw > 0 && fh > 0 ? `&fw=${fw}&fh=${fh}&v=${VIEWER}` : "") + (same ? `&since=${prev.sig}` : "");
     const my = ++S.seq[i];
     const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 8000);
     try {
