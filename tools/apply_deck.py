@@ -19,10 +19,9 @@ import os
 import re
 import sys
 import time
-import urllib.error
-import urllib.request
 from pathlib import Path
 from typing import Callable
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
 EXAMPLE = ROOT / "deck.example.json"
@@ -71,28 +70,34 @@ def resolve(example: dict, exists: Callable[[str], bool] = os.path.exists,
     return pages, skipped, found
 
 
-_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # 시스템 프록시가 있어도 이 PC로 바로
-
-
 def _call(base: str, method: str, path: str, body: dict | None = None) -> tuple[int, dict]:
-    """(상태 코드, JSON). 서버에 닿지 못하면 (0, {"error": …})."""
+    """(상태 코드, JSON). 서버에 닿지 못하면 (0, {"error": …}).
+
+    urllib은 요청에 'Connection: close'를 붙여 서버가 먼저 연결을 닫게 한다. Windows에서는 그때 응답이 클라이언트에
+    닿기 전에 연결이 끊긴 것으로 보이는 일이 있다(요청은 서버에 도착해 처리됨, NOTES 23절).
+    그래서 연결을 유지하는 요청(HTTP/1.1 기본)으로 보내고 응답을 다 읽은 뒤 이쪽에서 닫는다.
+    http.client는 시스템 프록시도 타지 않는다."""
+    u = urlsplit(base)
     data = json.dumps(body).encode("utf-8") if body is not None else None
-    req = urllib.request.Request(base + path, data=data, method=method, headers={"Content-Type": "application/json"})
-    for attempt in range(3):   # 이 PC 서버가 가끔 연결을 끊는다(같은 요청을 다시 보내도 결과가 같은 요청만 씀)
+    headers = {"Content-Type": "application/json"} if data is not None else {}
+    for attempt in range(3):   # 그래도 끊기면 다시(저장은 페이지 전체를 바꾸는 것이라 다시 보내도 결과가 같다)
+        conn = http.client.HTTPConnection(u.hostname or "127.0.0.1", u.port or 80, timeout=15)
         try:
-            with _OPENER.open(req, timeout=15) as r:
-                return r.status, json.loads(r.read() or b"{}")
+            conn.request(method, path, body=data, headers=headers)
+            r = conn.getresponse()
+            raw = r.read()
+            try:
+                return r.status, json.loads(raw or b"{}")
+            except ValueError:
+                return r.status, {}
         except (ConnectionResetError, http.client.RemoteDisconnected):
             if attempt == 2:
                 break
             time.sleep(0.3)
-        except urllib.error.HTTPError as e:
-            try:
-                return e.code, json.loads(e.read() or b"{}")
-            except ValueError:
-                return e.code, {}
-        except (urllib.error.URLError, OSError, ValueError):
+        except OSError:
             break
+        finally:
+            conn.close()
     return 0, {"error": f"서버에 연결하지 못했습니다({base}). 서버가 켜져 있는지 확인하세요."}
 
 
