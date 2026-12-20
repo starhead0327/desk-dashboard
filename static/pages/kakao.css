@@ -1,17 +1,20 @@
-/* 5번 페이지: 카카오톡 채팅창 2·3·4분할 보기 */
-.kk { height: 100%; padding: var(--gap); display: flex; flex-direction: column; gap: var(--gap); position: relative; }
+/* 5번 페이지: 카카오톡 채팅창 1·2·3·4분할 보기 */
+.kk { height: 100%; padding: var(--gap); display: flex; flex-direction: column; gap: var(--gap); position: relative;
+  /* 이 페이지만 글씨를 크게(방 이름·버튼·안내·방 고르기). 대화 그림 속 글씨는 '글씨 크기' 버튼과 1칸 보기로 */
+  --fs-xs: clamp(13px, 2.1vh, 16px); --fs-s: clamp(14px, 2.4vh, 18px); --fs-m: clamp(16px, 2.9vh, 22px); }
 .kk-bar { display: flex; flex-direction: row; align-items: center; gap: 12px; padding: 8px 14px; flex-wrap: wrap; }
 .kk-bar h2 { margin: 0; font-size: var(--fs-m); font-weight: 600; }
 .kk-seg { display: inline-flex; background: #10141c; border: 1px solid var(--line); border-radius: 12px; padding: 3px; gap: 3px; }
-.kk-seg button { min-width: 52px; padding: 0 10px; height: 36px; border-radius: 9px; color: var(--muted); font-size: var(--fs-s); font-weight: 600; }
+.kk-seg button { min-width: 52px; padding: 0 12px; height: 40px; border-radius: 9px; color: var(--muted); font-size: var(--fs-s); font-weight: 600; }
 .kk-seg button.on { background: var(--card2); color: var(--text); }
 .kk-note { font-size: var(--fs-xs); color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kk-bar .sp { flex: 1; }
-.kk-btn { height: 40px; padding: 0 16px; border-radius: 12px; background: var(--card2); color: var(--text); font-size: var(--fs-s); font-weight: 600; border: 1px solid var(--line); }
+.kk-btn { height: 44px; padding: 0 16px; border-radius: 12px; background: var(--card2); color: var(--text); font-size: var(--fs-s); font-weight: 600; border: 1px solid var(--line); }
 .kk-btn.pri { background: #fee500; color: #191919; border-color: #fee500; }
 .kk-btn:disabled { opacity: .5; }
 
 .kk-grid { flex: 1; min-height: 0; display: grid; gap: var(--gap); }
+.kk-grid.n1 { grid-template-columns: 1fr; }
 .kk-grid.n2 { grid-template-columns: 1fr 1fr; }
 .kk-grid.n3 { grid-template-columns: 1fr 1fr 1fr; }
 .kk-grid.n4 { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
@@ -21,9 +24,9 @@
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 6px 0; }
 .kk-name.empty { color: var(--muted); font-weight: 500; }
 .kk-name::after { content: " ▾"; color: var(--dim); font-weight: 400; }
-.kk-ib { width: 36px; height: 36px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); flex: none; }
+.kk-ib { width: 40px; height: 40px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); flex: none; }
 .kk-ib:active { background: var(--card2); }
-.kk-ib svg { width: 20px; height: 20px; }
+.kk-ib svg { width: 22px; height: 22px; }
 .kk-view { flex: 1; min-height: 0; position: relative; overflow: hidden; background: #10141c; }
 /* 기본: 폭에 맞춰 아래쪽(최근 대화)부터 보이기. 그림을 누르면 창 전체 보기와 바뀜 */
 .kk-view img { position: absolute; left: 0; bottom: 0; width: 100%; height: auto; display: block; user-select: none; -webkit-user-drag: none; }
@@ -68,6 +71,6 @@
   .kk-note { order: 9; flex: 1 1 100%; }
   .kk-view.zoomed { touch-action: pan-y; }   /* 세로 화면은 페이지를 위아래로 스크롤해야 하므로 세로 밀기는 브라우저에 */
   .kk-view.ctl { touch-action: none; }      /* 조작 모드는 세로 끌기가 카톡 스크롤(위 줄보다 뒤에 둬야 이긴다) */
-  .kk-grid.n2, .kk-grid.n3 { grid-template-columns: 1fr; grid-auto-rows: 70vh; }
+  .kk-grid.n1, .kk-grid.n2, .kk-grid.n3 { grid-template-columns: 1fr; grid-auto-rows: 70vh; }
   .kk-grid.n4 { grid-template-rows: 46vh 46vh; }
 }

@@ -1,11 +1,11 @@
-// 5번 페이지: 카카오톡 채팅창 2·3·4분할 보기
+// 5번 페이지: 카카오톡 채팅창 1·2·3·4분할 보기
 // PC에 열려 있는 카톡 채팅창의 화면을 따서 칸마다 보여 준다. 방은 이름 검색 또는 최근 방으로 골라 PC에서 연다.
 // 화면은 바뀌었을 때만 받는다(서버가 같은 화면이면 204). 그림은 메모리(blob URL)에만 둔다.
 (function () {
   const KEY = "dd_kakao";
   const saved = (() => { try { return JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (_) { return {}; } })();
   const S = {
-    n: [2, 3, 4].includes(saved.n) ? saved.n : 2,
+    n: [1, 2, 3, 4].includes(saved.n) ? saved.n : 2,   // 1분할: 한 방을 칸 폭 전체로(대화 글씨가 2분할의 두 배쯤)
     slots: Array.isArray(saved.slots) ? saved.slots.slice(0, 4) : [],   // 칸별 방 이름(창 번호는 다시 열면 바뀌므로 이름으로 기억). "" = 사용자가 비운 칸(자동 채우기 안 함)
     fit: Array.isArray(saved.fit) ? saved.fit.slice(0, 4) : [],         // 칸별 '창 전체 보기'
     zoom: [1, 1.35, 1.7].includes(saved.zoom) ? saved.zoom : 1,         // 글씨 크기(그림 확대 배율)
@@ -25,6 +25,7 @@
   while (S.slots.length < 4) S.slots.push(null);
   const save = () => localStorage.setItem(KEY, JSON.stringify({ n: S.n, slots: S.slots, fit: S.fit, zoom: S.zoom, pan: S.pan }));
   const ZOOMS = [[1, "보통"], [1.35, "크게"], [1.7, "아주 크게"]];
+  const SHOT_MAX_W = 2400;   // 서버 /api/kakao/shot의 w 상한(카톡 창은 보통 이보다 좁아 더 받을 것도 없다)
   const ICON_FRONT = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3"/></svg>`;
   const ICON_HAND = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11V5a1.5 1.5 0 0 1 3 0v5M12 10V4a1.5 1.5 0 0 1 3 0v6M15 10V6a1.5 1.5 0 0 1 3 0v7a7 7 0 0 1-7 7h-.5a6 6 0 0 1-4.6-2.2L3.3 14.6a1.5 1.5 0 0 1 2.3-1.9L9 15V11"/></svg>`;
   const ICON_KB = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg>`;
@@ -38,7 +39,7 @@
         <section class="card kk-bar">
           <h2>카카오톡</h2>
           <div class="kk-seg" role="group" aria-label="분할">
-            <button type="button" data-n="2">2분할</button><button type="button" data-n="3">3분할</button><button type="button" data-n="4">4분할</button>
+            <button type="button" data-n="1">1칸</button><button type="button" data-n="2">2분할</button><button type="button" data-n="3">3분할</button><button type="button" data-n="4">4분할</button>
           </div>
           <div class="kk-seg kk-zoom" role="group" aria-label="글씨 크기">${ZOOMS.map(([z, t]) => `<button type="button" data-z="${z}">${t}</button>`).join("")}</div>
           <span class="kk-note" id="kkNote"></span>
@@ -283,7 +284,7 @@
     const view = $("kkView" + i); if (!view) return;
     const prev = S.view[i]?.id === w.id ? S.view[i] : null;
     const z = S.zoom > 1 && !S.fit[i] ? S.zoom : 1;   // 확대한 만큼 큰 그림을 받아야 글씨가 흐리지 않다
-    const px = Math.round(view.clientWidth * z * (window.devicePixelRatio || 1));
+    const px = Math.min(SHOT_MAX_W, Math.round(view.clientWidth * z * (window.devicePixelRatio || 1)));   // 1칸·확대면 서버 한도를 넘을 수 있다
     const same = prev?.sig != null && prev.px >= px;   // 지난번보다 큰 그림이 필요하면 같은 화면이어도 다시 받음
     const q = `?w=${px}` + (same ? `&since=${prev.sig}` : "");
     const my = ++S.seq[i];
