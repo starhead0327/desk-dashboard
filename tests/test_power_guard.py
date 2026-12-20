@@ -235,7 +235,7 @@ def test_cancel_while_notice_is_opening_still_closes_it():
     pc = PowerCountdown(seconds=0.3, notice=n)
     pc_box["pc"] = pc
     ran = []
-    pc.start("전원 끄기", lambda: ran.append(1))
+    assert pc.start("전원 끄기", lambda: ran.append(1))["started"] is False
     time.sleep(0.5)
     assert n.closed == 1 and ran == [] and not pc.status()["pending"]
 
@@ -284,3 +284,14 @@ def test_pc_notice_defaults_to_cancel_and_closes_even_before_it_appears():
     assert flags and flags[0] & 0x300 == 0x100          # MB_DEFBUTTON2
     time.sleep(0.1)
     assert cancelled == []                              # 우리가 닫은 것은 사용자 취소로 세지 않는다
+
+
+def test_ctrl_c_cancels_countdown_right_away():
+    """Ctrl+C: uvicorn이 연결을 기다리느라 lifespan 정리가 늦어도, 콘솔 처리기가 먼저 전원 끄기를 취소한다(정상 종료는 uvicorn에 맡김)."""
+    pc, n = _pc(5.0)
+    pc.start("전원 끄기", lambda: pytest.fail("실행됨"))
+    cleaned = []
+    run_once, on_console = server.make_exit_guard(lambda: cleaned.append(1), on_interrupt=lambda: pc.close("server"))
+    assert on_console(0) is False                       # CTRL_C_EVENT: 다음 처리기(uvicorn)로
+    assert not pc.status()["pending"] and pc.status()["last"]["by"] == "server"
+    assert cleaned == []                                # 느린 정리는 lifespan이 한다

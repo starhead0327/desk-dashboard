@@ -1105,11 +1105,12 @@ CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT = 2, 5, 6
 _EXIT_GUARD_REFS: list = []   # ctypes 콜백이 가비지 수집되지 않게
 
 
-def make_exit_guard(cleanup: Callable[[], Any], wait_s: float = 4.5):
+def make_exit_guard(cleanup: Callable[[], Any], wait_s: float = 4.5, on_interrupt: Optional[Callable[[], Any]] = None):
     """(run_once, on_console)를 만든다. run_once는 cleanup을 한 번만 돌린다(atexit·콘솔 처리기가 겹쳐도).
     on_console(ctrl)은 Windows 콘솔 처리기: 콘솔 닫기면 cleanup을 끝까지(최대 wait_s초) 돌리고 True.
     로그오프·종료 이벤트도 받게 해 두었지만 user32를 쓰는 프로세스에는 Windows가 보내지 않는다(그때는 카톡도 함께 꺼진다).
-    Ctrl+C·Ctrl+Break는 False(다음 처리기 → uvicorn의 정상 종료 → lifespan이 정리)."""
+    Ctrl+C·Ctrl+Break는 on_interrupt(빨리 끝나는 것만: 전원 끄기 취소)를 바로 부르고 False(다음 처리기 → uvicorn의 정상 종료 → lifespan이 정리).
+    uvicorn은 열린 연결을 기다린 뒤에 lifespan을 정리하므로, 그 사이 카운트다운이 끝나지 않게 먼저 취소한다."""
     lock = threading.Lock()
     done: list = []
 
@@ -1125,6 +1126,11 @@ def make_exit_guard(cleanup: Callable[[], Any], wait_s: float = 4.5):
 
     def on_console(ctrl: int) -> bool:
         if ctrl not in (CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT):
+            if on_interrupt is not None:
+                try:
+                    on_interrupt()
+                except Exception as e:
+                    log.warning("Ctrl+C 처리 실패: %s", e)
             return False
         # 콘솔 닫기는 처리기가 돌아오면(또는 5초 뒤) Windows가 프로세스를 끝낸다: 그 전에 정리를 마친다
         t = threading.Thread(target=run_once, name="exit-guard", daemon=True)
@@ -1135,12 +1141,12 @@ def make_exit_guard(cleanup: Callable[[], Any], wait_s: float = 4.5):
     return run_once, on_console
 
 
-def install_exit_guards(cleanup: Callable[[], Any]) -> None:
+def install_exit_guards(cleanup: Callable[[], Any], on_interrupt: Optional[Callable[[], Any]] = None) -> None:
     """정상 종료·예외로 인한 종료(atexit)와 콘솔 창 닫기(SetConsoleCtrlHandler)에서 cleanup을 부른다.
     강제 종료(작업 관리자 '작업 끝내기'·TerminateProcess)는 잡을 수 없다: 다음 서버 시작 때 복구한다."""
     import atexit
     import sys as _sys
-    run_once, on_console = make_exit_guard(cleanup)
+    run_once, on_console = make_exit_guard(cleanup, on_interrupt=on_interrupt)
     atexit.register(run_once)
     if _sys.platform == "win32":
         import ctypes
@@ -1158,6 +1164,10 @@ def _post_local(port: int, path: str, timeout: float = 15.0) -> Optional[dict]:
     import urllib.request
     try:   # Windows는 닫힌 포트에도 2초쯤 다시 시도한 뒤 거부한다
         socket.create_connection(("127.0.0.1", port), timeout=5.0).close()
+    except ConnectionRefusedError:
+        return None   # 듣는 서버가 없다
+    except TimeoutError:
+        return {"ok": False, "error": "서버에 연결하지 못했습니다(5초) · 잠시 후 다시 실행하세요"}
     except OSError:
         return None
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -1295,7 +1305,7 @@ def main():
     def _exit_cleanup() -> None:   # 콘솔 닫기·예외 종료(Ctrl+C는 lifespan이): 걸린 전원 끄기를 먼저 취소, 그다음 숨긴 카톡 창
         app.state.power.close("server")
         app.state.kakao.close()
-    install_exit_guards(_exit_cleanup)
+    install_exit_guards(_exit_cleanup, on_interrupt=lambda: app.state.power.close("server"))
 
     import uvicorn
     print(lan.startup_banner(host, port, cfg, config_path, bool(new_token),

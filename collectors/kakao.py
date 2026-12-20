@@ -1439,3 +1439,7 @@ class KakaoService:
         if self.mock or not self._win:
             return
         self.restore_all("min")
+        with self._park_lock:
+            again = bool(self._parked)
+        if again:   # 막 숨기던 요청이 첫 정리와 엇갈렸으면(멈춤 확인을 막 지난 경우) 한 번 더
+            self.restore_all("min")

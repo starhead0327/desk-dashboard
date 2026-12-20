@@ -129,6 +129,8 @@ class PowerCountdown:
                     n.close()
                 except Exception:
                     pass
+            if gone:
+                return {"started": False, **self.status()}   # 창을 띄우는 사이 취소됨
         threading.Thread(target=self._run, args=(p, fn), name="power-countdown", daemon=True).start()
         return {"started": True, **self.status()}
 
