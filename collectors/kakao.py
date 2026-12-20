@@ -35,7 +35,8 @@ LIST_CLASS = "EVA_VH_ListControl_Dblclk"   # 채팅창 안의 대화 목록(위 
 SCROLL_CLASS = "_EVA_CustomScrollCtrl"
 PW_RENDERFULLCONTENT = 2
 MAX_SIDE = 2400          # 이상한 크기의 창은 캡처하지 않는다(메모리 보호)
-MIN_INTERVAL_S = 0.8     # 같은 창을 여러 기기가 동시에 요청해도 이보다 자주 그리지 않는다
+MIN_INTERVAL_S = 0.25    # 같은 창을 여러 기기가 동시에 요청해도 이보다 자주 그리지 않는다(한 번 그리기 약 25ms)
+                         # 조작 중인 칸은 태블릿이 0.4초마다 받으므로 그보다 짧게(길면 옛 화면을 다시 받아 늦어 보임)
 RECENT_MAX = 30
 KB_IDLE_S = 30.0         # 태블릿이 이만큼 그 방을 보지 않으면 PC 키보드 연결을 저절로 끊는다
 KB_GRACE_S = 1.5         # 연결 직후 앞 창이 바뀌는 중이라 끊긴 것으로 오판하지 않게

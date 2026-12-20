@@ -16,7 +16,10 @@
     control: false,          // 서버가 조작을 허락하는지(kakao.allow_control)
     minFail: [],             // 칸별 {id, text}: 최소화된 창을 화면 밖에 옮겨 보여 주지 못함(안내를 띄우고 계속 다시 시도)
     view: [],                // 칸별 {id, sig, url, at, state}
-    pickFor: null, opening: false, tick: 0, listErr: "",
+    pickFor: null, opening: false, listErr: "",
+    lastList: 0, lastFull: 0,   // 마지막으로 창 목록·모든 칸 화면을 받은 시각(0이면 다음 주기에 바로)
+    hotUntil: [],            // 칸별: 이 시각까지는 자주 받는다(누르기·스크롤 직후)
+    pulling: [], again: [],  // 칸별 화면 받기 진행 중 / 끝나면 한 번 더
     seq: [0, 0, 0, 0],       // 칸별 요청 번호: 늦게 온 옛 응답이 새 그림을 덮지 않게
   };
   while (S.slots.length < 4) S.slots.push(null);
@@ -26,6 +29,7 @@
   const ICON_HAND = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11V5a1.5 1.5 0 0 1 3 0v5M12 10V4a1.5 1.5 0 0 1 3 0v6M15 10V6a1.5 1.5 0 0 1 3 0v7a7 7 0 0 1-7 7h-.5a6 6 0 0 1-4.6-2.2L3.3 14.6a1.5 1.5 0 0 1 2.3-1.9L9 15V11"/></svg>`;
   const ICON_KB = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg>`;
   const WHEEL_PX = 28;   // 조작 모드에서 이만큼 끌 때마다 휠 한 칸
+  const FULL_MS = 1500, HOT_MS = 400, HOT_HOLD_MS = 5000;   // 평소 주기 / 조작 중인 칸 주기 / 마지막 조작 뒤 빠른 주기 유지
   const ICON_X = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>`;
 
   function mount(sec) {
@@ -112,7 +116,16 @@
     const u = (x - r.left) / r.width, v = (y - r.top) / r.height;
     return u >= 0 && u <= 1 && v >= 0 && v <= 1 ? { u, v } : null;
   }
-  const soon = (i) => { setTimeout(() => fetchShot(i), 200); setTimeout(() => fetchShot(i), 700); };   // 누른 결과를 빨리 보이게
+  // 조작 중인 칸(조작 모드·키보드 연결·방금 누름)은 HOT_MS마다, 나머지는 FULL_MS마다 화면을 받는다
+  const hot = (i) => !!S.ctl[i] || !!winOf(S.slots[i])?.keyboard || Date.now() < (S.hotUntil[i] || 0);
+  const warm = (i) => { S.hotUntil[i] = Date.now() + HOT_HOLD_MS; };
+  async function pull(i) {   // 칸 하나의 화면 받기를 한 번에 하나씩(진행 중에 또 불리면 끝난 뒤 한 번 더)
+    if (S.pulling[i]) { S.again[i] = true; return; }
+    S.pulling[i] = true;
+    try { do { S.again[i] = false; await fetchShot(i); } while (S.again[i]); }
+    finally { S.pulling[i] = false; }
+  }
+  const soon = (i) => { warm(i); setTimeout(() => pull(i), 150); };   // 누른 결과를 빨리 보이게(이후는 빠른 주기가 이어받음)
   async function sendClick(i, x, y) {
     const w = winOf(S.slots[i]); const p = uvOf(i, x, y); if (!w || !p) return;
     const box = S.view[i]?.id === w.id ? S.view[i].box : null;   // 보던 그림의 위치: 서버 그림과 다르면 누르지 않음
@@ -133,6 +146,7 @@
     const r = await api("/api/kakao/input", { id: w.id, kind: "wheel", u: q.u, v: q.v, n });
     q.busy = false;
     if (!r.ok) { q.n = 0; toast(r.data.error || "스크롤하지 못했습니다", true); return; }
+    warm(i); pull(i);   // 끄는 동안에도 한 칸 갈 때마다 화면을 받아 손가락을 따라오게
     if (q.n) flushWheel(i); else soon(i);
   }
   async function toggleKb(i) {
@@ -143,7 +157,7 @@
     S.wins.forEach(x => { x.keyboard = on && x.id === w.id; });
     toast(on ? "PC 키보드를 이 방에 연결했습니다 · PC에서 친 글자와 Enter가 이 방으로 갑니다(PC에서 다른 창을 누르면 끊김)" : "키보드 연결을 끊었습니다");
     for (let j = 0; j < S.n; j++) { resetView(j); paintSlot(j); }   // 입력칸까지 보이는 그림으로 바뀐다
-    S.tick = 0; loop.now();
+    S.lastList = 0; loop.now();
   }
 
   function bindView(view, i) {
@@ -301,7 +315,7 @@
         if (my !== S.seq[i]) return;
         S.minFail[i] = { id: w.id, text: d.error || "", at: Date.now() }; resetView(i); paintSlot(i);
       }
-      if (r.status === 404 || r.status === 409) { S.tick = 0; return; }  // 닫힘·최소화 → 다음 주기에 목록부터 다시
+      if (r.status === 404 || r.status === 409) { S.lastList = 0; return; }  // 닫힘·최소화 → 다음 주기에 목록부터 다시
       let d = {}; try { d = await r.json(); } catch (_) {}
       msg(i, d.error || "화면을 받지 못했습니다");
     } catch (_) {
@@ -309,13 +323,13 @@
     } finally { clearTimeout(t); }
   }
 
-  async function refreshShots() { await Promise.all(Array.from({ length: S.n }, (_, i) => fetchShot(i))); }
+  async function refreshShots(all) { await Promise.all(Array.from({ length: S.n }, (_, i) => (all || hot(i)) ? pull(i) : null)); }
 
   async function bringFront(i) {
     const w = winOf(S.slots[i]); if (!w) return;
     const r = await api("/api/kakao/focus", { id: w.id });
     toast(r.ok ? "PC에서 이 채팅창을 앞으로 가져왔습니다" : (r.data.error || "가져오지 못했습니다"), !r.ok);
-    S.tick = 0; loop.now();
+    S.lastList = 0; loop.now();
   }
 
   async function openRoom(name, slot) {
@@ -330,7 +344,7 @@
     setSlot(target, r.data.title);
     closePicker();
     toast(r.data.already ? `'${r.data.title}' 방을 보여 줍니다` : `PC에서 '${r.data.title}' 방을 열었습니다`);
-    S.tick = 0; loop.now();
+    S.lastList = 0; loop.now();
   }
 
   // ---------- 방 고르기 ----------
@@ -378,7 +392,7 @@
     if (S.wins.length) out.push(chips(S.wins, w => "open" + (w.minimized ? " min" : "") + (w.title === cur ? " cur" : ""), (w) => {
       if (slot === null) { openRoom(w.title, null); return; }
       S.slots = S.slots.map((t, j) => (t === w.title && j !== slot ? "" : t));
-      setSlot(slot, w.title); closePicker(); S.tick = 0; loop.now();
+      setSlot(slot, w.title); closePicker(); S.lastList = 0; loop.now();
     }));
     else out.push(el("div", "kk-empty", S.running ? "열린 채팅창이 없습니다" : "PC에서 카카오톡이 실행 중이 아닙니다"));
     const openTitles = new Set(S.wins.map(w => w.title));
@@ -391,15 +405,18 @@
   }
 
   // ---------- 폴링 ----------
-  // 1.5초마다 화면(바뀐 칸만 그림이 옴), 3초마다 창 목록
+  // 1.5초마다 모든 칸 화면(바뀐 칸만 그림이 옴), 조작 중인 칸은 0.4초마다, 3초마다 창 목록
   const loop = DD.loop(async () => {
-    if (S.tick++ % 2 === 0 || !S.wins.length) await loadList();
+    const now = Date.now();
+    if (now - S.lastList >= 2 * FULL_MS - 100 || !S.wins.length) { S.lastList = now; await loadList(); }
     for (let i = 0; i < S.n; i++) paintSlot(i);
-    await refreshShots();
-    return 1500;
-  }, 1500);
+    const all = now - S.lastFull >= FULL_MS - 100;
+    if (all) S.lastFull = now;
+    await refreshShots(all);
+    return Array.from({ length: S.n }, (_, i) => i).some(hot) ? HOT_MS : FULL_MS;
+  }, FULL_MS);
 
   DD.register({ id: "kakao", title: "카카오톡", mount,
-    start() { S.tick = 0; loop.start(); },
+    start() { S.lastList = 0; S.lastFull = 0; loop.start(); },
     stop() { loop.stop(); closePicker(); } });
 })();
