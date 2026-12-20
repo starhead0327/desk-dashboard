@@ -30,7 +30,8 @@
   // PC에서 숨겨 둔 방은 서버가 창 크기를 칸에 맞춰 바꿔 찍으므로 잘리지 않는다. PC에 띄운 창은 이 배율로 확대·축소(넓으면 좌우로 끌기)
   const BASE_SCALE = 1.25;
   const scaleOf = () => BASE_SCALE * S.zoom;
-  const picW = (i, img) => { const b = S.view[i]?.box; return b && b[2] > b[0] ? b[2] - b[0] : (img?.naturalWidth || 0); };   // 그림의 PC 픽셀 폭   // 서버 /api/kakao/shot의 w 상한(카톡 창은 보통 이보다 좁아 더 받을 것도 없다)
+  const picW = (i, img) => { const b = S.view[i]?.box; return b && b[2] > b[0] ? b[2] - b[0] : (img?.naturalWidth || 0); };   // 그림의 PC 픽셀 폭
+  const picH = (i, img) => { const b = S.view[i]?.box; return b && b[3] > b[1] ? b[3] - b[1] : (img?.naturalHeight || 0); };   // 서버 /api/kakao/shot의 w 상한(카톡 창은 보통 이보다 좁아 더 받을 것도 없다)
   const ICON_FRONT = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3"/></svg>`;
   const ICON_HAND = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11V5a1.5 1.5 0 0 1 3 0v5M12 10V4a1.5 1.5 0 0 1 3 0v6M15 10V6a1.5 1.5 0 0 1 3 0v7a7 7 0 0 1-7 7h-.5a6 6 0 0 1-4.6-2.2L3.3 14.6a1.5 1.5 0 0 1 2.3-1.9L9 15V11"/></svg>`;
   const ICON_KB = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg>`;
@@ -101,11 +102,13 @@
   // ---------- 글씨 크기: 그림을 키우고, 잘린 좌우는 손가락(마우스)으로 끌어서 본다 ----------
   const panOf = (i) => (isNum(S.pan[i]) ? S.pan[i] : 0.5);
   function zoomOf(i, view, img) {   // 그림 폭 / 칸 폭(1보다 크면 좌우가 잘려 끌어서 봄, 작으면 가운데)
-    const pw = picW(i, img); if (!pw || !view.clientWidth) return 1;
+    const pw = picW(i, img), ph = picH(i, img); if (!pw || !view.clientWidth) return 1;
     const z = (pw * scaleOf()) / view.clientWidth;
-    // '보통'에서는 좌우를 자르지 않는다: 카톡 창이 더 좁아지지 않거나(카톡 최소 폭) PC에 넓게 띄운 창이면 칸 폭에 맞춰 줄여 그린다.
-    // '크게·아주 크게'를 고르면 그 배율을 지키고 잘린 좌우는 끌어서 본다
-    return S.zoom > 1 ? z : Math.min(z, 1);
+    if (S.zoom > 1) return z;   // '크게·아주 크게': 그 배율을 지키고 잘린 곳은 끌어서 본다
+    // '보통': 어느 쪽도 자르지 않는다. PC 창 크기가 방마다 달라도(카톡 최소 폭, PC에 크게 띄운 창) 그림 전체가 칸 안에 들어가게
+    // 정해진 글씨 크기에서 필요한 만큼만 줄인다(숨긴 방은 서버가 창을 칸에 맞추므로 보통 줄이지 않음)
+    const byH = ph && view.clientHeight ? (view.clientHeight * pw / ph) / view.clientWidth : 1;
+    return Math.min(z, 1, byH);
   }
   function applyZoom(i) {
     const view = $("kkView" + i); if (!view) return;
